@@ -6,8 +6,8 @@ you choose a client. It is for app developers picking a client and for client au
 ## When To Use This
 
 Read this page before you write the code that places calls. The server side is the same for
-every client: one `WebRtcAudioCallEndpoint` mapped with `MapWebRtcAudioCalls`. Only the
-browser side changes.
+every client: one `WebRtcAudioCallEndpoint` mapped with `MapWebRtcAudioCalls`, admitting calls
+into an `AudioCallHost` that runs your handler. Only the browser side changes.
 
 ## How The Pieces Fit
 
@@ -23,6 +23,9 @@ through them:
 |  or your own page    | ------------> | WebRtcAudioCallEndpoint    |
 +----------------------+ <--- 204 ---  |   |  one WebRtcAudioCall   |
            ^                           |   v  per new call          |
+           |                           | AudioCallHost              |
+           |                           |   |                        |
+           |                           |   v                        |
            |                           | your handler               |
            |                           +----------------------------+
            |   audio: ICE, DTLS-SRTP, RTP over UDP, peer to peer   ^
@@ -31,8 +34,8 @@ through them:
 
 1. The client creates an `RTCPeerConnection`, makes an offer, and posts it to `POST /offer`.
 2. `MapWebRtcAudioCalls` reads the JSON and hands it to `WebRtcAudioCallEndpoint`.
-3. The endpoint answers with a new `WebRtcAudioCall`, returns the answer SDP and a `pc_id`, and
-   runs your handler once for the call.
+3. The endpoint answers with a new `WebRtcAudioCall`, admits it into the `AudioCallHost`, and
+   returns the answer SDP and a `pc_id`. The host runs your handler once for the call.
 4. The client sends later candidates with `PATCH /offer` and later offers, such as an ICE
    restart, with `POST /offer`. Both carry the `pc_id`.
 5. Audio flows directly between the browser and your server's process, or through a TURN relay
@@ -93,7 +96,7 @@ Whatever you choose, a working client:
 ## Pitfalls
 
 - **Hanging up sends nothing.** No client request ends a call. The server's call ends when ICE
-  consent expires, as `Failed` with `ice_failed`.
+  consent expires, as `Failed` with `ice_failed`, and its `End` is `AudioCallEnd.Failed`.
 - **One path for both operations.** `POST` and `PATCH` always share one path. If you map the
   endpoint at `/calls/offer`, point the client there for both.
 - **The network decides whether audio flows.** Signaling can succeed while ICE finds no path. See

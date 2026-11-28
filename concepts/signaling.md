@@ -10,7 +10,7 @@ WebRTC defines what the descriptions contain, but not how they travel. Before th
 
 ## How HPD-RealtimeMedia Solves It
 
-The descriptions are SDP text. `WebRtcAudioCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcAudioCallEndpoint` and `MapWebRtcAudioCalls` supply one transport, HTTP, for the common case of a browser calling a server:
+The descriptions are SDP text. `WebRtcAudioCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcAudioCallEndpoint` and `MapWebRtcAudioCalls` supply one transport, HTTP, for the common case of a browser calling a server. The endpoint admits each new call to an `AudioCallHost`, which runs your handler for it:
 
 ```text:no-line-numbers
 Browser                        Endpoint              WebRtcAudioCall
@@ -72,11 +72,11 @@ A later offer for a running call goes to `RenegotiateAsync`, which returns the a
 
 When the offer carries a new `a=ice-ufrag`, the call restarts ICE. It moves to a new path while audio keeps flowing on the old one, and the DTLS association and SRTP keys carry over without a new handshake. The answer carries HPD's new ICE credentials. This is what the browser's `pc.restartIce()` produces, and what the browser client sends when it reconnects. See [Restart And Recovery](/guides/restart-and-recovery).
 
-Other changes apply to the running call. An offer that changes the codec the call sends with is refused with `renegotiation_rejected`, because that needs a new call. Over HTTP, `restart_pc: true` replaces the call with a new one under the same `pc_id`.
+Other changes apply to the running call. An offer that changes the codec the call sends with is refused with `renegotiation_rejected`, because that needs a new call. Over HTTP, `restart_pc: true` ends the existing call with `RemoteHungUp` and answers a new one under the same `pc_id`.
 
 ### The pc_id And The Endpoint
 
-The endpoint names each call it answers with a `pc_id`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
+The endpoint names each call it answers with a `pc_id` from `WebRtcAudioCall.NewId()`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
 
 ### HPD As The Offerer
 
@@ -97,7 +97,7 @@ public static class MySignaling
     // Called when your transport delivers an offer; send the returned answer back the same way.
     public static async Task<(WebRtcAudioCall Call, string Answer)> AnswerAsync(string offerSdp)
     {
-        WebRtcAudioCall call = await WebRtcAudioCall.AnswerAsync(offerSdp, WebRtcAudioCallDefaults.Options);
+        WebRtcAudioCall call = await WebRtcAudioCall.AnswerAsync(offerSdp, RealtimeMediaDefaults.WebRtc);
         return (call, call.LocalDescription);
     }
 
@@ -122,7 +122,7 @@ public static class Placing
     // exchange sends the offer over your signaling and returns the peer's answer.
     public static async Task<WebRtcAudioCall> PlaceAsync(Func<string, Task<string>> exchange)
     {
-        WebRtcAudioCall call = await WebRtcAudioCall.OfferAsync(WebRtcAudioCallDefaults.Options);
+        WebRtcAudioCall call = await WebRtcAudioCall.OfferAsync(RealtimeMediaDefaults.WebRtc);
         try
         {
             string answerSdp = await exchange(call.LocalDescription);
@@ -139,7 +139,7 @@ public static class Placing
 }
 ```
 
-You own each call you create this way: dispose it to hang up. To keep HTTP but use another web framework, call `HandleOfferAsync` and `HandleCandidatesAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
+You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`. To keep HTTP but use another web framework, call `HandleOfferAsync` and `HandleCandidatesAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
 
 ## Where To Learn More
 

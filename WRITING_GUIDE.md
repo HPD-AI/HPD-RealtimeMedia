@@ -23,7 +23,7 @@ validator checks every page against it.
 - Second person, plain words, short sentences. One idea per paragraph.
 - Say what something does, not how good it is. No hype: no "seamless", "powerful",
   "blazing", "effortless", "simply", "just", "easily", "robust", "cutting-edge".
-- Name things exactly as the code does: `WebRtcAudioCall`, `InboundAudio`, `pc_id`,
+- Name things exactly as the code does: `AudioCall`, `WebRtcAudioCall`, `InboundAudio`, `pc_id`,
   `unknown_call`. Put identifiers, paths, commands, and wire values in backticks.
 - Spell out what is not supported when a reader would reasonably expect it.
 - US spelling. "Opus", "G.711", "PCMU", "PCMA", "ICE", "STUN", "TURN", "DTLS", "SRTP", "RTP",
@@ -108,10 +108,16 @@ One sentence on what is listed.
 
 ## Known pitfalls to respect in samples
 
-- `WebRtcAudioCall.ReadStateChangesAsync` has a single consumer: each change goes to one
-  reader. `WebRtcAudioCallEndpoint` already reads it for every call it runs, so handlers must
-  not. In a handler, detect the end of a call by the inbound read loop finishing, then check
-  `call.Failure`.
+- Host calls with one `AudioCallHost` and a front end per signaling path:
+  `new AudioCallHost(async (call, ct) => ...)`, then
+  `new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc)` and
+  `app.MapWebRtcAudioCalls(webrtc)`. Name the host `calls` and the endpoint `webrtc`. Type the
+  handler's call as `AudioCall`; cast to `WebRtcAudioCall` or `RtpAudioCall` only when needed.
+- In a read loop that detects the end of a call by `HasFrame` being false, do not pass the
+  handler's token to `InboundAudio.ReadAsync`: the host cancels the token when the call ends, so
+  the read throws instead of returning the end.
+- Read statistics as `call.Statistics.ReceivedPackets`, `.DroppedPackets`, and `.RoundTripTime`;
+  the peer's report is on the session, through `RtpAudioCall.Session`.
 
 ## Verified facts
 
@@ -129,28 +135,45 @@ consistent with them.
   carry 8000 Hz, 1 channel (confirmed from the code and loopback tests, not in Chrome); always
   16-bit little-endian PCM. Outbound frames are 20 ms (`SampleRate / 50`).
 - **Hanging up.** The browser client's `close()` sends nothing to the server; the server's call
-  ends when ICE consent expires, as `Failed` with `ice_failed`, and its inbound audio completes.
-- **Mid-call failure in a handler.** The inbound read loop finishes, then `call.Failure` holds the
-  reason.
+  ends when ICE consent expires, as `Failed` with `ice_failed` (`End` is `AudioCallEnd.Failed`),
+  and its inbound audio completes. There is no `DELETE` route.
+- **Mid-call failure in a handler.** The host closes a call as soon as it fails, so the inbound
+  read loop finishes, then `call.Failure` holds the reason. The handler's token is canceled too.
+- **State is a broadcast.** `AudioCall.ReadStateChangesAsync` can be read by any number of readers
+  at once; each starts with the current state, sees every later change, and ends after `Closed`.
+  A handler may read it; nothing else competes for it.
 - **Consent timing.** A connected call shows `Disconnected` about 8 s after consent stops and
   fails with `ice_failed` about 16 s after; these defaults are not configurable through
   `WebRtcAudioCallOptions`.
 - **Relay candidates.** Every relay candidate is written with `raddr 0.0.0.0 rport 0`; relay-only
   additionally drops the host candidate.
-- **Handler exceptions.** `WebRtcAudioCallEndpoint` discards exceptions thrown by the handler;
-  catch and log inside the handler.
-- **No diagnostics switch.** The call and endpoint emit no logs, `EventSource`, `Activity`, or
-  metrics; observe a call through its properties.
-- **RTCP needs sending.** `RoundTripTime` and `RemoteReceptionReport` stay null until the call has
-  sent RTP (a Sender Report carries them).
-- **Defaults load libopus.** Reading `WebRtcAudioCallDefaults.Options` evaluates `Codecs`, which
+- **Handler exceptions.** A handler that throws before its call ends is reported through
+  `AudioCallHostOptions.HandlerFailed` (by default `Trace.TraceError`), and the call ends with
+  `AudioCallEnd.HandlerFaulted`. An exception after the call already ended is not reported; that
+  includes `WaitForConnectedAsync` throwing for a call that failed to connect, so catch
+  `AudioCallException` in the handler to log it. In ASP.NET Core, wire `HandlerFailed` to
+  `app.Logger`.
+- **No diagnostics switch.** The call, host, and endpoint emit no logs, `EventSource`, `Activity`,
+  or metrics, apart from the host's default `HandlerFailed` trace; observe a call through its
+  properties.
+- **RTCP needs sending.** `Statistics.RoundTripTime` and `Session.RemoteReceptionReport` stay null
+  until the call has sent RTP (a Sender Report carries them).
+- **Defaults load libopus.** Reading `RealtimeMediaDefaults.WebRtc` evaluates `Codecs`, which
   loads libopus, even if you then replace `Codecs`.
 - **Frame sizes.** Recommend 20 ms outbound frames; the Opus encoder also accepts 2.5 to 60 ms.
   Do not say Opus accepts only 20 ms.
 - **Pipecat.** Say the JSON follows pipecat's SmallWebRTC shape; do not claim a pipecat client
   was run.
-- **One sink for all calls.** `WebRtcAudioCallEndpoint` gives every call the same options, so one
-  `InboundAudioSink` instance receives frames from every call.
+- **One sink for all calls.** `WebRtcAudioCallEndpoint` gives every call it admits the same
+  options, so one `InboundAudioSink` instance receives frames from every call on that endpoint.
+- **Host and endpoint lifetime.** The host ends a call when its handler returns and removes it when
+  it ends. `MaxCalls = 1` refuses a further new call with `busy` (409). Disposing an endpoint ends
+  the calls it admitted with `HostStopped`; the host keeps running. Disposing the host ends every
+  call with `HostStopped`.
+- **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
+  (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
+  it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
+  `NegotiatedSrtpProfile` and `LocalRole`.
 
 ## Pages already written
 
@@ -160,11 +183,19 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   plain RTCPeerConnection page), `call-from-the-browser`, `work-with-audio`, `troubleshooting`.
 - Concepts: `how-a-call-works`, `signaling`, `connecting`, `securing`, `realtime-networking`,
   `audio-frames`, `glossary`.
-- Guides: `network-scenarios`, `restart-and-recovery`, `turn-and-relay`, `codecs`,
-  `call-quality`, `native-aot`, `debugging-a-call`.
+- Guides: `call-options` (the three option levels), `place-a-call`, `restart-and-recovery`,
+  `failures-and-errors`, `multiple-endpoints` (one host, several front ends),
+  `network-scenarios`, `firewalls-and-ports`, `turn-and-relay`, `containers`, `native-aot`,
+  `codecs`, `call-quality`, `allocation-free-audio`, `aspnet-core`, `other-web-frameworks`,
+  `debugging-a-call`, `rtp-audio-session`, `ice-agent`, `sdp-negotiation`, `srtp`,
+  `rtp-and-rtcp`.
 - Clients: `clients/index`, `clients/typescript/index`, `clients/generate-a-client`,
   `clients/pipecat`.
-- Reference: `failure-reasons`, `signaling-api`, `typescript-client-api`.
+- Reference: `index` (packages), `audio-call`, `audio-call-host`, `webrtc-audio-call`,
+  `webrtc-audio-call-endpoint`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
+  `standards`, `native-libopus`, `compatibility`.
+- Development: `development/index`.
+- Changelog: `changelog/index`, `changelog/2026-11-27-call-model`. Only these pages describe change.
 
 ## Install commands and package names
 
@@ -176,14 +207,15 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 npm install @hpd/realtime-media-client
 ```
 
-Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.WebRTC`,
-`HPD.Audio.Primitives`, `HPD.Audio.Codecs.Opus`, `HPD.Media.WebRTC`.
+Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Calls`,
+`HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs.Opus`,
+`HPD.Media.WebRTC`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome).
 
 Opus: libopus 1.5.2 is bundled by `HPD-Audio.Codecs.Opus.Native` for `osx-arm64`, `osx-x64`,
 `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to
-PCMU, and `WebRtcAudioCallDefaults.OpusVersion` is null.
+PCMU, and `RealtimeMediaDefaults.OpusVersion` is null.
 
 ## Seed directory
 
@@ -194,19 +226,24 @@ Paths below are absolute. `FW` is
 | Topic | Read |
 | --- | --- |
 | Overview, getting started, signaling, clients, libopus | `RM/README.md` |
-| The call: options, states, failures, codecs presets | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCall.cs` |
+| The call model: states, failures, ends, statistics, shared options | `RM/src/HPD-Audio.Calls/AudioCall.cs` |
+| The host, handler, and host options | `RM/src/HPD-Audio.Calls/AudioCallHost.cs` |
+| RTP calls, RTP options, codec presets, keying | `RM/src/HPD-Audio.Rtp/RtpAudioCall.cs` |
+| The RTP audio session (lower level) and its media map | `RM/src/HPD-Audio.Rtp/RtpAudioSession.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMap.cs` |
+| The WebRTC call and its options | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCall.cs` |
+| DTLS-SRTP keying | `RM/src/HPD-Audio.WebRTC/DtlsSrtpKeying.cs` |
 | The endpoint and its JSON types | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCallEndpoint.cs` |
-| The media session (lower level) | `RM/src/HPD-Audio.WebRTC/WebRtcAudioMediaSession.cs` |
-| Defaults (DTLS, codecs, Opus version) | `RM/src/HPD-RealtimeMedia/WebRtcAudioCallDefaults.cs` |
+| Defaults (DTLS, codecs, Opus version) | `RM/src/HPD-RealtimeMedia/RealtimeMediaDefaults.cs` |
+| SDP audio offer/answer | `RM/src/HPD-Media.Sdp/SdpAudioNegotiation.cs` |
 | DTLS for calls | `RM/src/HPD-Media.Dtls.BouncyCastle/BouncyCastleDtlsSrtpHandshake.cs` (`ForCalls`) |
 | ASP.NET Core mapping, problem JSON, OpenAPI | `RM/src/HPD-RealtimeMedia.AspNetCore/*.cs` |
-| The signaling contract | `RM/contracts/hpd-realtime-media-v1.json` |
+| The signaling contract | `RM/contracts/hpd-realtime-media-v2.json` |
 | Signaling examples (bodies, refusals) | `RM/contracts/conformance/signaling.json` |
 | Audio frames and formats | `RM/src/HPD-Audio.Primitives/` (grep `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`, `AudioReadResult`) |
 | Opus and libopus | `RM/src/HPD-Audio.Codecs.Opus/`, `RM/src/HPD-Audio.Codecs.Opus.Native/README.md`, `.../pack/prepare-libopus.cs` |
 | G.711 | `RM/src/HPD-Audio.Codecs.G711/` |
 | ICE, STUN, TURN options | `RM/src/HPD-Media.WebRTC/WebRtcContracts.cs` (large; grep `IceServerOptions`, `IceGatheringPolicy`, `IceDatagramPathOptions`) |
-| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcAudioCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcAudioCallHttpTests.cs` |
+| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcAudioCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcAudioCallHttpTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Calls.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/RtpAudioSessionTests.cs` |
 | A complete server and page used against Chrome | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.WebRTC.BrowserHarness/Program.cs` and `index.html` |
 | The TypeScript client | `FW/typescript/hpd-realtime-media-client/src/call.ts`, `src/http.ts`, `src/generated/models.ts`, `src/generated/services.ts`, `README.md`, `test/call.test.mjs` |
 | Design reasons and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - webrtc/L4-remaining-implementation-proposal.md` |

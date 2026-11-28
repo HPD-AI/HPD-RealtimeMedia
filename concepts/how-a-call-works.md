@@ -10,7 +10,7 @@ WebRTC splits that work into protocols that run in order: an offer and answer to
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs every one of those steps for one call. `WebRtcAudioCallEndpoint` turns HTTP signaling into calls and runs your handler once per call. Here is a call the browser places:
+`WebRtcAudioCall` runs every one of those steps for one call. `WebRtcAudioCallEndpoint` turns HTTP signaling into calls, and the `AudioCallHost` it admits them to runs your handler once per call. Here is a call the browser places:
 
 ```text:no-line-numbers
 Browser                                     Server (HPD)
@@ -57,11 +57,11 @@ On the selected path, the two sides run a DTLS handshake. The roles follow `a=se
 
 ### RTP And RTCP
 
-With keys in place, the call is `Connected`. Encoded audio travels in RTP packets protected by SRTP. The call decodes them into 16-bit PCM frames on `InboundAudio`, and encodes the frames you write to `OutboundAudio`. RTCP shares the same path and sends a report every `RtcpInterval` on average (5 seconds), which gives `RoundTripTime`. See [Realtime Networking](/concepts/realtime-networking) and [Audio Frames](/concepts/audio-frames).
+With keys in place, the call is `Connected`. Encoded audio travels in RTP packets protected by SRTP. The call decodes them into 16-bit PCM frames on `InboundAudio`, and encodes the frames you write to `OutboundAudio`. RTCP shares the same path and sends a report every `RtcpInterval` on average (5 seconds), which gives `Statistics.RoundTripTime`. See [Realtime Networking](/concepts/realtime-networking) and [Audio Frames](/concepts/audio-frames).
 
 ## The Call States
 
-`WebRtcAudioCall.State` is a `WebRtcAudioCallState`, named as the browser's `RTCPeerConnectionState` names its states.
+`AudioCall.State` is an `AudioCallState`, named as the browser's `RTCPeerConnectionState` names its states.
 
 | State | Meaning |
 | --- | --- |
@@ -70,7 +70,7 @@ With keys in place, the call is `Connected`. Encoded audio travels in RTP packet
 | `Connected` | Media can flow. |
 | `Disconnected` | ICE consent on the path has not been refreshed recently. |
 | `Failed` | The call failed; `Failure` says why. |
-| `Closed` | The call was disposed. |
+| `Closed` | The call ended: it was hung up or disposed, or its host ended it. `End` says why. |
 
 These are the moves between them:
 
@@ -83,13 +83,23 @@ These are the moves between them:
 | `Disconnected` | `Connected` | Consent is refreshed. |
 | `Connected` or `Disconnected` | `Failed` | Consent expires after the failed timeout, 16 seconds (`IceFailed`). |
 | `Connected` | `Connecting`, then `Connected` | `RenegotiateAsync` receives new ICE credentials and restarts ICE. The call returns to `Connected` whether or not the new path is found, since a failed restart leaves it on the old path. |
-| Any | `Closed` | `DisposeAsync`. |
+| Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host. |
 
 `Failed` moves only to `Closed`, and `Closed` is final. No `WebRtcAudioCallOptions` member changes the two consent timeouts.
 
-`WaitForConnectedAsync` completes on `Connected`. It throws a `WebRtcAudioCallException` with the reason if the call fails first, and with `InvalidState` if the call is disposed before it connects.
+`WaitForConnectedAsync` completes on `Connected`. It throws an `AudioCallException` with the reason if the call fails first, and with `InvalidState` if the call closes before it connects. `WaitForEndAsync` completes when the call has failed or closed.
 
-`WebRtcAudioCallEndpoint` disposes a call when its handler returns or when the call reaches `Failed` or `Closed`, so every call it runs ends in `Closed`. A failed call keeps its `Failure`. The endpoint reads `ReadStateChangesAsync` itself, and each change goes to one reader, so a handler detects the end of a call by its inbound read loop finishing. See [Failure Reasons](/reference/failure-reasons).
+`AudioCallHost` ends a call when its handler returns or when the call reaches `Failed`, and cancels the handler's token when the call ends first, so every call it runs ends in `Closed`. A failed call keeps its `Failure`. `AudioCall.End` says why the call ended:
+
+| `End` | Meaning |
+| --- | --- |
+| `HungUp` | This side hung up: the handler returned, or your code called `HangUpAsync` or disposed the call. |
+| `RemoteHungUp` | The peer hung up, for example by replacing the call with `restart_pc: true`. |
+| `Failed` | The call failed; `Failure` says why. |
+| `HandlerFaulted` | The handler threw before the call ended. The host reports the exception through `AudioCallHostOptions.HandlerFailed`, which by default writes it with `Trace.TraceError`. |
+| `HostStopped` | The host or the endpoint that admitted the call was disposed. |
+
+`ReadStateChangesAsync` is a broadcast. Any number of readers can read it at once, each starts with the current state and sees every later change, and each ends after `Closed`. A handler may read it freely. See [Failure Reasons](/reference/failure-reasons).
 
 ## The Layers And Their Packages
 
@@ -98,8 +108,10 @@ Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.Asp
 | Layer | Package | What it holds |
 | --- | --- | --- |
 | HTTP signaling | `HPD-RealtimeMedia.AspNetCore` | `MapWebRtcAudioCalls`, problem JSON, the OpenAPI contract |
-| Defaults | `HPD-RealtimeMedia` | `WebRtcAudioCallDefaults`; references BouncyCastle DTLS and Opus |
-| Call, endpoint, media session | `HPD-Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `WebRtcAudioMediaSession` |
+| Defaults | `HPD-RealtimeMedia` | `RealtimeMediaDefaults`; references BouncyCastle DTLS and Opus |
+| WebRTC call and endpoint | `HPD-Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `DtlsSrtpKeying` |
+| RTP call and media session | `HPD-Audio.Rtp` | `RtpAudioCall`, `RtpAudioSession`, `RtpAudioCodec` |
+| Call model and host | `HPD-Audio.Calls` | `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure` |
 | SDP negotiation, ICE, STUN, TURN | `HPD-Media.WebRTC` | The answer and offer builder, the ICE agent |
 | SDP | `HPD-Media.Sdp` | SDP parsing and writing |
 | DTLS | `HPD-Media.Dtls.BouncyCastle` | The DTLS-SRTP handshake |
@@ -110,13 +122,13 @@ Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.Asp
 | Codecs | `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native` | Codec contracts, G.711, Opus, the bundled libopus |
 | Frames | `HPD-Audio.Primitives` | `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink` |
 
-`HPD-Audio.WebRTC` does not reference a DTLS implementation. Reference it without `HPD-RealtimeMedia` to supply your own through `WebRtcAudioCallOptions.Dtls`. `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, and `HPD-Media.Rtp.Repair` are separate packages a call does not use. `HPD-Buffers`, `HPD-Media.Diagnostics`, and `HPD-Audio.Connections` support the others. The [package map](/reference/) shows the whole graph.
+`HPD-Audio.WebRTC` does not reference a DTLS implementation. Reference it without `HPD-RealtimeMedia` to supply your own through `WebRtcAudioCallOptions.Dtls`. `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, and `HPD-Media.Rtp.Repair` are separate packages a call does not use. `HPD-Buffers` and `HPD-Media.Diagnostics` support the others. The [package map](/reference/) shows the whole graph.
 
 ## When To Go Below WebRtcAudioCall
 
-`WebRtcAudioCall` makes fixed choices: one audio stream, its own ICE agent on one UDP socket, and the DTLS handshake `WebRtcAudioCallOptions.Dtls` creates. Once connected, `call.Session` exposes the running `WebRtcAudioMediaSession` for anything the call does not surface.
+`WebRtcAudioCall` makes fixed choices: one audio stream, its own ICE agent on one UDP socket, and the DTLS handshake `WebRtcAudioCallOptions.Dtls` creates. Once connected, `Session` on the `RtpAudioCall` exposes the running `RtpAudioSession` for anything the call does not surface.
 
-Use `WebRtcAudioMediaSession` directly when you bring your own ICE path or DTLS handshake. See [Media Session](/guides/media-session).
+Use `RtpAudioSession` directly when you bring your own datagram path or keying. See [RTP Audio Session](/guides/rtp-audio-session).
 
 ## Where To Learn More
 

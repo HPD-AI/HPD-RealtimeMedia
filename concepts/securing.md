@@ -27,7 +27,7 @@ A call uses DTLS-SRTP (RFC 5763, RFC 5764). Each side puts the SHA-256 fingerpri
                                           SRTP and SRTCP packets
 ```
 
-The fingerprint is what ties the encrypted media to the signaling. Peer certificates are not chain-validated; the fingerprint check is the identity check.
+The fingerprint is what ties the encrypted media to the signaling. Peer certificates are not chain-validated; the fingerprint check is the identity check. The call runs the handshake through `DtlsSrtpKeying`, whose `ExpectedPeerIdentity` is required, so no call skips the check.
 
 ### The Certificate
 
@@ -46,7 +46,7 @@ One side is the DTLS client and the other the server. The role follows the `a=se
 
 When HPD answers, it answers `active` to an offer of `actpass` and `passive` to an offer of `active`. A browser offers `actpass`, so when HPD answers a browser it is the DTLS client. When HPD offers, it offers `actpass` and the browser's answer decides; Chrome answers `active`, which makes HPD the server.
 
-As a server, the default handshake keeps reading after the handshake completes, for at least the handshake timeout (10 seconds by default). If the server's last flight is lost, the client retransmits its own final flight, and the lingering server answers it again instead of leaving the client to time out. As a client it does not linger. `BouncyCastleDtlsSrtpHandshake.ForCalls` sets this per role, and `WebRtcAudioCallDefaults.Options` uses it.
+As a server, the default handshake keeps reading after the handshake completes, for at least the handshake timeout (10 seconds by default). If the server's last flight is lost, the client retransmits its own final flight, and the lingering server answers it again instead of leaving the client to time out. As a client it does not linger. `BouncyCastleDtlsSrtpHandshake.ForCalls` sets this per role, and `RealtimeMediaDefaults.WebRtc` uses it.
 
 ### SRTP
 
@@ -59,11 +59,11 @@ The DTLS handshake also picks the SRTP protection profile. `SrtpProfiles` lists 
 
 The DTLS server chooses: it takes the first profile in its own list that the client offered. So the order in `SrtpProfiles` decides only when HPD is the server. When HPD answers Chrome, HPD is the client and Chrome chooses; in testing Chrome chose `AES_CM_128_HMAC_SHA1_80`. Both profiles have carried audio against Chrome.
 
-Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a 64-packet replay window drops packets that repeat one already received. `call.DroppedRtpPackets` counts inbound RTP packets the call dropped.
+Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a 64-packet replay window drops packets that repeat one already received. `Statistics.DroppedPackets` on the call counts inbound RTP packets it dropped.
 
 ### When The Check Fails
 
-If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, and `WaitForConnectedAsync` throws. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls_failed) covers where the reason surfaces.
+If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, `call.End` is `AudioCallEnd.Failed`, and `WaitForConnectedAsync` throws an `AudioCallException`. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls_failed) covers where the reason surfaces.
 
 ## What Is Not Protected
 
@@ -80,7 +80,7 @@ These options on `WebRtcAudioCallOptions` control DTLS and SRTP:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `Dtls` | `Func<DtlsRole, ISecureHandshake>` | `BouncyCastleDtlsSrtpHandshake.ForCalls()` in `WebRtcAudioCallDefaults.Options` | Creates the DTLS-SRTP handshake for the role the SDP resolved. Required. |
+| `Dtls` | `Func<DtlsRole, ISecureHandshake>` | `BouncyCastleDtlsSrtpHandshake.ForCalls()` in `RealtimeMediaDefaults.WebRtc` | Creates the DTLS-SRTP handshake for the role the SDP resolved. Required. |
 | `Certificate` | `X509Certificate2?` | `null` | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 
@@ -99,7 +99,7 @@ using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 using X509Certificate2 certificate = new CertificateRequest("CN=Calls", key, HashAlgorithmName.SHA256)
     .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Certificate = certificate,
     Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls(new BouncyCastleDtlsOptions { HandshakeTimeout = TimeSpan.FromSeconds(15) })

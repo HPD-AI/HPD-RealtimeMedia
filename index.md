@@ -34,14 +34,15 @@ titleTemplate: WebRTC audio for .NET
       <div class="hpd-pv" aria-hidden="true">
         <div class="hpd-ide">
           <div class="hpd-ide__bar"><span class="hpd-ide__dots"><i></i><i></i><i></i></span><b>Program.cs</b><span>Run</span></div>
-          <pre class="hpd-ide__code"><code><span class="kw">var</span> calls = <span class="kw">new</span> <span class="ty">WebRtcAudioCallEndpoint</span>(
-    <span class="ty">WebRtcAudioCallDefaults</span>.Options, <span class="kw">async</span> call =&gt;
+          <pre class="hpd-ide__code"><code><span class="kw">var</span> calls = <span class="kw">new</span> <span class="ty">AudioCallHost</span>(<span class="kw">async</span> (call, ct) =&gt;
 {
     <span class="kw">while</span> (<span class="kw">await</span> call.InboundAudio!.<span class="fn">ReadAsync</span>()
            <span class="kw">is</span> { HasFrame: <span class="kw">true</span> } read)
         call.OutboundAudio!.<span class="fn">TryWrite</span>(read.Frame);
 });
-app.<span class="fn">MapWebRtcAudioCalls</span>(calls);</code></pre>
+<span class="kw">var</span> webrtc = <span class="kw">new</span> <span class="ty">WebRtcAudioCallEndpoint</span>(
+    calls, <span class="ty">RealtimeMediaDefaults</span>.WebRtc);
+app.<span class="fn">MapWebRtcAudioCalls</span>(webrtc);</code></pre>
           <div class="hpd-ide__run">
             <div class="hpd-ide__label">Call pc_7c2e…0265</div>
             <ol class="hpd-ide__events">

@@ -53,7 +53,7 @@ const plan = [
     ['Generate A Client', 'clients/generate-a-client']
   ]],
   ['Building Blocks', [
-    ['Media Session', 'guides/media-session'],
+    ['RTP Audio Session', 'guides/rtp-audio-session'],
     ['ICE Agent', 'guides/ice-agent'],
     ['SDP Negotiation', 'guides/sdp-negotiation'],
     ['SRTP', 'guides/srtp'],
@@ -62,6 +62,8 @@ const plan = [
   ['Development', [['Development', 'development/index']]],
   ['Reference', [
     ['Packages', 'reference/index'],
+    ['AudioCall', 'reference/audio-call'],
+    ['AudioCallHost', 'reference/audio-call-host'],
     ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
     ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
     ['Failure Reasons', 'reference/failure-reasons'],
@@ -70,6 +72,10 @@ const plan = [
     ['Standards', 'reference/standards'],
     ['Native libopus', 'reference/native-libopus'],
     ['Compatibility', 'reference/compatibility']
+  ]],
+  ['Changelog', [
+    ['Changelog', 'changelog/index'],
+    ['One Call Model', 'changelog/2026-11-27-call-model']
   ]]
 ]
 
@@ -108,7 +114,8 @@ export default defineConfig({
       { text: 'Concepts', link: '/concepts/how-a-call-works' },
       { text: 'Guides', link: '/guides/codecs' },
       { text: 'Clients', link: '/clients/' },
-      { text: 'Reference', link: '/reference/' }
+      { text: 'Reference', link: '/reference/' },
+      { text: 'Changelog', link: '/changelog/' }
     ],
 
     outline: {

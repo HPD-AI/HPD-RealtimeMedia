@@ -1,33 +1,55 @@
 # Call Options
 
-This guide lists every member of `WebRtcAudioCallOptions`, shows how to start from `WebRtcAudioCallDefaults` and change only what you need, and says when to change each option. It is for developers configuring calls for a real deployment.
+This guide lists every option a WebRTC call takes, at each of its three levels, shows how to start from `RealtimeMediaDefaults.WebRtc` and change only what you need, and says when to change each option. It is for developers configuring calls for a real deployment.
 
 ## When To Use This
 
-Read this when the defaults stop fitting: the browser is on another machine, you need TURN, you want G.711 only, or you want quality numbers sooner. Every call and every endpoint takes one `WebRtcAudioCallOptions` instance. `WebRtcAudioCallEndpoint` passes the same instance to every call it answers; for calls that need different options, run [several endpoints](/guides/multiple-endpoints).
+Read this when the defaults stop fitting: the browser is on another machine, you need TURN, you want G.711 only, or you want quality numbers sooner. Every WebRTC call and every `WebRtcAudioCallEndpoint` takes one `WebRtcAudioCallOptions` instance. The endpoint passes the same instance to every call it answers; for calls that need different options, run [several endpoints](/guides/multiple-endpoints) on one host.
+
+## The Three Levels
+
+Options are records that build on each other. Each call kind sees only the options that apply to it:
+
+```text:no-line-numbers
+AudioCallOptions          every call kind       InboundAudioSink, InboundFrameCapacity
+  ^
+RtpAudioCallOptions       calls carried on RTP  Codecs, BindAddress, AdvertisedAddress,
+  ^                                             RtcpInterval
+WebRtcAudioCallOptions    WebRTC calls          Dtls, IceServers, IcePolicy, Certificate,
+                                                SrtpProfiles, GatheringTimeout
+```
+
+| Level | Namespace | Kind | Members |
+| --- | --- | --- | --- |
+| `AudioCallOptions` | `HPD.Audio.Calls` | abstract record | How decoded inbound audio is delivered. |
+| `RtpAudioCallOptions` | `HPD.Audio.Rtp` | abstract record, derives from `AudioCallOptions` | Codecs, addressing, and RTCP. |
+| `WebRtcAudioCallOptions` | `HPD.Audio.WebRTC` | sealed record, derives from `RtpAudioCallOptions` | DTLS, ICE, and SRTP. |
+
+You create only the last level; the first two are abstract. A `WebRtcAudioCallOptions` instance carries every member of all three, and a `with` expression on it can change any of them.
 
 ## Start From The Defaults
 
-`WebRtcAudioCallDefaults`, in `HPD.RealtimeMedia`, has three members:
+`RealtimeMediaDefaults`, in `HPD.RealtimeMedia`, has three members:
 
 | Member | Type | Value |
 | --- | --- | --- |
-| `Options` | `WebRtcAudioCallOptions` | `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs = Codecs`. Every other option keeps its record default. |
-| `Codecs` | `IReadOnlyList<WebRtcAudioCodec>` | Opus, then PCMU, when libopus loads. PCMU alone when it does not. |
+| `WebRtc` | `WebRtcAudioCallOptions` | `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs = Codecs`. Every other option keeps its record default. |
+| `Codecs` | `IReadOnlyList<RtpAudioCodec>` | Opus, then PCMU, when libopus loads. PCMU alone when it does not. |
 | `OpusVersion` | `string?` | The loaded libopus version, such as `libopus 1.5.2`, or null when Opus is unavailable. |
 
-`Options` and `Codecs` build a new instance on every read. Read `Options` once and keep the result.
+`WebRtc` and `Codecs` build a new instance on every read. Read `WebRtc` once and keep the result.
 
-Reading `Options` evaluates `Codecs`, which loads libopus, even if you then replace `Codecs`. The library loads once per process. To avoid loading it at all, build the options yourself, as in [G.711 Without libopus](#g-711-without-libopus).
+Reading `WebRtc` evaluates `Codecs`, which loads libopus, even if you then replace `Codecs`. The library loads once per process. To avoid loading it at all, build the options yourself, as in [G.711 Without libopus](#g-711-without-libopus).
 
 ```csharp
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
-Console.WriteLine(WebRtcAudioCallDefaults.OpusVersion ?? "Opus unavailable: offering PCMU only");
+Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "Opus unavailable: offering PCMU only");
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options; // read once, then reuse
-foreach (WebRtcAudioCodec codec in options.Codecs)
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc; // read once, then reuse
+foreach (RtpAudioCodec codec in options.Codecs)
 {
     Console.WriteLine($"{codec.RtpMap.EncodingName}/{codec.RtpMap.ClockRate}");
 }
@@ -37,40 +59,43 @@ On a platform with the bundled libopus this prints `libopus 1.5.2`, `opus/48000`
 
 ## Change Options With `with`
 
-`WebRtcAudioCallOptions` is a record with init-only properties. A `with` expression copies it and changes the members you name. The original stays as it was, so one set of defaults can feed several variants:
+A `with` expression copies the record and changes the members you name, at any level. The original stays as it was, so one set of defaults can feed several variants:
 
 ```csharp
 using System.Net;
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
+using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions defaults = WebRtcAudioCallDefaults.Options;
+WebRtcAudioCallOptions defaults = RealtimeMediaDefaults.WebRtc;
 WebRtcAudioCallOptions lan = defaults with { AdvertisedAddress = IPAddress.Parse("192.168.1.20") };
-WebRtcAudioCallOptions g711 = lan with { Codecs = [WebRtcAudioCodec.Pcmu(), WebRtcAudioCodec.Pcma()] };
+WebRtcAudioCallOptions g711 = lan with { Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()] };
+WebRtcAudioCallOptions relay = g711 with { IcePolicy = IceGatheringPolicy.RelayOnly, InboundFrameCapacity = 100 };
 ```
 
 `with` copies references. Variants share the same `Dtls` factory, `Certificate`, and `InboundAudioSink` objects.
 
 ## Options
 
-The defaults below are the record's own. `WebRtcAudioCallDefaults.Options` changes only `Dtls` and `Codecs`.
+The defaults below are the records' own. `RealtimeMediaDefaults.WebRtc` changes only `Dtls` and `Codecs`.
 
-| Option | Type | Default | Effect | In depth |
-| --- | --- | --- | --- | --- |
-| `Dtls` | `Func<DtlsRole, ISecureHandshake>` | Required, no default | Creates the DTLS-SRTP handshake once the call knows its DTLS role. | [Securing](/concepts/securing) |
-| `Codecs` | `IReadOnlyList<WebRtcAudioCodec>` | `[WebRtcAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. At least one is required. | [Codecs](/guides/codecs) |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | TURN servers for a relay candidate. A `stun:` entry gathers nothing on the server. | [TURN And Relay](/guides/turn-and-relay) |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. | [TURN And Relay](/guides/turn-and-relay) |
-| `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to, on an ephemeral port. | [Network Scenarios](/guides/network-scenarios) |
-| `AdvertisedAddress` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. | [Network Scenarios](/guides/network-scenarios) |
-| `Certificate` | `X509Certificate2?` | `null` | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate per call. | [Securing](/concepts/securing#the-certificate) |
-| `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. | [Securing](/concepts/securing#srtp) |
-| `RtcpInterval` | `TimeSpan` | 5 seconds | The mean interval between RTCP reports. | [Call Quality](/guides/call-quality) |
-| `InboundAudioSink` | `IAudioFrameViewSink?` | `null` | Receives decoded frames directly on the receive loop. When set, `InboundAudio` is null. | [Allocation-Free Audio](/guides/allocation-free-audio) |
-| `InboundFrameCapacity` | `int` | 50 | How many decoded frames `InboundAudio` buffers before it drops new ones. | [Audio Frames](/concepts/audio-frames#inbound-audio) |
-| `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. | [Signaling](/concepts/signaling#what-the-answer-contains) |
+| Option | Level | Type | Default | Effect | In depth |
+| --- | --- | --- | --- | --- | --- |
+| `InboundAudioSink` | `AudioCallOptions` | `IAudioFrameViewSink?` | `null` | Receives decoded frames directly on the receive loop. When set, `InboundAudio` is null. | [Allocation-Free Audio](/guides/allocation-free-audio) |
+| `InboundFrameCapacity` | `AudioCallOptions` | `int` | 50 | How many decoded frames `InboundAudio` buffers before it drops new ones. | [Audio Frames](/concepts/audio-frames#inbound-audio) |
+| `Codecs` | `RtpAudioCallOptions` | `IReadOnlyList<RtpAudioCodec>` | `[RtpAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. At least one is required. | [Codecs](/guides/codecs) |
+| `BindAddress` | `RtpAudioCallOptions` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to, on an ephemeral port. | [Network Scenarios](/guides/network-scenarios) |
+| `AdvertisedAddress` | `RtpAudioCallOptions` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. | [Network Scenarios](/guides/network-scenarios) |
+| `RtcpInterval` | `RtpAudioCallOptions` | `TimeSpan` | 5 seconds | The mean interval between RTCP reports. | [Call Quality](/guides/call-quality) |
+| `Dtls` | `WebRtcAudioCallOptions` | `Func<DtlsRole, ISecureHandshake>` | Required, no default | Creates the DTLS-SRTP handshake once the call knows its DTLS role. | [Securing](/concepts/securing) |
+| `IceServers` | `WebRtcAudioCallOptions` | `ReadOnlyMemory<IceServerOptions>` | empty | TURN servers for a relay candidate. A `stun:` entry gathers nothing on the server. | [TURN And Relay](/guides/turn-and-relay) |
+| `IcePolicy` | `WebRtcAudioCallOptions` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. | [TURN And Relay](/guides/turn-and-relay) |
+| `Certificate` | `WebRtcAudioCallOptions` | `X509Certificate2?` | `null` | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate per call. | [Securing](/concepts/securing#the-certificate) |
+| `SrtpProfiles` | `WebRtcAudioCallOptions` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. | [Securing](/concepts/securing#srtp) |
+| `GatheringTimeout` | `WebRtcAudioCallOptions` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. | [Signaling](/concepts/signaling#what-the-answer-contains) |
 
-`IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`.
+`IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IAudioFrameViewSink` is in `HPD.Audio.Primitives`.
 
 ## Dtls
 
@@ -97,7 +122,7 @@ Func<DtlsRole, ISecureHandshake> forCalls = BouncyCastleDtlsSrtpHandshake.ForCal
     HandshakeTimeout = TimeSpan.FromSeconds(15)
 });
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Dtls = role =>
     {
@@ -124,7 +149,7 @@ using HPD.Audio.WebRTC;
 using HPD.Media.Transport;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions gcmOnly = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions gcmOnly = RealtimeMediaDefaults.WebRtc with
 {
     SrtpProfiles = [SrtpProtectionProfile.AeadAes128Gcm]
 };
@@ -132,9 +157,9 @@ WebRtcAudioCallOptions gcmOnly = WebRtcAudioCallDefaults.Options with
 
 ## RtcpInterval, InboundFrameCapacity, And GatheringTimeout
 
-`RtcpInterval` is a mean; each interval is randomized around it. A shorter interval gives `RoundTripTime` sooner and sends more RTCP.
+`RtcpInterval` is a mean; each interval is randomized around it. A shorter interval gives `Statistics.RoundTripTime` sooner and sends more RTCP.
 
-`InboundFrameCapacity` sizes the queue behind `InboundAudio`. With 20 ms frames, 50 frames hold about a second. When it is full, the newest frame is dropped and counted in `DroppedRtpPackets`.
+`InboundFrameCapacity` sizes the queue behind `InboundAudio`. With 20 ms frames, 50 frames hold about a second. When it is full, the newest frame is dropped and counted in `Statistics.DroppedPackets`.
 
 `GatheringTimeout` bounds how long `AnswerAsync` and `OfferAsync` wait for local candidates. When it runs out, the description carries the candidates found so far. If there are none, the call throws `ice_failed`. A TURN allocation happens during gathering, so a slow TURN server can need more time.
 
@@ -142,9 +167,9 @@ WebRtcAudioCallOptions gcmOnly = WebRtcAudioCallDefaults.Options with
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
-    RtcpInterval = TimeSpan.FromSeconds(2),  // RoundTripTime arrives sooner
+    RtcpInterval = TimeSpan.FromSeconds(2),  // Statistics.RoundTripTime arrives sooner
     InboundFrameCapacity = 100,              // about 2 s of 20 ms frames
     GatheringTimeout = TimeSpan.FromSeconds(2)
 };
@@ -152,20 +177,21 @@ WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
 
 ## InboundAudioSink
 
-`InboundAudioSink` skips the per-frame copy and queue. The sink runs on the receive loop and sees each frame as a view valid only during `TryWrite`. Because the endpoint gives every call the same options, one sink instance receives the frames of every call.
+`InboundAudioSink` skips the per-frame copy and queue. The sink runs on the receive loop and sees each frame as a view valid only during `TryWrite`. Because an endpoint gives every call the same options, one sink instance receives the frames of every call on that endpoint.
 
 ## G.711 Without libopus
 
 Build the options yourself so libopus is never loaded:
 
 ```csharp
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.Media.Dtls.BouncyCastle;
 
 var options = new WebRtcAudioCallOptions
 {
     Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls(),
-    Codecs = [WebRtcAudioCodec.Pcmu(), WebRtcAudioCodec.Pcma()]
+    Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()]
 };
 ```
 
@@ -173,7 +199,7 @@ var options = new WebRtcAudioCallOptions
 
 ### Opus Disappears
 
-`new WebRtcAudioCallOptions { ... }` starts from the record defaults, whose `Codecs` is PCMU alone. Start from `WebRtcAudioCallDefaults.Options` to keep Opus, or list it yourself as [Codecs](/guides/codecs) shows.
+`new WebRtcAudioCallOptions { ... }` starts from the record defaults, whose `Codecs` (from `RtpAudioCallOptions`) is PCMU alone. Start from `RealtimeMediaDefaults.WebRtc` to keep Opus, or list it yourself as [Codecs](/guides/codecs) shows.
 
 ### A Hand-Written Dtls Factory Does Not Linger
 

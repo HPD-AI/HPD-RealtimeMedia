@@ -8,37 +8,41 @@ The defaults suit most browser calls, so read this when you need G.711 only, wan
 
 ## The Presets
 
-Each codec a call may negotiate is a `WebRtcAudioCodec`: an SDP rtpmap, optional fmtp parameters, and the factory that encodes and decodes it. Three presets cover browser calls:
+Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Audio.Rtp` namespace: an SDP rtpmap (`RtpMap`), optional fmtp parameters (`FmtpParameters`), and the factory that encodes and decodes it (`Factory`). Three presets cover browser calls:
 
 | Preset | Payload type | rtpmap | fmtp | Frames |
 | --- | --- | --- | --- | --- |
-| `WebRtcAudioCodec.Opus(factory)` | 111 | `opus/48000/2` | `minptime=10;useinbandfec=1` | 48000 Hz, 2 channels |
-| `WebRtcAudioCodec.Pcmu()` | 0 | `PCMU/8000` | none | 8000 Hz, 1 channel |
-| `WebRtcAudioCodec.Pcma()` | 8 | `PCMA/8000` | none | 8000 Hz, 1 channel |
+| `RtpAudioCodec.Opus(factory)` | 111 | `opus/48000/2` | `minptime=10;useinbandfec=1` | 48000 Hz, 2 channels |
+| `RtpAudioCodec.Pcmu()` | 0 | `PCMU/8000` | none | 8000 Hz, 1 channel |
+| `RtpAudioCodec.Pcma()` | 8 | `PCMA/8000` | none | 8000 Hz, 1 channel |
 
 Frames are always 16-bit little-endian PCM, and outbound frames are 20 ms. See [Audio Frames](/concepts/audio-frames).
 
 `Opus` takes an `IAudioCodecFactory`, usually `new OpusCodecFactory(libOpusFactory)`. `Pcmu` and `Pcma` use the managed `G711CodecFactory` and need nothing native.
 
+`RtpAudioCodec.Combine(codecs)` turns a list into one `IAudioCodecFactory`, where the first codec that can make a format wins. You need it only when you run an [`RtpAudioSession`](/guides/rtp-audio-session) yourself, whose `Codecs` option takes a single factory; calls take the list.
+
 ## Order Is Preference
 
-`WebRtcAudioCallOptions.Codecs` lists codecs in preference order. When answering, the call walks your list in order and keeps each codec the offer also has, matched by encoding name, clock rate, and channel count. The answer lists the matches in your order, using the payload types the offer assigned, and the first match is the codec the call sends. The payload types in the presets matter when HPD makes the offer.
+The `Codecs` option lists codecs in preference order. It is declared on `RtpAudioCallOptions`, so `WebRtcAudioCallOptions` has it. When answering, the call walks your list in order and keeps each codec the offer also has, matched by encoding name, clock rate, and channel count. The answer lists the matches in your order, using the payload types the offer assigned, and the first match is the codec the call sends. The payload types in the presets matter when HPD makes the offer.
 
 If no codec matches, the offer is refused with `no_common_codec`.
 
 ## The Defaults
 
-`WebRtcAudioCallDefaults.Codecs`, which `WebRtcAudioCallDefaults.Options` uses, is:
+`RealtimeMediaDefaults.Codecs`, which `RealtimeMediaDefaults.WebRtc` uses, is:
 
 - Opus, then PCMU, when libopus loads.
 - PCMU alone when it does not.
 
-The defaults load libopus once, with default `LibOpusOptions`. `WebRtcAudioCallDefaults.OpusVersion` holds the loaded version, such as `libopus 1.5.2`, or null when Opus is unavailable:
+Options you build without the defaults start from `[RtpAudioCodec.Pcmu()]`, the default of `Codecs` itself.
+
+The defaults load libopus once, with default `LibOpusOptions`. `RealtimeMediaDefaults.OpusVersion` holds the loaded version, such as `libopus 1.5.2`, or null when Opus is unavailable:
 
 ```csharp
 using HPD.RealtimeMedia;
 
-Console.WriteLine(WebRtcAudioCallDefaults.OpusVersion ?? "Opus unavailable; offering PCMU only");
+Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "Opus unavailable; offering PCMU only");
 ```
 
 ## The Bundled libopus
@@ -71,6 +75,7 @@ Create the libopus factory yourself to change the encoder settings:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
@@ -80,11 +85,11 @@ if (!LibOpusCodecProviderFactory.TryCreate(settings, out LibOpusCodecProviderFac
     Console.WriteLine($"libopus unavailable ({error}); offering PCMU only.");
 }
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = opus is null
-        ? WebRtcAudioCallDefaults.Codecs
-        : [WebRtcAudioCodec.Opus(new OpusCodecFactory(opus)), WebRtcAudioCodec.Pcmu()]
+        ? RealtimeMediaDefaults.Codecs
+        : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
 ```
 
@@ -96,6 +101,7 @@ Point `LibraryPath` at the shared library:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
@@ -109,9 +115,9 @@ if (!LibOpusCodecProviderFactory.TryCreate(
 
 Console.WriteLine(opus!.Version); // the loaded library's version string
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
-    Codecs = [WebRtcAudioCodec.Opus(new OpusCodecFactory(opus)), WebRtcAudioCodec.Pcmu()]
+    Codecs = [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
 ```
 
@@ -122,12 +128,13 @@ A library that loads but lacks the libopus entry points is refused with `The loa
 List only the G.711 presets. G.711 runs in managed code:
 
 ```csharp
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
-    Codecs = [WebRtcAudioCodec.Pcmu(), WebRtcAudioCodec.Pcma()]
+    Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()]
 };
 ```
 
@@ -161,7 +168,7 @@ A renegotiation that changes the sending codec is refused with `renegotiation_re
 
 ### Opus Missing On A Platform
 
-On a platform without a bundled build and no system libopus, the defaults offer PCMU only, and your frames are 8000 Hz mono. Check `WebRtcAudioCallDefaults.OpusVersion` at startup, and write frame code that reads the format from `InboundAudio` rather than assuming 48000 Hz.
+On a platform without a bundled build and no system libopus, the defaults offer PCMU only, and your frames are 8000 Hz mono. Check `RealtimeMediaDefaults.OpusVersion` at startup, and write frame code that reads the format from `InboundAudio` rather than assuming 48000 Hz.
 
 ### No Common Codec
 
@@ -171,5 +178,5 @@ A `Codecs` list the browser does not share, such as PCMA alone when the browser 
 
 - [Native libopus](/reference/native-libopus): the bundled RIDs, the build script, and licensing.
 - [Audio Frames](/concepts/audio-frames): the PCM format each codec produces.
-- [Call Options](/guides/call-options): every other `WebRtcAudioCallOptions` setting.
+- [Call Options](/guides/call-options): every other call option.
 - [Native AOT](/guides/native-aot): publishing with the bundled libopus beside the binary.

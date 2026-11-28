@@ -10,7 +10,7 @@ It has no native WebRTC library and needs no media server. Your ASP.NET Core app
 
 The stack covers what a browser call needs: SDP offer and answer, ICE with STUN and TURN, ICE restart, DTLS-SRTP, RTP and RTCP, and the Opus and G.711 codecs. Each layer below the call is a separate package you can use on its own. Everything is Native AOT-compatible.
 
-Your code sees one object per call, a `WebRtcAudioCall`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`.
+Your code sees one object per call, an `AudioCall`, passed to the handler you give an `AudioCallHost`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`.
 
 ## What You Need
 
@@ -28,7 +28,7 @@ Your code sees one object per call, a `WebRtcAudioCall`. You read the caller's a
 
 | Package | Install | What it is for |
 | --- | --- | --- |
-| `HPD-RealtimeMedia` | `dotnet add package HPD-RealtimeMedia` | The call API with DTLS, Opus (bundled libopus), and G.711 wired in. `WebRtcAudioCallDefaults.Options` gives ready-made call settings. |
+| `HPD-RealtimeMedia` | `dotnet add package HPD-RealtimeMedia` | The call API with DTLS, Opus (bundled libopus), and G.711 wired in. `RealtimeMediaDefaults.WebRtc` gives ready-made call settings. |
 | `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST` and `PATCH /offer`, refusals as `application/problem+json` with a `reason`, and the OpenAPI document clients are generated from. |
 | `@hpd/realtime-media-client` | `npm install @hpd/realtime-media-client` | The browser client. It keeps the call id, trickles late candidates, restarts ICE, opens the microphone, plays the remote audio, reads stats, and reports refusals as typed errors. |
 

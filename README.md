@@ -5,16 +5,17 @@ server. Answer a browser's call, get PCM frames in and out, and deploy it as one
 binary.
 
 ```csharp
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
     {
         call.OutboundAudio!.TryWrite(read.Frame); // echo
     }
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
-app.MapWebRtcAudioCalls(calls);
+app.MapWebRtcAudioCalls(webrtc);
 ```
 
 This repository is the documentation site. The code lives in

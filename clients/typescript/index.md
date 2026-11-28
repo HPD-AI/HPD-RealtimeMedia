@@ -119,7 +119,7 @@ keep an element playing if you route the stream through an `AudioContext`.
 ## The Call Lifecycle
 
 `call.state` is a `RealtimeAudioCallState`, with the same names as the server's
-`WebRtcAudioCallState`: `new`, `connecting`, `connected`, `disconnected`, `failed`, and `closed`.
+`AudioCallState`: `new`, `connecting`, `connected`, `disconnected`, `failed`, and `closed`.
 The `state` event fires once per change; setting the same state twice fires nothing.
 
 With the default reconnect policy:
@@ -302,13 +302,13 @@ Calling it again does nothing.
 
 `close()` sends nothing to the server. The server's call ends when ICE consent expires, as
 `Failed` with `ice_failed`, and its inbound audio completes. To end the server's call sooner, end
-it from your own server code.
+it from your own server code, for example with `AudioCallHost.EndAsync` and the call's `pc_id`.
 
 ## Errors
 
 Every error the client raises is a `RealtimeMediaError` with `reason`, `status`, `problem`, and
-`message`. `reason` is the server's [failure reason](/reference/failure-reasons) from the problem
-body, or one of the client's own: `network`, `unexpected_response`, or `media_unavailable`. That
+`message`. `reason` is typed `AudioCallFailure | RealtimeMediaClientReason`: the server's
+[failure reason](/reference/failure-reasons) from the problem body, or one of the client's own: `network`, `unexpected_response`, or `media_unavailable`. That
 page lists what each reason means and when the client raises it.
 
 | Where | How it reaches you |

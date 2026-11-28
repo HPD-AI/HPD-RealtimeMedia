@@ -4,6 +4,10 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **Answer**: The session description that replies to an offer and settles what the call uses. `WebRtcAudioCall.AnswerAsync` writes one, and `WebRtcAudioCallEndpoint` returns it as the `sdp` of a `POST /offer` response. See [Signaling](/concepts/signaling#what-the-answer-contains).
 
+**AudioCall**: One audio call of any kind, the type your handler receives. It carries PCM frames on `InboundAudio` and `OutboundAudio`, reports `State`, `Failure`, `End`, and a `Statistics` snapshot, and ends with `HangUpAsync` or disposal. `WebRtcAudioCall` is the WebRTC kind. See [AudioCall](/reference/audio-call).
+
+**AudioCallHost**: The object that runs your handler once per call, whatever signaling admitted the call. It ends a call when its handler returns, reports a handler that throws through `AudioCallHostOptions.HandlerFailed`, and limits concurrent calls with `MaxCalls`. Several endpoints can share one host. See [AudioCallHost](/reference/audio-call-host).
+
 **Candidate**: An address and port at which a peer may be reachable, exchanged in SDP or trickled later. ICE tests pairs of local and remote candidates to find one that works. See [Connecting](/concepts/connecting).
 
 **Codec**: The encoder and decoder that turn PCM audio into compressed packets and back. A call negotiates one from `WebRtcAudioCallOptions.Codecs`, in your order. The defaults are Opus, then PCMU, or PCMU alone where no bundled libopus loads. See [Codecs](/guides/codecs).
@@ -16,15 +20,15 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string.
 
-**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, runs your handler once per call, and routes later offers and candidates by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
+**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers and candidates by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
 
-**Failure reason**: The `WebRtcAudioCallFailure` value that says why a call or a request failed, such as `ice_failed` or `unknown_call`. It is on `WebRtcAudioCallException.Reason`, on `call.Failure`, and in the `reason` of a refusal body. See [Failure Reasons](/reference/failure-reasons).
+**Failure reason**: The `AudioCallFailure` value that says why a call or a request failed, such as `ice_failed` or `unknown_call`. It is on `AudioCallException.Reason`, on `call.Failure`, and in the `reason` of a refusal body. See [Failure Reasons](/reference/failure-reasons).
 
 **Fingerprint**: A hash of a peer's DTLS certificate, published in its SDP as `a=fingerprint`, so the other side can check the certificate it sees in the handshake. HPD publishes a SHA-256 fingerprint and fails the call with `dtls_failed` when the peer's certificate does not match its fingerprint.
 
 **Frame**: A fixed-duration block of decoded PCM audio. In HPD-RealtimeMedia it is an `AudioFrame`, read from `InboundAudio` and written to `OutboundAudio`; outbound frames are 20 ms long. See [Audio Frames](/concepts/audio-frames).
 
-**G.711**: The telephone-quality codec at 8000 Hz, mono, in two variants: PCMU (µ-law, payload type 0) and PCMA (A-law, payload type 8). HPD-RealtimeMedia supports both through `WebRtcAudioCodec.Pcmu()` and `WebRtcAudioCodec.Pcma()`; PCMU is in the defaults.
+**G.711**: The telephone-quality codec at 8000 Hz, mono, in two variants: PCMU (µ-law, payload type 0) and PCMA (A-law, payload type 8). HPD-RealtimeMedia supports both through `RtpAudioCodec.Pcmu()` and `RtpAudioCodec.Pcma()`; PCMU is in the defaults.
 
 **Host candidate**: A candidate on one of the machine's own interfaces. Each call advertises one, at `AdvertisedAddress`, the bound address, or `127.0.0.1` when bound to the wildcard address. See [Network Scenarios](/guides/network-scenarios).
 
@@ -40,7 +44,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **Opus**: The speech and music codec WebRTC browsers offer, carried at 48000 Hz on two channels. HPD-RealtimeMedia negotiates it on payload type 111 with in-band FEC, using the libopus 1.5.2 that `HPD-Audio.Codecs.Opus.Native` bundles. See [Codecs](/guides/codecs).
 
-**pc_id**: The id `WebRtcAudioCallEndpoint` gives each call, `pc_` followed by 16 lowercase hex digits. Clients send it with later offers and candidates for the same call. See [Signaling API](/reference/signaling-api#the-pc-id-format).
+**pc_id**: The id `WebRtcAudioCallEndpoint` gives each call, from `WebRtcAudioCall.NewId()`: `pc_` followed by 16 lowercase hex digits. Clients send it with later offers and candidates for the same call. See [Signaling API](/reference/signaling-api#the-pc-id-format).
 
 **PCM**: Uncompressed audio as a sequence of sample values. Every frame a call hands you or takes from you is signed 16-bit little-endian PCM, interleaved when it has two channels.
 
@@ -50,9 +54,11 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **Renegotiation**: A new offer and answer for a call that is already running. A later offer goes to `RenegotiateAsync`, which applies most changes, restarts ICE on new credentials, and refuses a change of the sending codec with `renegotiation_rejected`. See [Signaling](/concepts/signaling#renegotiation-and-ice-restart).
 
-**RTCP**: The RTP Control Protocol (RFC 3550), which carries sender and receiver reports about loss, jitter, and timing. Each call sends a report every 5 seconds on average (`RtcpInterval`) on the same path as its audio, and reads `RoundTripTime` from the peer's reports. See [Realtime Networking](/concepts/realtime-networking).
+**RTCP**: The RTP Control Protocol (RFC 3550), which carries sender and receiver reports about loss, jitter, and timing. Each call sends a report every 5 seconds on average (`RtcpInterval`) on the same path as its audio, and reads `Statistics.RoundTripTime` from the peer's reports. See [Realtime Networking](/concepts/realtime-networking).
 
 **RTP**: The Real-time Transport Protocol (RFC 3550), which carries encoded media in numbered, timestamped packets. A call sends and receives one audio stream as RTP, protected by SRTP. See [Realtime Networking](/concepts/realtime-networking).
+
+**RtpAudioSession**: The media layer under an RTP call: keying, SRTP, RTP, RTCP, and the codecs over a datagram path you supply. A connected `WebRtcAudioCall` exposes it as `Session`, with counters and the peer's `RemoteReceptionReport`. See [RTP Audio Session](/guides/rtp-audio-session).
 
 **SDP**: The Session Description Protocol, the text format of offers and answers. HPD writes one audio section per description, with `UDP/TLS/RTP/SAVPF`, `a=rtcp-mux`, and every local candidate. See [Signaling](/concepts/signaling).
 
@@ -70,9 +76,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **TURN**: Traversal Using Relays around NAT (RFC 8656), a server that relays traffic when the peers cannot reach each other directly. HPD's TURN client uses long-term credentials over UDP; `turns:` and TURN over TCP or TLS are not supported. See [TURN And Relay](/guides/turn-and-relay).
 
-**WebRtcAudioCall**: One WebRTC audio call in HPD-RealtimeMedia: ICE, offer and answer, DTLS-SRTP, RTP, RTCP, and the codecs, with PCM frames on `InboundAudio` and `OutboundAudio`. Create it with `AnswerAsync` or `OfferAsync`, or let `WebRtcAudioCallEndpoint` create it. See [How A Call Works](/concepts/how-a-call-works).
-
-**WebRtcAudioMediaSession**: The media layer under `WebRtcAudioCall`: DTLS, SRTP, RTP, RTCP, and the codecs over a path you supply. A connected call exposes it as `call.Session`. See [Media Session](/guides/media-session).
+**WebRtcAudioCall**: One WebRTC audio call in HPD-RealtimeMedia: ICE, offer and answer, DTLS-SRTP, RTP, RTCP, and the codecs, with PCM frames on `InboundAudio` and `OutboundAudio`. Create it with `AnswerAsync` or `OfferAsync`, or let `WebRtcAudioCallEndpoint` create it and admit it to an `AudioCallHost`. See [How A Call Works](/concepts/how-a-call-works).
 
 ## Next
 

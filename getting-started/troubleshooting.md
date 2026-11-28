@@ -2,7 +2,7 @@
 
 Find your symptom below for its likely causes and fixes. This page is for anyone whose first call from a browser does not work.
 
-On the server, `WebRtcAudioCall.State` and `WebRtcAudioCall.Failure` say where a call is and why it failed. In Chrome, open `chrome://webrtc-internals` in another tab before you call: it shows the offer and answer, the ICE candidate pairs, the codec, and packet counts. [Debugging A Call](/guides/debugging-a-call) covers both.
+On the server, `AudioCall.State` and `AudioCall.Failure` say where a call is and why it failed. In Chrome, open `chrome://webrtc-internals` in another tab before you call: it shows the offer and answer, the ICE candidate pairs, the codec, and packet counts. [Debugging A Call](/guides/debugging-a-call) covers both.
 
 ## The Browser Asks For The Microphone And Nothing Else Happens
 
@@ -26,12 +26,12 @@ The server refused the request. The body is a problem whose `reason` says why:
 | `no_common_codec` | 400 | The offer has no audio section with a codec the server accepts. Check that the page added an audio track, and that `Codecs` in your options lists a codec the browser offers. |
 | `renegotiation_rejected` | 400 | A later offer asked for something a running call cannot change, such as the sending codec. |
 | `unknown_call` | 404 | `pc_id` names a call the server does not have, for example after a server restart. Send `pc_id: null` for a new call, or `restart_pc: true` to replace a lost one under the same id. |
-| `busy` | 409 | The endpoint takes one call at a time (`WebRtcAudioCallEndpointOptions.SingleCall`) and one is running. |
+| `busy` | 409 | The `AudioCallHost` takes one call at a time (`AudioCallHostOptions.MaxCalls = 1`) and one is running. |
 | `invalid_state` | 409 | The request does not fit the call's current state, for example a renegotiation before the call connected. |
 | `ice_failed` | 500 | The server gathered no local ICE candidate. With `IceGatheringPolicy.RelayOnly`, check the TURN server. |
 | `dtls_failed` | 500 | The DTLS-SRTP handshake or the certificate fingerprint check failed. |
 
-`ice_failed` and `dtls_failed` usually happen after the answer is sent. Then `POST /offer` returns 200, `WaitForConnectedAsync` throws a `WebRtcAudioCallException` with that `Reason`, and `call.Failure` holds it. [Failure Reasons](/reference/failure-reasons) has more causes and fixes.
+`ice_failed` and `dtls_failed` usually happen after the answer is sent. Then `POST /offer` returns 200, `WaitForConnectedAsync` throws an `AudioCallException` with that `Reason`, and `call.Failure` holds it. [Failure Reasons](/reference/failure-reasons) has more causes and fixes.
 
 ## The Call Never Connects
 
@@ -56,31 +56,32 @@ Chrome hides its own host candidates behind mDNS names. The server learns the br
 Chrome shows `connected` and the server's call is `Connected`, but you hear nothing.
 
 - **The page does not play the remote audio.** Chrome plays remote WebRTC audio only through a media element. Attach the remote stream to an `<audio autoplay>` element in `ontrack`. Start the call from a click, so Chrome allows playback.
-- **Nothing reaches the server.** Check `call.ReceivedRtpPackets` on the server, and `outbound-rtp` `packetsSent` in `chrome://webrtc-internals`. A muted or wrong input device sends silence. Pick the device in Chrome's site settings.
+- **Nothing reaches the server.** Check `Statistics.ReceivedPackets` on the server's call, and `outbound-rtp` `packetsSent` in `chrome://webrtc-internals`. A muted or wrong input device sends silence. Pick the device in Chrome's site settings.
 - **Nothing comes back.** Check `inbound-rtp` `packetsReceived` in `chrome://webrtc-internals`. Frames written to `OutboundAudio` before the call connects are dropped, not queued, so write after `WaitForConnectedAsync`. `OutboundAudio` is null when the negotiated direction does not send.
 
 ## Opus Is Not Offered
 
-`chrome://webrtc-internals` shows PCMU as the codec instead of Opus, and `WebRtcAudioCallDefaults.OpusVersion` is null.
+`chrome://webrtc-internals` shows PCMU as the codec instead of Opus, and `RealtimeMediaDefaults.OpusVersion` is null.
 
-`WebRtcAudioCallDefaults.Codecs` lists Opus, then PCMU, when libopus loads, and PCMU alone when it does not. The packages bundle libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to PCMU. The call still works; G.711 carries 8 kHz audio.
+`RealtimeMediaDefaults.Codecs` lists Opus, then PCMU, when libopus loads, and PCMU alone when it does not. The packages bundle libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to PCMU. The call still works; G.711 carries 8 kHz audio.
 
 To use another libopus build, load it with `LibOpusOptions.LibraryPath` and fall back to the defaults when it does not load:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
+using HPD.Audio.Rtp;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
 LibOpusCodecProviderFactory.TryCreate(new LibOpusOptions { LibraryPath = "/path/to/libopus" }, out LibOpusCodecProviderFactory? opus, out string? error);
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
-    Codecs = opus is null ? WebRtcAudioCallDefaults.Codecs : [WebRtcAudioCodec.Opus(new OpusCodecFactory(opus)), WebRtcAudioCodec.Pcmu()]
+    Codecs = opus is null ? RealtimeMediaDefaults.Codecs : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
 Console.WriteLine(opus?.Version ?? $"libopus unavailable ({error}); offering PCMU only.");
 ```
 
-With the defaults, print `WebRtcAudioCallDefaults.OpusVersion` at startup to see which libopus loaded, such as `libopus 1.5.2`.
+With the defaults, print `RealtimeMediaDefaults.OpusVersion` at startup to see which libopus loaded, such as `libopus 1.5.2`.
 
 ## Port Already In Use
 

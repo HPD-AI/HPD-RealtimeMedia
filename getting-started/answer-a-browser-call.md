@@ -24,6 +24,7 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 Replace `Program.cs` with this:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
@@ -33,27 +34,28 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddWebRtcAudioCallOpenApi();
 var app = builder.Build();
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     Console.WriteLine("Call connected");
     while (true)
     {
         AudioReadResult frame = await call.InboundAudio!.ReadAsync();
         if (!frame.HasFrame)
         {
-            Console.WriteLine($"Call ended: {call.State} {call.Failure}");
+            Console.WriteLine($"Call ended: {call.End} {call.Failure}");
             return;
         }
 
         call.OutboundAudio!.TryWrite(frame.Frame);
     }
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(calls); // POST and PATCH /offer
-app.MapOpenApi();               // /openapi/hpd-realtime-media-v1.json
+app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
 
@@ -120,7 +122,7 @@ Use headphones. Without them the speakers feed the echo back into the microphone
 - The page shows a `pc_id` such as `pc_0123456789abcdef`, then `connection: connected`.
 - The server prints `Call connected`.
 
-When you close the tab, the server prints `Call ended:` with the call's final state.
+When you close the tab, the server prints `Call ended: Failed IceFailed` about 16 seconds later: the page sends no hang-up, so the server's call ends when ICE consent expires.
 
 ## What Happens
 
@@ -128,15 +130,17 @@ When you close the tab, the server prints `Call ended:` with the call's final st
 
 **`AddWebRtcAudioCallOpenApi`** registers the signaling JSON and an OpenAPI document for the two signaling operations.
 
-**`WebRtcAudioCallDefaults.Options`** gives DTLS and the codecs Opus, then PCMU. Its network settings fit this page: each call binds a UDP port the operating system picks and tells the browser to reach it at `127.0.0.1`, which works because Chrome runs on the same machine. For a browser on another machine or network, see [Network Scenarios](/guides/network-scenarios).
+**`AudioCallHost`** runs your handler once per call, and ends the call when the handler returns. The handler gets the call and a cancellation token that is canceled if the call ends first.
 
-**`WebRtcAudioCallEndpoint`** turns each offer into a `WebRtcAudioCall` and runs your handler once per call. When the handler returns, the call ends.
+**`RealtimeMediaDefaults.WebRtc`** gives DTLS and the codecs Opus, then PCMU. Its network settings fit this page: each call binds a UDP port the operating system picks and tells the browser to reach it at `127.0.0.1`, which works because Chrome runs on the same machine. For a browser on another machine or network, see [Network Scenarios](/guides/network-scenarios).
 
-**The handler.** `WaitForConnectedAsync` waits until ICE and DTLS finish, or throws a `WebRtcAudioCallException` that says why they could not. `InboundAudio.ReadAsync` returns one decoded PCM frame at a time. Writing that frame to `OutboundAudio` sends it back. When the call fails or closes, `HasFrame` is false and the handler returns.
+**`WebRtcAudioCallEndpoint`** turns each offer into a `WebRtcAudioCall` with those options and hands it to the host.
+
+**The handler.** `WaitForConnectedAsync` waits until ICE and DTLS finish, or throws an `AudioCallException` that says why they could not. `InboundAudio.ReadAsync` returns one decoded PCM frame at a time. Writing that frame to `OutboundAudio` sends it back. When the call fails or closes, `HasFrame` is false, and the handler prints why the call ended and returns. The read takes no token on purpose: the end of the inbound audio is how this loop sees the end of the call.
 
 **`UseDefaultFiles` and `UseStaticFiles`** serve `wwwroot/index.html` at `/`.
 
-**`MapWebRtcAudioCalls`** maps `POST /offer` and `PATCH /offer`. **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v1.json`.
+**`MapWebRtcAudioCalls`** maps `POST /offer` and `PATCH /offer` to the endpoint. **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v2.json`.
 
 **The page** opens the microphone, adds its track, and creates an offer. It waits for ICE gathering to complete, for at most one second, so the offer carries its candidates. It posts `{sdp, type, pc_id: null}`; a null `pc_id` asks for a new call. The answer's `sdp` goes to `setRemoteDescription`, and the browser connects. The remote track plays through the `<audio autoplay>` element. Chrome plays remote WebRTC audio only through a media element.
 

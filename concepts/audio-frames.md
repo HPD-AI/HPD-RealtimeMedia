@@ -16,7 +16,7 @@ rule for what happens when the other falls behind.
 
 ## How HPD-RealtimeMedia Solves It
 
-A `WebRtcAudioCall` gives you two ends, both in `HPD.Audio.Primitives` types:
+An `AudioCall` gives you two ends, both in `HPD.Audio.Primitives` types:
 
 - `InboundAudio`, an `IAudioSource` of decoded frames from the peer.
 - `OutboundAudio`, an `IAudioSink` that encodes and sends the frames you write.
@@ -72,7 +72,7 @@ Inbound and outbound use the same format. Read it from `InboundAudio.Format` or
 
 ### Codecs Between Frames And Packets
 
-Each entry in `WebRtcAudioCallOptions.Codecs` is a `WebRtcAudioCodec`:
+Each entry in `WebRtcAudioCallOptions.Codecs` is an `RtpAudioCodec`:
 
 | Member | Meaning |
 | --- | --- |
@@ -84,13 +84,14 @@ Three presets build them:
 
 | Preset | Payload type | `rtpmap` | `fmtp` |
 | --- | --- | --- | --- |
-| `WebRtcAudioCodec.Opus(factory)` | 111 | `opus/48000/2` | `minptime=10;useinbandfec=1` |
-| `WebRtcAudioCodec.Pcmu()` | 0 | `PCMU/8000` | none |
-| `WebRtcAudioCodec.Pcma()` | 8 | `PCMA/8000` | none |
+| `RtpAudioCodec.Opus(factory)` | 111 | `opus/48000/2` | `minptime=10;useinbandfec=1` |
+| `RtpAudioCodec.Pcmu()` | 0 | `PCMU/8000` | none |
+| `RtpAudioCodec.Pcma()` | 8 | `PCMA/8000` | none |
 
 The list order is the preference order. When the call answers, the answer lists the shared codecs
 in `Codecs` order, with the payload type numbers from the offer, and the call sends with the first.
-`WebRtcAudioCallDefaults.Codecs` is Opus then PCMU when libopus loads, and PCMU alone otherwise.
+`RealtimeMediaDefaults.Codecs` is Opus then PCMU when libopus loads, and PCMU alone otherwise.
+`RtpAudioCallOptions.Codecs` on its own defaults to PCMU alone.
 See [Codecs](/guides/codecs).
 
 ### Inbound Audio
@@ -99,7 +100,7 @@ The receive loop decodes each packet into a view over the decoder's scratch buff
 copies the view into a new `AudioFrame` and adds it to a buffer of `InboundFrameCapacity` frames
 (default 50). The copy lets you keep the frame as long as you like.
 
-When the buffer is full, the newest frame is dropped and counted in `DroppedRtpPackets`. The call
+When the buffer is full, the newest frame is dropped and counted in `Statistics.DroppedPackets`. The call
 does not wait for you, so read without long pauses.
 
 `ReadAsync` resumes on a thread-pool thread, not on the receive loop. The buffer exists from the
@@ -132,16 +133,16 @@ it returns.
 
 ## The Direct Sink
 
-`WebRtcAudioCallOptions.InboundAudioSink` takes an `IAudioFrameViewSink`. When it is set, the call
+`AudioCallOptions.InboundAudioSink`, set through `WebRtcAudioCallOptions`, takes an `IAudioFrameViewSink`. When it is set, the call
 skips the copy and the buffer: the sink's `TryWrite` receives each decoded frame as an
 `AudioFrameView`, and `InboundAudio` is null.
 
 - `TryWrite` runs on the receive loop. A slow sink holds up every packet behind it, RTCP included.
 - `AudioFrameView` is a `ref struct` over the decoder's scratch buffer. It is valid only during
   `TryWrite`; copy anything you keep.
-- Returning false drops the frame and counts the packet in `DroppedRtpPackets`.
-- The endpoint passes the same options to every call, so one sink instance receives the frames of
-  every call it runs.
+- Returning false drops the frame and counts the packet in `Statistics.DroppedPackets`.
+- A `WebRtcAudioCallEndpoint` gives every call it admits the same options, so one sink instance
+  receives the frames of every call on that endpoint.
 
 ```csharp
 using System.Buffers.Binary;
@@ -150,7 +151,7 @@ using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
 var meter = new PeakMeter();
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with { InboundAudioSink = meter };
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with { InboundAudioSink = meter };
 
 sealed class PeakMeter : IAudioFrameViewSink
 {

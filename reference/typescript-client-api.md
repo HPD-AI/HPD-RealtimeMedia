@@ -24,12 +24,12 @@ TypeScript sources.
 | `WebRtcOfferResponse` | interface | generated | The `POST` answer. |
 | `WebRtcCandidateRequest` | interface | generated | The `PATCH` body. |
 | `WebRtcCandidate` | interface | generated | One trickled candidate. |
-| `WebRtcAudioCallProblem` | interface | generated | The `application/problem+json` refusal body. |
-| `WebRtcAudioCallFailure` | type | generated | The server's failure reasons. |
-| `WebRtcAudioCallFailureValues` | constant | generated | Every `WebRtcAudioCallFailure` value, in contract order. |
+| `AudioCallProblem` | interface | generated | The `application/problem+json` refusal body. |
+| `AudioCallFailure` | type | generated | The server's failure reasons. |
+| `AudioCallFailureValues` | constant | generated | Every `AudioCallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `1.0.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.0.0`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeAudioCall
@@ -158,7 +158,7 @@ report it.
 export type RealtimeAudioCallState = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed';
 ```
 
-The same names as the server's `WebRtcAudioCallState`.
+The same names as the server's `AudioCallState`.
 
 | Value | Meaning |
 | --- | --- |
@@ -181,11 +181,11 @@ The endpoint path the server maps by default: `'/offer'`.
 
 ```ts
 export class RealtimeMediaError extends Error {
-  readonly reason: WebRtcAudioCallFailure | RealtimeMediaClientReason;
+  readonly reason: AudioCallFailure | RealtimeMediaClientReason;
   readonly status: number | undefined;
   readonly problem: unknown;
 
-  constructor(reason: WebRtcAudioCallFailure | RealtimeMediaClientReason, message: string, status?: number, problem?: unknown);
+  constructor(reason: AudioCallFailure | RealtimeMediaClientReason, message: string, status?: number, problem?: unknown);
 }
 ```
 
@@ -293,7 +293,7 @@ it.
 
 - When `contentType` starts with `application/problem+json` or `application/json` (ignoring
   case), it parses `body` as JSON; if parsing fails, `problem` is the raw text.
-- `reason` is the body's `reason` when it is one of `WebRtcAudioCallFailureValues`; otherwise
+- `reason` is the body's `reason` when it is one of `AudioCallFailureValues`; otherwise
   `unexpected_response`.
 - `message` is the body's `detail`, else its `title`, else
   `The signaling request failed with HTTP <status>.`
@@ -372,15 +372,15 @@ One trickled candidate, as `RTCIceCandidate.toJSON()` gives it in snake case.
 | `sdp_mid` | The media id. |
 | `sdp_mline_index` | The m-line index. |
 
-## WebRtcAudioCallProblem
+## AudioCallProblem
 
 ```ts
-export interface WebRtcAudioCallProblem {
+export interface AudioCallProblem {
   type: string;
   title: string;
   status: number;
   detail?: string | null;
-  reason: WebRtcAudioCallFailure;
+  reason: AudioCallFailure;
 }
 ```
 
@@ -388,10 +388,10 @@ The `application/problem+json` body (RFC 9457) for a refused signaling request. 
 `reason`; the other members are for people. Each member's value is described in
 [The Problem Body](/reference/failure-reasons#the-problem-body).
 
-## WebRtcAudioCallFailure
+## AudioCallFailure
 
 ```ts
-export type WebRtcAudioCallFailure =
+export type AudioCallFailure =
   | 'offer_rejected'
   | 'answer_rejected'
   | 'no_common_codec'
@@ -406,10 +406,10 @@ export type WebRtcAudioCallFailure =
 
 Why a call operation failed. Each value is described in [Failure Reasons](/reference/failure-reasons).
 
-## WebRtcAudioCallFailureValues
+## AudioCallFailureValues
 
 ```ts
-export const WebRtcAudioCallFailureValues = [
+export const AudioCallFailureValues = [
   'offer_rejected',
   'answer_rejected',
   'no_common_codec',
@@ -423,7 +423,7 @@ export const WebRtcAudioCallFailureValues = [
 ] as const;
 ```
 
-Every `WebRtcAudioCallFailure` value, in contract order. `errorFromResponse` uses it to decide
+Every `AudioCallFailure` value, in contract order. `errorFromResponse` uses it to decide
 whether a problem's `reason` is known.
 
 ## Related

@@ -137,7 +137,7 @@ to `POST /offer`, and applies the answer. It resolves once the answer is applied
 usually `connecting` at that point. That is why the page shows `call.state` before subscribing.
 
 `call.on('state', ...)` reports every change. The names match the server's
-`WebRtcAudioCallState`:
+`AudioCallState`:
 
 | State | Meaning |
 | --- | --- |
@@ -187,12 +187,12 @@ microphone API. Allow the microphone in Chrome's site settings and reload, or pa
 
 ### `busy`
 
-The endpoint was created with `SingleCall = true` and a call is already running. The response is
-HTTP 409. Hang up the other call, or wait for its handler to return.
+The server's `AudioCallHost` was created with `MaxCalls = 1` and a call is already running. The
+response is HTTP 409. Hang up the other call, or wait for it to end.
 
 ### `unknown_call`
 
-The server no longer has the call id: the handler returned, the call failed, or the server
+The server does not have the call id: the handler returned, the call failed, or the server
 restarted. During an ICE restart the client recovers on its own by replacing the call under the
 same id. A trickled candidate for an ended call reports `unknown_call` (HTTP 404) on the `error`
 event; start a new call.

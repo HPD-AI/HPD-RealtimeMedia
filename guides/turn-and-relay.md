@@ -17,7 +17,7 @@ using HPD.Audio.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -45,7 +45,7 @@ Leave `Realm` and `Nonce` unset in most cases. The first Allocate then goes out 
 To send everything through the relay and keep the server's address out of the SDP, add `IcePolicy = IceGatheringPolicy.RelayOnly`:
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {

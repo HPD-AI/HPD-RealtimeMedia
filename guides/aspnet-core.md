@@ -1,6 +1,6 @@
 # ASP.NET Core
 
-This guide hosts `WebRtcAudioCallEndpoint` in an ASP.NET Core app: registering the services, mapping the signaling routes, serving the OpenAPI document, and putting authorization, rate limits, HTTPS, and CORS around the endpoint. It is for developers deploying a call server built on ASP.NET Core.
+This guide hosts `WebRtcAudioCallEndpoint` and its `AudioCallHost` in an ASP.NET Core app: registering the services, mapping the signaling routes, logging handler failures, serving the OpenAPI document, and putting authorization, rate limits, HTTPS, and CORS around the endpoint. It is for developers deploying a call server built on ASP.NET Core.
 
 ## When To Use This
 
@@ -12,33 +12,32 @@ The package adds two methods to `IServiceCollection`, both in `HPD.RealtimeMedia
 
 | Method | What it registers |
 | --- | --- |
-| `AddWebRtcAudioCalls()` | Puts `WebRtcAudioCallJsonContext` and `WebRtcAudioCallProblemJsonContext` first in the HTTP JSON options' `TypeInfoResolverChain`, so the signaling types and the problem body use source-generated JSON. |
+| `AddWebRtcAudioCalls()` | Puts `WebRtcAudioCallJsonContext` and `AudioCallProblemJsonContext` first in the HTTP JSON options' `TypeInfoResolverChain`, so the signaling types and the problem body use source-generated JSON. |
 | `AddWebRtcAudioCallOpenApi(documentName)` | Calls `AddWebRtcAudioCalls`, then adds an OpenAPI document that holds only the signaling operations. |
 
 Call one of them. Use `AddWebRtcAudioCallOpenApi` when you want the server to serve the contract; use `AddWebRtcAudioCalls` when you do not.
 
 ## Map The Endpoint
 
-`MapWebRtcAudioCalls(calls, pattern)` maps two routes on one path:
+`MapWebRtcAudioCalls(webrtc, pattern)` maps two routes on one path:
 
 - `POST {pattern}` reads a `WebRtcOfferRequest`, calls `HandleOfferAsync`, and returns 200 with a `WebRtcOfferResponse`.
 - `PATCH {pattern}` reads a `WebRtcCandidateRequest`, calls `HandleCandidatesAsync`, and returns 204.
 
 `pattern` defaults to `/offer`. Both handlers pass the request's `RequestAborted` token to the endpoint.
 
-A `WebRtcAudioCallException` becomes an `application/problem+json` body, a `WebRtcAudioCallProblem`, with the status from `WebRtcAudioCallProblem.StatusCodeFor`. A body that is not valid JSON, is empty, or lacks a required member never reaches the endpoint: the handler answers 400 with `invalid_request`. [The Problem Body](/reference/failure-reasons#the-problem-body) lists every member.
+An `AudioCallException` becomes an `application/problem+json` body, an `AudioCallProblem`, with the status from `AudioCallProblem.StatusCodeFor`. A body that is not valid JSON, is empty, or lacks a required member never reaches the endpoint: the handler answers 400 with `invalid_request`. [The Problem Body](/reference/failure-reasons#the-problem-body) lists every member.
 
 The method returns the `RouteGroupBuilder` it created. Both routes carry the OpenAPI tag `WebRtcAudioCalls`, the value of `WebRtcAudioCallEndpointRouteBuilderExtensions.Tag`. Anything you add to the group applies to both routes; see [Protect The Endpoint](#protect-the-endpoint).
 
-To run endpoints with different options side by side, map each at its own pattern, such as `app.MapWebRtcAudioCalls(gcmCalls, "/gcm/offer")`. See [Multiple Endpoints](/guides/multiple-endpoints).
+To run endpoints with different options side by side, create each over the same `AudioCallHost` and map it at its own pattern, such as `app.MapWebRtcAudioCalls(gcm, "/gcm/offer")`. See [Multiple Endpoints](/guides/multiple-endpoints).
 
-## Create The Endpoint Once
+## Host The Calls
 
-Create one `WebRtcAudioCallEndpoint` per mapping when the app starts, not per request. It holds every live call by `pc_id`, so a `PATCH` or a renegotiation finds its call only on the same instance. Disposing it ends every call.
-
-The quickstart declares it with `await using` before `app.Run()`. `app.Run()` returns when the host shuts down, and the endpoint is disposed after it. To resolve the endpoint from dependency injection instead, register it as a singleton. The container disposes it when the host shuts down (standard ASP.NET Core behavior for services the container creates):
+An `AudioCallHost` runs your handler once per call, and a `WebRtcAudioCallEndpoint` admits WebRTC calls into it. Create both once, when the app starts, and log what a failing handler throws through `AudioCallHostOptions.HandlerFailed`:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
@@ -46,16 +45,11 @@ using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddWebRtcAudioCallOpenApi();
-builder.Services.AddSingleton(_ => new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, EchoAsync));
 var app = builder.Build();
 
-app.MapWebRtcAudioCalls(app.Services.GetRequiredService<WebRtcAudioCallEndpoint>());
-app.MapOpenApi();
-app.Run(); // On shutdown the container disposes the endpoint, which ends every call.
-
-static async Task EchoAsync(WebRtcAudioCall call)
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     while (true)
     {
         AudioReadResult frame = await call.InboundAudio!.ReadAsync();
@@ -66,16 +60,66 @@ static async Task EchoAsync(WebRtcAudioCall call)
 
         call.OutboundAudio!.TryWrite(frame.Frame);
     }
+}, new AudioCallHostOptions
+{
+    HandlerFailed = (call, error) => app.Logger.LogError(error, "Call {Id} failed", call.Id)
+});
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+
+app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
+app.Run();
+```
+
+`HandlerFailed` runs when the handler throws before its call ends; the call then ends with `HandlerFaulted`. Without it, the host writes the exception with `Trace.TraceError`, which ASP.NET Core's logging does not show. An exception thrown after the call ended is not reported: when a call fails to connect, the `AudioCallException` from `WaitForConnectedAsync` comes after the call has already failed, so catch it in the handler if you want it logged. [Failures And Errors](/guides/failures-and-errors) covers what reaches the handler and what does not.
+
+## Create The Host And Endpoint Once
+
+The host holds every running call by `pc_id`, and the endpoint finds only the calls it admitted, so a `PATCH` or a renegotiation finds its call only on the same instances. Create them per app, not per request. Disposing the endpoint ends the calls it admitted with `HostStopped`; disposing the host ends every call and admits no more.
+
+The sample above declares both with `await using` before `app.Run()`. `app.Run()` returns when the host shuts down, and they are disposed after it, the endpoint first. To resolve them from dependency injection instead, register them as singletons. The container disposes them when the app shuts down (standard ASP.NET Core behavior for services the container creates):
+
+```csharp
+using HPD.Audio.Calls;
+using HPD.Audio.WebRTC;
+using HPD.RealtimeMedia;
+using HPD.RealtimeMedia.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddWebRtcAudioCallOpenApi();
+builder.Services.AddSingleton(services =>
+{
+    ILogger log = services.GetRequiredService<ILogger<AudioCallHost>>();
+    return new AudioCallHost(EchoAsync, new AudioCallHostOptions
+    {
+        HandlerFailed = (call, error) => log.LogError(error, "Call {Id} failed", call.Id)
+    });
+});
+builder.Services.AddSingleton(services =>
+    new WebRtcAudioCallEndpoint(services.GetRequiredService<AudioCallHost>(), RealtimeMediaDefaults.WebRtc));
+var app = builder.Build();
+
+app.MapWebRtcAudioCalls(app.Services.GetRequiredService<WebRtcAudioCallEndpoint>());
+app.MapOpenApi();
+app.Run(); // On shutdown the container disposes the endpoint and the host, which end every call.
+
+static async Task EchoAsync(AudioCall call, CancellationToken ct)
+{
+    await call.WaitForConnectedAsync(ct);
+    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+    {
+        call.OutboundAudio!.TryWrite(read.Frame);
+    }
 }
 ```
 
 ## Serve The OpenAPI Document
 
-`AddWebRtcAudioCallOpenApi` registers a document named `hpd-realtime-media-v1` (`WebRtcAudioCallServiceCollectionExtensions.OpenApiDocumentName`). `app.MapOpenApi()` serves it at `/openapi/hpd-realtime-media-v1.json`. The document:
+`AddWebRtcAudioCallOpenApi` registers a document named `hpd-realtime-media-v2` (`WebRtcAudioCallServiceCollectionExtensions.OpenApiDocumentName`). `app.MapOpenApi()` serves it at `/openapi/hpd-realtime-media-v2.json`. The document:
 
 - is OpenAPI 3.1;
 - includes only operations tagged `WebRtcAudioCalls`, so your other routes stay out of it;
-- has the title `HPD Realtime Media signaling` and the version `1.0.0` (`ContractVersion`);
+- has the title `HPD Realtime Media signaling` and the version `2.0.0` (`ContractVersion`);
 - lists no servers, because each deployment serves it at its own address;
 - types integers as JSON numbers only. ASP.NET Core's web JSON defaults also read numbers from strings and say so in the schema; a schema transformer removes the string type and its pattern.
 
@@ -86,6 +130,7 @@ The served document equals the committed contract that clients are generated fro
 The endpoint answers any valid offer. Who may call, and how often, is up to your app. Because `MapWebRtcAudioCalls` returns a `RouteGroupBuilder`, ASP.NET Core's standard route conventions work on it:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
@@ -102,14 +147,15 @@ builder.Services.AddRateLimiter(limits => limits.AddFixedWindowLimiter("calls", 
 }));
 var app = builder.Build();
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     // ...
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
 app.UseRateLimiter();
-app.MapWebRtcAudioCalls(calls)
+app.MapWebRtcAudioCalls(webrtc)
     .RequireAuthorization()
     .RequireRateLimiting("calls");
 app.Run();
@@ -139,6 +185,7 @@ HTTPS also matters for the page: Chrome offers the microphone only to secure ori
 When the page comes from a different origin than the signaling routes, the browser sends a CORS preflight first. Both requests need one: `PATCH` is not a simple method, and the client sends `Content-Type: application/json`. Add a policy with ASP.NET Core's CORS middleware and require it on the group:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
@@ -151,15 +198,16 @@ builder.Services.AddCors(cors => cors.AddPolicy("calls", policy => policy
     .WithHeaders("Content-Type", "Authorization")));
 var app = builder.Build();
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     // ...
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
 app.UseHttpsRedirection();
 app.UseCors();
-app.MapWebRtcAudioCalls(calls).RequireCors("calls");
+app.MapWebRtcAudioCalls(webrtc).RequireCors("calls");
 app.Run();
 ```
 
@@ -174,13 +222,14 @@ The client's `dist` folder is plain ES modules. Serve it with `UseStaticFiles` a
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `pattern` on `MapWebRtcAudioCalls` | `string` | `"/offer"` | The path both routes share. Set the client's `endpoint` to match. |
-| `documentName` on `AddWebRtcAudioCallOpenApi` | `string` | `"hpd-realtime-media-v1"` | The OpenAPI document name; `MapOpenApi` serves it at `/openapi/{documentName}.json`. |
+| `documentName` on `AddWebRtcAudioCallOpenApi` | `string` | `"hpd-realtime-media-v2"` | The OpenAPI document name; `MapOpenApi` serves it at `/openapi/{documentName}.json`. |
 
 ## Pitfalls
 
 - **Refusals that are not problem bodies.** A 401 from authorization, a 503 from the rate limiter (its default rejection status), or a proxy's error page has no `reason`. The browser client reports these as `unexpected_response`, with the HTTP status on `status`.
 - **Cookies across origins.** The client calls `fetch` without a `credentials` setting, so the browser sends no cookies to another origin. Use a token through `headers`, or pass your own `fetch` option that sets `credentials: 'include'` and add `AllowCredentials()` to the CORS policy.
-- **An endpoint per request.** A new `WebRtcAudioCallEndpoint` knows no calls, so every `PATCH` gets `unknown_call`. Create it once.
+- **An endpoint per request.** A new `WebRtcAudioCallEndpoint` knows no calls, so every `PATCH` gets `unknown_call`. Create it and its host once.
+- **Handler exceptions you never see.** Without `HandlerFailed`, a throwing handler is reported only through `Trace.TraceError`. Wire it to `app.Logger` as shown in [Host The Calls](#host-the-calls).
 - **A rewritten path.** A reverse proxy that changes the path must leave `POST` and `PATCH` on the same one; the client sends both to its single `endpoint`.
 
 ## Next

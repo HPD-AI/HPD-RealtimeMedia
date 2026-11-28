@@ -10,7 +10,7 @@ Stay with `InboundAudio` when you need to keep frames, await between them, or re
 
 ## How The Direct Sink Works
 
-Set `WebRtcAudioCallOptions.InboundAudioSink` to an `IAudioFrameViewSink`. The call then hands each decoded frame to the sink's `TryWrite` as an `AudioFrameView`, with no copy and no queue, and `InboundAudio` is null.
+Set `InboundAudioSink` on the call options to an `IAudioFrameViewSink`. It is declared on `AudioCallOptions`, so `WebRtcAudioCallOptions` has it. The call then hands each decoded frame to the sink's `TryWrite` as an `AudioFrameView`, with no copy and no queue, and `InboundAudio` is null.
 
 ```text:no-line-numbers
   SRTP packet -> unprotect -> RTP parse -> decoder scratch buffer
@@ -18,8 +18,8 @@ Set `WebRtcAudioCallOptions.InboundAudioSink` to an `IAudioFrameViewSink`. The c
                                                   v  AudioFrameView (no copy)
                                           your sink.TryWrite(in frame)
                                                   |
-                                     true:  ReceivedRtpPackets += 1
-                                     false: DroppedRtpPackets  += 1
+                                     true:  ReceivedPackets += 1
+                                     false: DroppedPackets  += 1
 ```
 
 The rules follow from that path:
@@ -31,11 +31,11 @@ The rules follow from that path:
 | Do not block or await. | `TryWrite` is synchronous. Hand slow work to another thread through a preallocated buffer of your own. |
 | Make a shared sink thread-safe. | One sink instance can receive frames from several calls at once, each on its own receive loop. |
 
-Returning false drops the frame. The packet counts in `DroppedRtpPackets`, and it is not counted in `ReceivedRtpPackets` or in the reception statistics the call reports back over RTCP.
+Returning false drops the frame. The packet counts in `call.Statistics.DroppedPackets`, and it is not counted in `Statistics.ReceivedPackets` or in the reception statistics the call reports back over RTCP.
 
 ## Write A Sink
 
-This sink counts frames and tracks the peak level of the latest one. It reads samples straight from the view and keeps only two numbers, so it allocates nothing:
+This sink counts frames and tracks the peak level of the latest one. It reads samples straight from the view and keeps only two numbers, so it allocates nothing. Save it as `LevelSink.cs` in your project; the programs below use it:
 
 ```csharp
 using System.Buffers.Binary;
@@ -76,9 +76,10 @@ public sealed class LevelSink : IAudioFrameViewSink
 
 ## Use It With The Endpoint
 
-`WebRtcAudioCallEndpoint` gives every call the same options, so one sink instance receives frames from every call the endpoint runs. The sink cannot tell the calls apart. A shared sink suits work over all calls together, such as a process-wide meter or counter:
+A `WebRtcAudioCallEndpoint` gives every call it admits the same options, so one sink instance receives frames from every call on that endpoint. The sink cannot tell the calls apart. A shared sink suits work over all calls together, such as a process-wide meter or counter:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
@@ -87,38 +88,40 @@ var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 
 var levels = new LevelSink();
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with { InboundAudioSink = levels };
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with { InboundAudioSink = levels };
 
-await using var calls = new WebRtcAudioCallEndpoint(options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
     try
     {
-        await call.WaitForConnectedAsync();
-
-        // InboundAudio is null: frames go to the sink. The call ends when this handler
-        // returns, so stay here until it fails or closes.
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        while (call.State is not (WebRtcAudioCallState.Failed or WebRtcAudioCallState.Closed) &&
-            await timer.WaitForNextTickAsync())
-        {
-            Console.WriteLine($"{levels.Frames} frames, peak {levels.Peak}, {call.DroppedRtpPackets} dropped");
-        }
+        await call.WaitForConnectedAsync(ct);
     }
-    catch (WebRtcAudioCallException ex)
+    catch (AudioCallException ex)
     {
         Console.WriteLine($"Call did not connect: {ex.Reason}");
+        return;
     }
 
-    Console.WriteLine($"Call ended: {call.State} {call.Failure}");
-});
+    // InboundAudio is null: frames go to the sink. The call ends when this handler
+    // returns, so stay here until it fails or closes.
+    Task ended = call.WaitForEndAsync();
+    using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+    while (!ended.IsCompleted && await timer.WaitForNextTickAsync())
+    {
+        Console.WriteLine($"{levels.Frames} frames, peak {levels.Peak}, {call.Statistics.DroppedPackets} dropped");
+    }
 
-app.MapWebRtcAudioCalls(calls);
+    Console.WriteLine($"Call ended: {call.End} {call.Failure}");
+});
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, options);
+
+app.MapWebRtcAudioCalls(webrtc);
 app.Run();
 ```
 
-With the direct sink there is no inbound read loop to finish, and the endpoint already reads `ReadStateChangesAsync`, so the handler polls `call.State` instead.
+With the direct sink there is no inbound read loop to finish, so the handler watches `WaitForEndAsync`, which completes when the call fails or closes.
 
-To give one call one sink through the endpoint, set `SingleCall = true` in `WebRtcAudioCallEndpointOptions`. The endpoint then runs one call at a time and refuses another with `busy`, so the sink sees one call's frames at a time.
+To give one call one sink through the endpoint, create the host with `new AudioCallHostOptions { MaxCalls = 1 }`. The host then runs one call at a time and refuses another with `busy`, so the sink sees one call's frames at a time.
 
 ## Give Each Call Its Own Sink
 
@@ -128,7 +131,7 @@ To process each call separately, create the calls yourself with `WebRtcAudioCall
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions baseOptions = WebRtcAudioCallDefaults.Options;
+WebRtcAudioCallOptions baseOptions = RealtimeMediaDefaults.WebRtc;
 
 async Task<string> AnswerAsync(string offerSdp)
 {
@@ -142,20 +145,13 @@ static async Task WatchAsync(WebRtcAudioCall call, LevelSink levels)
 {
     await using (call)
     {
-        await foreach (WebRtcAudioCallState state in call.ReadStateChangesAsync())
-        {
-            if (state is WebRtcAudioCallState.Failed or WebRtcAudioCallState.Closed)
-            {
-                break;
-            }
-        }
-
-        Console.WriteLine($"Call ended: {call.Failure}; {levels.Frames} frames received");
+        await call.WaitForEndAsync(); // Completes when the call fails or closes.
+        Console.WriteLine($"Call ended: {call.End} {call.Failure}; {levels.Frames} frames received");
     }
 }
 ```
 
-Read `WebRtcAudioCallDefaults.Options` once and reuse it, since each read loads libopus. A bare call carries no `pc_id` and no endpoint; your code carries the answer, trickled candidates (`AddRemoteCandidateAsync`), and later offers (`RenegotiateAsync`). Here nothing else reads `ReadStateChangesAsync`, so `WatchAsync` may. See [Place A Call](/guides/place-a-call) for your own signaling.
+Read `RealtimeMediaDefaults.WebRtc` once and reuse it, since each read loads libopus. A call you create yourself has no host and no endpoint: no handler runs, you hang it up, and your code carries the answer, trickled candidates (`AddRemoteCandidateAsync`), and later offers (`RenegotiateAsync`). See [Place A Call](/guides/place-a-call) for your own signaling.
 
 ## What Is Allocation-Free
 
@@ -172,7 +168,7 @@ Setting up a call allocates: gathering, the DTLS handshake, and the first packet
 
 The framework's allocation test measures this. Two media sessions, each with a direct sink, stream 20 ms PCMU frames both ways over loopback, 500 frames each way after a 50-frame warm-up, writing from one reused buffer. The test asserts fewer than 160 bytes allocated per frame across the whole process, background work included, and no dropped packets. It runs in Release builds only, because Debug builds compile async state machines as classes and allocate where Release does not.
 
-The test covers PCMU on `WebRtcAudioMediaSession`, the session each `WebRtcAudioCall` runs once connected. Opus calls, relayed calls, and a full `WebRtcAudioCall` are not measured by it.
+The test covers PCMU on `RtpAudioSession`, the session each `WebRtcAudioCall` runs once connected. Opus calls, relayed calls, and a full `WebRtcAudioCall` are not measured by it.
 
 ## Options
 
@@ -197,11 +193,11 @@ With the endpoint, frames from different calls interleave in one sink, possibly 
 
 ### The Handler Returns Too Early
 
-Without an inbound read loop, a handler that returns after `WaitForConnectedAsync` ends the call at once. Keep the handler running until the call reaches `Failed` or `Closed`.
+Without an inbound read loop, a handler that returns after `WaitForConnectedAsync` ends the call at once. Keep the handler running until `WaitForEndAsync` completes.
 
 ## Next
 
 - [Audio Frames](/concepts/audio-frames): frames, formats, and both inbound paths.
 - [Work With Audio](/getting-started/work-with-audio): reading and writing frames with `InboundAudio`.
-- [Call Quality](/guides/call-quality): `DroppedRtpPackets` and the RTCP numbers.
+- [Call Quality](/guides/call-quality): `Statistics.DroppedPackets` and the RTCP numbers.
 - [Place A Call](/guides/place-a-call): run calls with your own signaling.

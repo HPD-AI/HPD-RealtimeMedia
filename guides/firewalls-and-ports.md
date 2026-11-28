@@ -56,7 +56,7 @@ using HPD.Audio.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {

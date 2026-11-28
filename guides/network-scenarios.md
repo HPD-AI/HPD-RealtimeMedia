@@ -43,7 +43,7 @@ The browser's side is learned without configuration in most cases. Chrome signal
 The defaults work. The host candidate is `127.0.0.1`, and the browser reaches it directly.
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options;
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
 ```
 
 The browser needs no `iceServers`.
@@ -53,7 +53,7 @@ The browser needs no `iceServers`.
 Advertise the server's LAN address. The browser on another machine sends its checks there, and HPD learns the browser's address from them.
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("192.168.1.20")
 };
@@ -66,7 +66,7 @@ Setting `BindAddress = IPAddress.Parse("192.168.1.20")` instead binds the socket
 When the public address is on the machine's own interface, advertise it, or bind to it.
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("203.0.113.7")
 };
@@ -81,7 +81,7 @@ Your firewall must let inbound UDP reach the call's port. See [Which Ports Does 
 The machine's interface has only the private address, so you cannot bind to the public one. Keep `BindAddress` as `IPAddress.Any` and advertise the public address:
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("203.0.113.7")
 };
@@ -94,7 +94,7 @@ This works when the provider forwards every UDP port on the public address to th
 A router forwards only the ports you configure, and the call's port changes with every call, so a port forward cannot cover it. Use a TURN server that both sides can reach:
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -121,7 +121,7 @@ The relay only forwards traffic from addresses the server has permitted, and the
 When neither side can reach the other directly, the call goes through TURN. To force it, and to keep the server's host address out of the SDP, add `IcePolicy = IceGatheringPolicy.RelayOnly`:
 
 ```csharp
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {

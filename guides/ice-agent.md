@@ -1,6 +1,6 @@
 # ICE Agent
 
-This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start a [media session](/guides/media-session) by hand or need ICE settings `WebRtcAudioCall` does not expose.
+This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) by hand or need ICE settings `WebRtcAudioCall` does not expose.
 
 ## When To Use This
 
@@ -137,7 +137,7 @@ public static class PathWatch
 }
 ```
 
-The path answers the peer's checks and sees consent responses only inside `ReceiveAsync`, and returns only non-STUN datagrams. Something must keep reading it, with buffers of at least 548 bytes (smaller ones throw `ArgumentException`). A media session does this from the moment it starts.
+The path answers the peer's checks and sees consent responses only inside `ReceiveAsync`, and returns only non-STUN datagrams. Something must keep reading it, with buffers of at least 548 bytes (smaller ones throw `ArgumentException`). An `RtpAudioSession` does this from the moment it starts.
 
 `ReadPathEventAsync` on the factory reports finer events as `IcePathEventKind`: `CheckingStarted`, `CandidatePairSucceeded`, `CandidatePairNominated`, `SelectedPairChanged`, `Ready`, `Degraded`, `Failed`, `Closed`, `RestartStarted`, and `RestartCompleted`.
 
@@ -167,7 +167,7 @@ public static class IceRestart
 }
 ```
 
-While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. With a media session running, call `RestartAsync` inside `ReplacePathAsync` instead, as [Media Session](/guides/media-session#move-to-a-new-path) shows, so the session switches paths and disposes the old one.
+While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. With an `RtpAudioSession` running, call `RestartAsync` inside `ReplacePathAsync` instead, as [RTP Audio Session](/guides/rtp-audio-session) shows, so the session switches paths and disposes the old one.
 
 `RestartAsync` throws `ArgumentException` for a blank ufrag, password, or `RestartId`, without rotating anything, and `InvalidOperationException` when `EnableIceRestart` is false.
 
@@ -280,7 +280,7 @@ The constructor throws for options it cannot use: a non-positive interval or tim
 
 ### Connecting Without Reading
 
-Between `ConnectAsync` returning and your media starting, nobody answers the peer's checks, and they can time out. Start the media session, or a read loop, as soon as `ConnectAsync` returns.
+Between `ConnectAsync` returning and your media starting, nobody answers the peer's checks, and they can time out. Start the `RtpAudioSession`, or a read loop, as soon as `ConnectAsync` returns.
 
 ### Both Sides Controlling
 
@@ -292,7 +292,7 @@ Only `FullIceDatagramPathFactory` allocates a relay or asks a gatherer. `PublicH
 
 ## Next
 
-- [Media Session](/guides/media-session): run DTLS, SRTP, and RTP on the path.
+- [RTP Audio Session](/guides/rtp-audio-session): run DTLS, SRTP, and RTP on the path.
 - [SDP Negotiation](/guides/sdp-negotiation): carry credentials and candidates in the offer and answer.
 - [Connecting](/concepts/connecting): how candidates, checks, and consent work.
 - [TURN And Relay](/guides/turn-and-relay): relay candidates and relay-only calls.

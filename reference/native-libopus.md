@@ -10,7 +10,7 @@ What the `HPD-Audio.Codecs.Opus.Native` package carries, how its libraries are b
 | `linux-arm64` | `runtimes/linux-arm64/native/libopus.so` | Linux arm64 (glibc) |
 | `win-x64` | `runtimes/win-x64/native/opus.dll` | Windows x64 |
 
-Every file is libopus 1.5.2, built unmodified from the upstream release. `HPD-RealtimeMedia` references the package, so an app that installs `HPD-RealtimeMedia` gets it. On a platform outside this table, `WebRtcAudioCallDefaults.Codecs` falls back to PCMU and `WebRtcAudioCallDefaults.OpusVersion` is null.
+Every file is libopus 1.5.2, built unmodified from the upstream release. `HPD-RealtimeMedia` references the package, so an app that installs `HPD-RealtimeMedia` gets it. On a platform outside this table, `RealtimeMediaDefaults.Codecs` falls back to PCMU and `RealtimeMediaDefaults.OpusVersion` is null.
 
 ## What The Package Contains
 
@@ -94,7 +94,7 @@ libopus is not staged for: <rids>. Run pack/prepare-libopus.cs on each platform 
 
 ## How The Library Is Found
 
-`HPD-Audio.Codecs.Opus` loads libopus at run time, in `LibOpusCodecProviderFactory.TryCreate`. `WebRtcAudioCallDefaults` calls it with no options. It tries, in order:
+`HPD-Audio.Codecs.Opus` loads libopus at run time, in `LibOpusCodecProviderFactory.TryCreate`. `RealtimeMediaDefaults` calls it with no options. It tries, in order:
 
 1. **`LibOpusOptions.LibraryPath`**, when set. If that file does not load, creation fails with `libopus could not be loaded from '<path>'.` and no other location is tried.
 2. **The bundled file under the application folder**: `runtimes/<rid>/native/` below `AppContext.BaseDirectory`, where `<rid>` is the running platform's runtime identifier and the file is `libopus.dylib`, `libopus.so`, or `opus.dll`.
@@ -103,10 +103,10 @@ libopus is not staged for: <rids>. Run pack/prepare-libopus.cs on each platform 
 
 When nothing loads, `TryCreate` returns false with `libopus was not found: reference HPD-Audio.Codecs.Opus.Native, install libopus, or set LibOpusOptions.LibraryPath.` A library that loads but lacks the libopus entry points is refused with `The loaded library is not libopus`.
 
-To check which library loaded, print `WebRtcAudioCallDefaults.OpusVersion`:
+To check which library loaded, print `RealtimeMediaDefaults.OpusVersion`:
 
 ```csharp
-Console.WriteLine(WebRtcAudioCallDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");
+Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");
 ```
 
 To use another libopus build, see [Use Another libopus Build](/guides/codecs#use-another-libopus-build).

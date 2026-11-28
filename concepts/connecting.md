@@ -84,7 +84,7 @@ A connected call keeps asking the peer for consent to send (RFC 7675). It sends 
 | Consent returns | Ready | `Connected` |
 | 16 seconds | Failed | `Failed`, with `Failure` set to `IceFailed` |
 
-Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser hangs up. The browser client's `close()` sends nothing to the server, so the server's call ends as `Failed` with `ice_failed` once consent expires. [Failure Reasons](/reference/failure-reasons#ice_failed) lists the other causes.
+Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser hangs up. The browser client's `close()` sends nothing to the server, so the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `AudioCallEnd.Failed`. [Failure Reasons](/reference/failure-reasons#ice_failed) lists the other causes.
 
 ### ICE Restart
 
@@ -107,7 +107,7 @@ using HPD.Audio.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options with
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {

@@ -65,7 +65,8 @@ No test runs a pipecat client against the endpoint.
 
 - **Refusals.** A refused request gets an `application/problem+json` body whose `reason` is a
   [failure reason](/reference/failure-reasons). How a pipecat client surfaces a non-200 response
-  is up to that client; check its behavior for `busy` (409) and `unknown_call` (404).
+  is up to that client; check its behavior for `busy` (409, when the server's `AudioCallHost`
+  already runs its `MaxCalls`) and `unknown_call` (404).
 - **Audio only.** The endpoint answers each new offer with a `WebRtcAudioCall`. The repository's
   tests do not cover offers that also carry video or data channels.
 - **Anything beyond offer, answer, and candidates.** `MapWebRtcAudioCalls` maps only `POST` and

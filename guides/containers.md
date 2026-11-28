@@ -22,6 +22,7 @@ Both options change only `WebRtcAudioCallOptions`, so read them from configurati
 
 ```csharp
 using System.Net;
+using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.Media.WebRTC;
@@ -32,7 +33,7 @@ var builder = WebApplication.CreateBuilder(args);
 IConfiguration config = builder.Configuration;
 var app = builder.Build();
 
-WebRtcAudioCallOptions options = WebRtcAudioCallDefaults.Options;
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
 if (config["Calls:AdvertisedAddress"] is { Length: > 0 } advertised)
 {
     options = options with { AdvertisedAddress = IPAddress.Parse(advertised) };
@@ -50,11 +51,11 @@ if (config["Calls:TurnUri"] is { Length: > 0 } turn)
     };
 }
 
-await using var calls = new WebRtcAudioCallEndpoint(options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
     try
     {
-        await call.WaitForConnectedAsync();
+        await call.WaitForConnectedAsync(ct);
         while (true)
         {
             AudioReadResult frame = await call.InboundAudio!.ReadAsync();
@@ -66,15 +67,16 @@ await using var calls = new WebRtcAudioCallEndpoint(options, async call =>
             call.OutboundAudio!.TryWrite(frame.Frame);
         }
     }
-    catch (WebRtcAudioCallException ex)
+    catch (AudioCallException ex)
     {
         Console.WriteLine($"Call did not connect: {ex.Reason}");
     }
 
-    Console.WriteLine($"Call ended: {call.State} {call.Failure}");
+    Console.WriteLine($"Call ended: {call.End} {call.Failure}");
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, options);
 
-app.MapWebRtcAudioCalls(calls);
+app.MapWebRtcAudioCalls(webrtc);
 app.Run();
 ```
 
@@ -128,7 +130,7 @@ A UDP `Service` maps fixed ports, so it cannot expose per-call ports either. Nei
 
 ### More Than One Replica
 
-`WebRtcAudioCallEndpoint` keeps its calls in memory, in the process that answered the offer. A `PATCH /offer` with trickled candidates, or a `POST` that renegotiates with the call's `pc_id`, must reach that same process, or it gets `unknown_call` (HTTP 404). Route a caller's requests to one replica, for example with session affinity on the `Service` or ingress.
+`AudioCallHost` keeps its calls in memory, in the process that answered the offer. A `PATCH /offer` with trickled candidates, or a `POST` that renegotiates with the call's `pc_id`, must reach that same process, or it gets `unknown_call` (HTTP 404). Route a caller's requests to one replica, for example with session affinity on the `Service` or ingress.
 
 ## A Minimal Image
 
@@ -146,7 +148,7 @@ COPY --from=build /app .
 ENTRYPOINT ["dotnet", "MyCallServer.dll"]
 ```
 
-The publish output keeps the bundled libopus under `runtimes/<rid>/native`, where the defaults look for it. Print `WebRtcAudioCallDefaults.OpusVersion` at startup to check it loaded; null means the calls offer PCMU alone. For a Native AOT image, see [Native AOT](/guides/native-aot).
+The publish output keeps the bundled libopus under `runtimes/<rid>/native`, where the defaults look for it. Print `RealtimeMediaDefaults.OpusVersion` at startup to check it loaded; null means the calls offer PCMU alone. For a Native AOT image, see [Native AOT](/guides/native-aot).
 
 ## Pitfalls
 

@@ -53,16 +53,17 @@ During the restart the server call's `State` moves to `Connecting`, then back to
 A restart does not end the call or the handler. `InboundAudio` keeps producing frames and `OutboundAudio` keeps sending, so a handler written like the [failure-handling handler](/reference/failure-reasons#handle-failures-on-the-server) needs no changes:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
     try
     {
-        await call.WaitForConnectedAsync();
+        await call.WaitForConnectedAsync(ct);
     }
-    catch (WebRtcAudioCallException exception)
+    catch (AudioCallException exception)
     {
         Console.WriteLine($"Not connected: {exception.Reason}");
         return;
@@ -74,16 +75,20 @@ await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Opti
         call.OutboundAudio!.TryWrite(read.Frame);
     }
 
-    // The call ended: it failed, it closed, or a restart_pc offer replaced it.
-    Console.WriteLine(call.Failure is { } reason ? $"Failed: {reason}" : "Ended");
+    // The call ended: Failed (with a Failure), or RemoteHungUp when a restart_pc offer replaced it.
+    Console.WriteLine($"Ended: {call.End} {call.Failure}");
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 ```
+
+The read loop takes no cancellation token. When the call ends, `InboundAudio` completes and the loop finishes; passing `ct` would throw instead, because the host cancels it when the call ends.
 
 ### With Your Own Signaling
 
 Without `WebRtcAudioCallEndpoint`, pass a later offer for the same call to `RenegotiateAsync` and send back the answer it returns:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 
 static async Task<string?> AnswerLaterOfferAsync(WebRtcAudioCall call, string offerSdp)
@@ -92,8 +97,8 @@ static async Task<string?> AnswerLaterOfferAsync(WebRtcAudioCall call, string of
     {
         return await call.RenegotiateAsync(offerSdp);
     }
-    catch (WebRtcAudioCallException exception) when (
-        exception.Reason is WebRtcAudioCallFailure.RenegotiationRejected or WebRtcAudioCallFailure.InvalidState)
+    catch (AudioCallException exception) when (
+        exception.Reason is AudioCallFailure.RenegotiationRejected or AudioCallFailure.InvalidState)
     {
         // The call keeps running as before.
         Console.WriteLine($"Refused: {exception.Reason} ({exception.Message})");
@@ -117,9 +122,9 @@ The codec check runs after a restart in the same offer has begun, so an offer th
 
 ## Replacing A Lost Call
 
-The server removes a call when its handler returns, it fails, or it closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
+The `AudioCallHost` removes a call when its handler returns, or when the call fails or closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
 
-To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`. The endpoint ends the old call if it still has it, and its handler sees the call close. Then it answers a new call under that `pc_id`, and the handler runs again for the new call. The new peer connection means a new DTLS session.
+To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`. The endpoint ends the old call with `AudioCallEnd.RemoteHungUp` if it still has it: that handler's token is cancelled and its inbound audio completes. Then it answers a new call under that `pc_id`, and the handler runs again for the new call. The new peer connection means a new DTLS session.
 
 ```json
 {"sdp": "v=0\r\n", "type": "offer", "pc_id": "pc_0123456789abcdef", "restart_pc": true}
@@ -189,7 +194,7 @@ The server fails a call after about 16 seconds without ICE consent and removes i
 
 ### The Handler Thinks A Replaced Call Is The Same Call
 
-After `restart_pc`, the old `WebRtcAudioCall` is closed and its handler's read loop finishes. The new call gets a new handler invocation. Keep per-call state in the handler, not keyed only by `pc_id`, or reset it when a new call starts under the same id.
+After `restart_pc`, the old call closes with `End` set to `RemoteHungUp`, and its handler's read loop finishes. The new call gets a new handler invocation. Keep per-call state in the handler, not keyed only by `pc_id`, or reset it when a new call starts under the same id.
 
 ## Next
 

@@ -26,6 +26,7 @@ Keep the two package references that `dotnet add package HPD-RealtimeMedia` and 
 This `Program.cs` answers calls and echoes the audio. It uses `CreateSlimBuilder`, ASP.NET Core's smaller host for Native AOT:
 
 ```csharp
+using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
@@ -35,9 +36,9 @@ var builder = WebApplication.CreateSlimBuilder(args);
 builder.Services.AddWebRtcAudioCallOpenApi();
 var app = builder.Build();
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     while (true)
     {
         AudioReadResult frame = await call.InboundAudio!.ReadAsync();
@@ -49,9 +50,10 @@ await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Opti
         call.OutboundAudio!.TryWrite(frame.Frame);
     }
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
-app.MapWebRtcAudioCalls(calls); // POST and PATCH /offer
-app.MapOpenApi();               // /openapi/hpd-realtime-media-v1.json
+app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
 
@@ -78,7 +80,7 @@ Native AOT removes code it cannot see being used, and it cannot generate code at
 | Piece | Where | Why it matters |
 | --- | --- | --- |
 | `WebRtcAudioCallJsonContext` | `HPD.Audio.WebRTC` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, and `WebRtcCandidateRequest`. No reflection-based serialization. |
-| `WebRtcAudioCallProblemJsonContext` | `HPD.RealtimeMedia.AspNetCore` | Source-generated JSON for the `WebRtcAudioCallProblem` body and the `WebRtcAudioCallFailure` wire names. |
+| `AudioCallProblemJsonContext` | `HPD.RealtimeMedia.AspNetCore` | Source-generated JSON for the `AudioCallProblem` body and the `AudioCallFailure` wire names. |
 | The request delegate generator | `HPD-RealtimeMedia.AspNetCore` project | The `POST` and `PATCH` handlers that `MapWebRtcAudioCalls` maps are generated at build time, so they are trim- and AOT-safe. |
 | Unmanaged function pointers | `HPD.Audio.Codecs.Opus` | libopus is loaded with `NativeLibrary` and its exports are called through `delegate* unmanaged[Cdecl]` pointers. That needs no global resolver, and a missing library is a `TryCreate` failure with a message, not a type-load crash. |
 
@@ -88,16 +90,16 @@ Native AOT removes code it cannot see being used, and it cannot generate code at
 
 `HPD-RealtimeMedia` brings `HPD-Audio.Codecs.Opus.Native`, which carries libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. The publish folder carries the library under `runtimes/<rid>/native` (`libopus.dylib` on macOS, `libopus.so` on Linux, `opus.dll` on Windows), and depending on how the package is consumed, also beside the executable. Deploy the whole publish folder, not the executable alone.
 
-At startup, `WebRtcAudioCallDefaults` loads libopus. With no explicit path it looks in this order:
+The first read of `RealtimeMediaDefaults.WebRtc`, `RealtimeMediaDefaults.Codecs`, or `RealtimeMediaDefaults.OpusVersion` loads libopus. With no explicit path it looks in this order:
 
 1. `runtimes/<rid>/native` under the application folder.
 2. The application folder itself.
 3. A libopus installed on the system.
 
-When none loads, the defaults offer PCMU alone and `WebRtcAudioCallDefaults.OpusVersion` is null. Print it at startup to check that the published binary found its libopus:
+When none loads, the defaults offer PCMU alone and `RealtimeMediaDefaults.OpusVersion` is null. Print it at startup to check that the published binary found its libopus:
 
 ```csharp
-Console.WriteLine(WebRtcAudioCallDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");
+Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");
 ```
 
 ## What Was Verified
@@ -105,7 +107,6 @@ Console.WriteLine(WebRtcAudioCallDefaults.OpusVersion ?? "libopus not loaded; of
 | Target | What ran | Result |
 | --- | --- | --- |
 | `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded | Published and ran with 0 IL warnings |
-| `osx-arm64` | The `Program.cs` on this page | Published with 0 IL warnings |
 | `osx-arm64` | A minimal app with `MapWebRtcAudioCalls` and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
 | `osx-arm64` | A scratch app consuming the libopus package, built for a specific runtime identifier | Loaded libopus 1.5.2 from the application folder |
 | `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
@@ -125,7 +126,7 @@ The smoke app is `HPD.Media.AotSmoke.App` in the framework repository, under `do
 ## Pitfalls
 
 - **The macOS firewall prompt.** A newly built executable can trigger "Do you want the application to accept incoming network connections?". Until you click **Allow**, Chrome's connectivity checks get no response and the call fails with `ice_failed`.
-- **PCMU instead of Opus.** The binary was copied without its libopus. Deploy the whole publish folder, and check `WebRtcAudioCallDefaults.OpusVersion`.
+- **PCMU instead of Opus.** The binary was copied without its libopus. Deploy the whole publish folder, and check `RealtimeMediaDefaults.OpusVersion`.
 - **Trim warnings from your own code.** The libraries publish without IL warnings; a warning names code in your project or another package. Use source-generated JSON for your own types, as the libraries do.
 - **Addresses still apply.** A native binary binds and advertises addresses the same way. Off one machine, set `AdvertisedAddress` or TURN as [Network Scenarios](/guides/network-scenarios) describes.
 

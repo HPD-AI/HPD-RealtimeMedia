@@ -6,13 +6,13 @@ building their own media path on HPD-RealtimeMedia's packages.
 
 ## When To Use This
 
-`WebRtcAudioCall` runs SRTP for you. It derives keys from its DTLS handshake with
-`WebRtcSrtpKeySchedule` and protects every packet with `AesCmSha1SrtpPacketProtectorFactoryBuilder`,
-using the default `SrtpPacketProtectionOptions`. [Securing](/concepts/securing) explains what that
+`WebRtcAudioCall` runs SRTP for you. Its `RtpAudioSession` is keyed by `DtlsSrtpKeying`, which
+derives keys from the DTLS handshake with `WebRtcSrtpKeySchedule` and protects every packet with
+`AesCmSha1SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`. [Securing](/concepts/securing) explains what that
 protects.
 
-Use the layer directly when you carry media over your own transport, drive
-[`WebRtcAudioMediaSession`](/guides/media-session) with your own handshake, or need to protect
+Use the layer directly when you carry media over your own transport, key an
+[`RtpAudioSession`](/guides/rtp-audio-session) with your own handshake, or need to protect
 packets in tests and tools. The types live in two packages, both referenced by `HPD-RealtimeMedia`:
 
 | Package | Namespace | Types |
@@ -54,11 +54,11 @@ byte[] aliceSalt = RandomNumberGenerator.GetBytes(14);
 byte[] bobKey = RandomNumberGenerator.GetBytes(16);
 byte[] bobSalt = RandomNumberGenerator.GetBytes(14);
 
-var builder = new AesCmSha1SrtpPacketProtectorFactoryBuilder();
+var srtp = new AesCmSha1SrtpPacketProtectorFactoryBuilder();
 var options = new SrtpPacketProtectionOptions(); // 64-packet replay window, no MKI.
 
 // Each side sends with its own key and receives with the other side's.
-IPacketProtectorFactory alice = builder.Create(new SrtpProtectionMaterial
+IPacketProtectorFactory alice = srtp.Create(new SrtpProtectionMaterial
 {
     Profile = SrtpProtectionProfile.Aes128CmHmacSha1_80,
     OutboundMasterKey = aliceKey,
@@ -66,7 +66,7 @@ IPacketProtectorFactory alice = builder.Create(new SrtpProtectionMaterial
     InboundMasterKey = bobKey,
     InboundMasterSalt = bobSalt
 }, options);
-IPacketProtectorFactory bob = builder.Create(new SrtpProtectionMaterial
+IPacketProtectorFactory bob = srtp.Create(new SrtpProtectionMaterial
 {
     Profile = SrtpProtectionProfile.Aes128CmHmacSha1_80,
     OutboundMasterKey = bobKey,
@@ -189,6 +189,14 @@ public static class SrtpKeying
 }
 ```
 
+To key an `RtpAudioSession`, you do not write this method: pass a `DtlsSrtpKeying` as the
+session's `Keying`. It runs the same steps (handshake, fingerprint check against its required
+`ExpectedPeerIdentity`, `WebRtcSrtpKeySchedule`, the AES-CM and AES-GCM factory) and throws
+`AudioCallException` with `DtlsFailed` when any of them fails. Its `Result` holds the completed
+handshake, and a running session returns its keying as `Keying`, so for a call
+`((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result?.NegotiatedSrtpProfile` is the
+profile in use. [RTP Audio Session](/guides/rtp-audio-session) shows it in place.
+
 `result.NegotiatedSrtpProfile` is the profile the DTLS server chose from the client's offer.
 `Derive` throws `NotSupportedException` for a profile it does not know and
 `InvalidOperationException` if the exporter produces nothing. To key from another source, implement
@@ -260,5 +268,5 @@ The AES-GCM layout with an MKI has no external vector.
 
 - [RTP And RTCP](/guides/rtp-and-rtcp): writing and reading the packets SRTP protects.
 - [Securing](/concepts/securing): how a call's DTLS handshake picks the profile.
-- [Media Session](/guides/media-session): running the session with your own ICE and DTLS.
+- [RTP Audio Session](/guides/rtp-audio-session): keying a session with `DtlsSrtpKeying` on your own ICE path.
 - [Standards](/reference/standards): every RFC implemented and what is not.

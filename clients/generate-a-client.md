@@ -19,7 +19,7 @@ To call the endpoint from a browser, you do not need any of this: install
 MapWebRtcAudioCalls (the server)
    |  served OpenAPI document == committed file   (contract test)
    v
-contracts/hpd-realtime-media-v1.json              (OpenAPI 3.1, committed)
+contracts/hpd-realtime-media-v2.json              (OpenAPI 3.1, committed)
    |  OpenApiContractReader + RealtimeMediaSdkIrValidator
    v
 IR: sdk-ir.json                                   (language-neutral)
@@ -41,13 +41,14 @@ Paths are relative to the repository root. The tools live in
 ### The Contract
 
 `AddWebRtcAudioCallOpenApi` makes the server describe its two signaling operations as an OpenAPI
-3.1 document. The committed copy is `contracts/hpd-realtime-media-v1.json`, contract version
-`1.0.0`. Its operations are listed in the [Signaling API](/reference/signaling-api).
+3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
+committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.0.0`. Its operations
+are listed in the [Signaling API](/reference/signaling-api).
 
 The test `OpenApiDocument_MatchesTheCommittedContract` in
 `HPD.RealtimeMedia.AspNetCore.Tests` keeps the two equal. It serves the document, checks that it
-has the one path `/offer` with `SendOffer` and `SendCandidates`, checks that its reason enum
-matches `WebRtcAudioCallFailure`, and compares it with the committed file. The test project runs
+has the one path `/offer` with `SendOffer` and `SendCandidates`, checks that its `AudioCallFailure`
+schema matches the `AudioCallFailure` enum, and compares it with the committed file. The test project runs
 on `net11.0` and `net10.0`, which write OpenAPI `3.1.2` and `3.1.1` for the same document. The
 committed contract comes from `net11.0`, and the patch number is the only difference allowed.
 
@@ -87,7 +88,7 @@ and `dist` alone. It prints the manifest as JSON.
 | Test | Checks |
 | --- | --- |
 | `TypeScriptClient_IsUpToDateWithTheContract` | Every file the generator would write equals the committed one; otherwise it lists the stale files. |
-| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer` and `SendCandidates`, the problem media type `application/problem+json`, as many reasons as `WebRtcAudioCallFailure` has values, and the same JSON on every read. |
+| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer` and `SendCandidates`, the problem media type `application/problem+json`, as many reasons as `AudioCallFailure` has values, and the same JSON on every read. |
 | `Reader_RejectsAContractClientsCouldNotRelyOn` | Six broken contracts are refused with the expected message. |
 | `ConformanceRefusals_MatchTheServerProblems` | Each refusal fixture equals the problem body the server builds for that reason. |
 | `ConformanceRequests_RoundTripThroughTheServerTypes` | Each request fixture reads into the server's JSON types, and each answer serializes back to the expected result. |
@@ -106,7 +107,7 @@ Run these from the repository root, in order.
 2. Regenerate the TypeScript client from the contract:
 
    ```bash
-   dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v1.json --output typescript/hpd-realtime-media-client
+   dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v2.json --output typescript/hpd-realtime-media-client
    ```
 
 3. Build and test the client. `npm test` builds it, runs its tests, then runs the conformance
@@ -164,9 +165,9 @@ The validator then requires the signaling rules, and reports every rule broken a
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 16 fixtures for contract version `1.0.0`. Every
+`contracts/conformance/signaling.json` holds 16 fixtures for contract version `2.0.0`. Every
 client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types
-and `WebRtcAudioCallProblem`.
+and `AudioCallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
@@ -202,8 +203,8 @@ A new client needs four pieces:
   next generation replaces them. Change the server, then regenerate.
 - **Updating the contract on `net10.0`.** The committed contract comes from `net11.0`; pass
   `-f net11.0` when you rewrite it.
-- **A changed reason list.** Adding a `WebRtcAudioCallFailure` value changes the contract, the
-  generated `WebRtcAudioCallFailure` type, and the refusal fixtures. The server's refusal test
+- **A changed reason list.** Adding an `AudioCallFailure` value changes the contract, the
+  generated `AudioCallFailure` type, and the refusal fixtures. The server's refusal test
   expects one fixture per reason.
 
 ## Next

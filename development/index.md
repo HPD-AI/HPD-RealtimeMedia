@@ -22,7 +22,7 @@ dotnet/shared/src/HPD-RealtimeMedia/
     HPD-RealtimeMedia.TypeScriptGenerator   the TypeScript client generator
     HPD-RealtimeMedia.SDK.Generator         hpd-realtime-media-sdk, the CLI
   contracts/
-    hpd-realtime-media-v1.json  the signaling contract (OpenAPI 3.1)
+    hpd-realtime-media-v2.json  the signaling contract (OpenAPI 3.1)
     conformance/signaling.json  fixtures every client and the server run
 dotnet/shared/test/HPD-RealtimeMedia/
                                 one folder per test project
@@ -30,13 +30,15 @@ typescript/hpd-realtime-media-client/
                                 @hpd/realtime-media-client
 ```
 
-`src/` holds `HPD-RealtimeMedia` (the convenience package with BouncyCastle DTLS defaults), `HPD-RealtimeMedia.AspNetCore`, `HPD-Audio.WebRTC` (the call, the endpoint, and the media session), `HPD-Audio.Codecs.Opus.Native`, and the protocol packages from `HPD-Media.Sdp` to `HPD-Media.WebRTC`. The [package map](/reference/) shows how they depend on each other.
+`src/` holds `HPD-RealtimeMedia` (the convenience package with BouncyCastle DTLS defaults), `HPD-RealtimeMedia.AspNetCore`, `HPD-Audio.Calls` (`AudioCall` and `AudioCallHost`), `HPD-Audio.Rtp` (`RtpAudioCall`, `RtpAudioSession`, the media map, and the RTP audio pumps), `HPD-Audio.WebRTC` (`WebRtcAudioCall`, the endpoint, and `DtlsSrtpKeying`), `HPD-Audio.Codecs.Opus.Native`, and the protocol packages from `HPD-Media.Sdp` to `HPD-Media.WebRTC`. The [package map](/reference/) shows how they depend on each other.
 
 The test projects that matter most when you change the call or its signaling:
 
 | Project | Covers |
 | --- | --- |
-| `HPD.Media.Dtls.BouncyCastle.Tests` | The DTLS-SRTP handshake and the `WebRtcAudioCall` end-to-end tests |
+| `HPD.Audio.Calls.Tests` | `AudioCallHost`: admission, state broadcast, ending, and handler failures |
+| `HPD.Audio.Rtp.Tests.Pipeline` | `DtlsSrtpKeying`, `RtpAudioMediaMap`, and `RtpAudioInboundPump` |
+| `HPD.Media.Dtls.BouncyCastle.Tests` | The DTLS-SRTP handshake, `RtpAudioSession`, and the `WebRtcAudioCall` end-to-end tests |
 | `HPD.RealtimeMedia.AspNetCore.Tests` | The HTTP mapping and the committed contract |
 | `HPD.RealtimeMedia.Sdk.Tests` | The contract reader, client drift, and server-side conformance |
 | `HPD.Audio.Codecs.Opus.Tests` | Opus encoding and decoding through libopus |
@@ -108,7 +110,7 @@ Open the page in Chrome. The page sends a 440 Hz tone in place of the microphone
 | **Start (HPD offers)** | Fetches HPD's offer from `/hpd-offer`, answers it with a plain `RTCPeerConnection`, and posts the answer to `/hpd-answer`. HPD is the ICE-controlling side and, because Chrome answers `active`, the DTLS server. |
 | **Restart ICE** | Calls `restart()` on the client's call. The page records the local ufrag, the selected candidate pair, and packet counts before, and again 4 seconds after, under `restarts`. |
 
-Add `?srtp=gcm` to the page URL to send the browser's offer to `/gcm/offer`, an endpoint whose `SrtpProfiles` holds only AES-GCM.
+Add `?srtp=gcm` to the page URL to send the browser's offer to `/gcm/offer`, a second `WebRtcAudioCallEndpoint` whose `SrtpProfiles` holds only AES-GCM. Both endpoints share one `AudioCallHost`, so the same handler runs every call.
 
 `GET /status` returns what the server reads from its current call: `mode`, `error`, `state`, `failure`, `receivedRtpPackets`, `droppedRtpPackets`, `roundTripMs`, `browserReportLost`, `browserReportJitter`, `srtpProfile`, `dtlsRole`, `iceRemote`, `mediaMapVersion`, `inboundSampleRate`, and `inboundToneRatio`. The last is the received 440 Hz tone over 1300 Hz, in dB. The page polls it every 500 ms and shows it under `hpd`, next to Chrome's numbers. The same state is on `window.harness` in the page.
 
@@ -125,7 +127,7 @@ HPD_REALTIME_MEDIA_UPDATE_CONTRACT=1 dotnet test dotnet/shared/test/HPD-Realtime
 Then regenerate the TypeScript client from it:
 
 ```bash
-dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v1.json --output typescript/hpd-realtime-media-client
+dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v2.json --output typescript/hpd-realtime-media-client
 ```
 
 Finish with `npm test` in the client folder, which builds it, runs its tests, and runs the conformance fixtures, and with the tests in `HPD.RealtimeMedia.Sdk.Tests`. [Generate A Client](/clients/generate-a-client) explains each step, the drift test, and the generator's options.

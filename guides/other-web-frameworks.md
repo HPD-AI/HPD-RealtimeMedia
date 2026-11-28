@@ -13,22 +13,24 @@ This guide serves the signaling API from a server that is not ASP.NET Core minim
 | `WebRtcAudioCallEndpoint.HandleOfferAsync(WebRtcOfferRequest, CancellationToken)` | `HPD-RealtimeMedia` (namespace `HPD.Audio.WebRTC`) | Answers a new call or renegotiates one. Returns a `WebRtcOfferResponse`. |
 | `WebRtcAudioCallEndpoint.HandleCandidatesAsync(WebRtcCandidateRequest, CancellationToken)` | `HPD-RealtimeMedia` | Adds trickled candidates to a call. Returns nothing. |
 | `WebRtcAudioCallJsonContext` | `HPD-RealtimeMedia` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, and `WebRtcCandidateRequest`. |
-| `WebRtcAudioCallProblem.From(WebRtcAudioCallException)` | `HPD-RealtimeMedia.AspNetCore` | Builds the problem body for a refusal: `type`, `title`, `status`, `detail`, and `reason`. |
-| `WebRtcAudioCallProblem.StatusCodeFor(WebRtcAudioCallFailure)` | `HPD-RealtimeMedia.AspNetCore` | The HTTP status for a reason. `From` puts it in `Status`. |
-| `WebRtcAudioCallProblemJsonContext` | `HPD-RealtimeMedia.AspNetCore` | Source-generated JSON for `WebRtcAudioCallProblem`. |
+| `AudioCallProblem.From(AudioCallException)` | `HPD-RealtimeMedia.AspNetCore` | Builds the problem body for a refusal: `type`, `title`, `status`, `detail`, and `reason`. |
+| `AudioCallProblem.StatusCodeFor(AudioCallFailure)` | `HPD-RealtimeMedia.AspNetCore` | The HTTP status for a reason. `From` puts it in `Status`. |
+| `AudioCallProblemJsonContext` | `HPD-RealtimeMedia.AspNetCore` | Source-generated JSON for `AudioCallProblem`. |
 
 Each request takes four steps:
 
 1. Read the body into the request type with `WebRtcAudioCallJsonContext`.
 2. Call `HandleOfferAsync` or `HandleCandidatesAsync`.
 3. On success, write 200 with the `WebRtcOfferResponse` as `application/json`, or 204 with no body for candidates.
-4. On a `WebRtcAudioCallException`, write `WebRtcAudioCallProblem.From(exception)` as `application/problem+json`, with its `Status` as the HTTP status.
+4. On an `AudioCallException`, write `AudioCallProblem.From(exception)` as `application/problem+json`, with its `Status` as the HTTP status.
 
 The [Signaling API](/reference/signaling-api) gives the paths, bodies, and statuses a client expects.
 
+The endpoint admits each call into an `AudioCallHost`, which runs your handler. For signaling of a different shape, such as a WebSocket protocol of your own, skip the endpoint: create each call yourself inside `AudioCallHost.AdmitAsync`, and the host runs the same handler for it. See [AudioCallHost](/reference/audio-call-host).
+
 ## Map Invalid JSON To invalid_request
 
-The endpoint never sees a body that failed to parse, so it cannot refuse it. `MapWebRtcAudioCalls` answers those itself with 400 and `invalid_request`, and clients rely on that. Do the same: catch the `JsonException` from deserialization and turn it into a `WebRtcAudioCallException` with `WebRtcAudioCallFailure.InvalidRequest`.
+The endpoint never sees a body that failed to parse, so it cannot refuse it. `MapWebRtcAudioCalls` answers those itself with 400 and `invalid_request`, and clients rely on that. Do the same: catch the `JsonException` from deserialization and turn it into an `AudioCallException` with `AudioCallFailure.InvalidRequest`.
 
 With the source-generated context, `System.Text.Json` throws `JsonException` for all three cases the ASP.NET Core tests cover: invalid JSON, an empty body, and a missing required member such as `sdp`. A body of `null` deserializes to null, so treat that as invalid too. `MapWebRtcAudioCalls` starts the `detail` with `The request body is not valid signaling JSON:`; the sample below keeps that text.
 
@@ -49,11 +51,16 @@ Replace `Program.cs`:
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using HPD.Audio.Calls;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, EchoAsync);
+await using var calls = new AudioCallHost(EchoAsync, new AudioCallHostOptions
+{
+    HandlerFailed = (call, error) => Console.WriteLine($"Call {call.Id} failed: {error}")
+});
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
 using var listener = new HttpListener();
 listener.Prefixes.Add("http://localhost:8080/");
@@ -70,13 +77,13 @@ while (true)
     }
     catch (Exception) when (!listener.IsListening)
     {
-        break; // Ctrl+C stopped the listener; the endpoint ends its calls on dispose.
+        break; // Ctrl+C stopped the listener; disposing the endpoint and host ends the calls.
     }
 
-    _ = Task.Run(() => HandleAsync(context, calls));
+    _ = Task.Run(() => HandleAsync(context, webrtc));
 }
 
-static async Task HandleAsync(HttpListenerContext context, WebRtcAudioCallEndpoint calls)
+static async Task HandleAsync(HttpListenerContext context, WebRtcAudioCallEndpoint webrtc)
 {
     HttpListenerResponse response = context.Response;
     try
@@ -88,13 +95,13 @@ static async Task HandleAsync(HttpListenerContext context, WebRtcAudioCallEndpoi
         else if (context.Request.HttpMethod == "POST")
         {
             WebRtcOfferRequest offer = await ReadAsync(context.Request, WebRtcAudioCallJsonContext.Default.WebRtcOfferRequest);
-            WebRtcOfferResponse answer = await calls.HandleOfferAsync(offer);
+            WebRtcOfferResponse answer = await webrtc.HandleOfferAsync(offer);
             await WriteAsync(response, 200, "application/json", answer, WebRtcAudioCallJsonContext.Default.WebRtcOfferResponse);
         }
         else if (context.Request.HttpMethod == "PATCH")
         {
             WebRtcCandidateRequest candidates = await ReadAsync(context.Request, WebRtcAudioCallJsonContext.Default.WebRtcCandidateRequest);
-            await calls.HandleCandidatesAsync(candidates);
+            await webrtc.HandleCandidatesAsync(candidates);
             response.StatusCode = 204;
         }
         else
@@ -102,10 +109,10 @@ static async Task HandleAsync(HttpListenerContext context, WebRtcAudioCallEndpoi
             response.StatusCode = 405;
         }
     }
-    catch (WebRtcAudioCallException exception)
+    catch (AudioCallException exception)
     {
-        WebRtcAudioCallProblem problem = WebRtcAudioCallProblem.From(exception);
-        await WriteAsync(response, problem.Status, "application/problem+json", problem, WebRtcAudioCallProblemJsonContext.Default.WebRtcAudioCallProblem);
+        AudioCallProblem problem = AudioCallProblem.From(exception);
+        await WriteAsync(response, problem.Status, "application/problem+json", problem, AudioCallProblemJsonContext.Default.AudioCallProblem);
     }
     catch (Exception exception)
     {
@@ -129,8 +136,8 @@ static async Task<T> ReadAsync<T>(HttpListenerRequest request, JsonTypeInfo<T> t
     }
     catch (JsonException exception)
     {
-        throw new WebRtcAudioCallException(
-            WebRtcAudioCallFailure.InvalidRequest,
+        throw new AudioCallException(
+            AudioCallFailure.InvalidRequest,
             "The request body is not valid signaling JSON: " + exception.Message);
     }
 }
@@ -144,24 +151,24 @@ static async Task WriteAsync<T>(HttpListenerResponse response, int status, strin
     await response.OutputStream.WriteAsync(json);
 }
 
-static async Task EchoAsync(WebRtcAudioCall call)
+static async Task EchoAsync(AudioCall call, CancellationToken ct)
 {
     try
     {
-        await call.WaitForConnectedAsync();
+        await call.WaitForConnectedAsync(ct);
         while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
         {
             call.OutboundAudio!.TryWrite(read.Frame);
         }
     }
-    catch (WebRtcAudioCallException exception)
+    catch (AudioCallException exception)
     {
         Console.WriteLine($"Call not connected: {exception.Reason}");
     }
 }
 ```
 
-The handler catches its own exceptions because `WebRtcAudioCallEndpoint` discards anything a handler throws. `HttpListener` has no request-aborted token, so the sample passes none to the endpoint.
+`HandlerFailed` prints anything the handler throws while its call runs; the call then ends with `HandlerFaulted`. A connection failure ends the call before `WaitForConnectedAsync` throws, so the host does not report it, and the handler catches it instead. `HttpListener` has no request-aborted token, so the sample passes none to the endpoint.
 
 ### Run It
 
@@ -191,10 +198,10 @@ The listener serves signaling only. To call it from Chrome, serve your page from
 
 Any framework that can read a request body as a stream or a string and write a status, a content type, and bytes can host the endpoint:
 
-- **One endpoint instance.** Create the `WebRtcAudioCallEndpoint` once and share it across requests. Dispose it at shutdown to end every call.
+- **One host and endpoint.** Create the `AudioCallHost` and the `WebRtcAudioCallEndpoint` once and share them across requests. Dispose them at shutdown to end every call.
 - **One path, two methods.** The browser client sends `POST` and `PATCH` to the same `endpoint` URL.
-- **JSON.** Pass the `JsonTypeInfo` from `WebRtcAudioCallJsonContext.Default` and `WebRtcAudioCallProblemJsonContext.Default` to `JsonSerializer`. This keeps the server trim-safe for [Native AOT](/guides/native-aot) and needs no serializer options.
-- **The problem body without the ASP.NET Core package.** `HPD-RealtimeMedia.AspNetCore` references the ASP.NET Core shared framework. To avoid it, write a type with the same five members yourself. `WebRtcAudioCallFailure` carries its own string-enum converter, so it serializes as the snake_case wire name in any context. Use the statuses in [Failure Reasons](/reference/failure-reasons): 404 for `unknown_call`, 409 for `busy` and `invalid_state`, 500 for `ice_failed` and `dtls_failed`, 400 for the rest.
+- **JSON.** Pass the `JsonTypeInfo` from `WebRtcAudioCallJsonContext.Default` and `AudioCallProblemJsonContext.Default` to `JsonSerializer`. This keeps the server trim-safe for [Native AOT](/guides/native-aot) and needs no serializer options.
+- **The problem body without the ASP.NET Core package.** `HPD-RealtimeMedia.AspNetCore` references the ASP.NET Core shared framework. To avoid it, write a type with the same five members yourself. `AudioCallFailure` carries its own string-enum converter, so it serializes as the snake_case wire name in any context. Use the statuses in [Failure Reasons](/reference/failure-reasons): 404 for `unknown_call`, 409 for `busy` and `invalid_state`, 500 for `ice_failed` and `dtls_failed`, 400 for the rest.
 - **CORS.** A page from another origin sends a preflight `OPTIONS` before both requests, because of `Content-Type: application/json` and the `PATCH` method. Answer it with `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods: POST, PATCH`, and `Access-Control-Allow-Headers: Content-Type`, plus any header you pass through the client's `headers` option.
 
 ## Pitfalls

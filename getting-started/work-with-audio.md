@@ -12,7 +12,7 @@ finished [Answer A Browser Call](/getting-started/answer-a-browser-call).
 
 ## Read Frames
 
-The handler gets a `WebRtcAudioCall`. Its `InboundAudio` is an `IAudioSource` of decoded audio
+The handler gets an `AudioCall`. Its `InboundAudio` is an `IAudioSource` of decoded audio
 from the browser. `ReadAsync` returns an `AudioReadResult`:
 
 ```csharp
@@ -68,6 +68,7 @@ This `Program.cs` replaces the echo server's. It keeps serving `wwwroot/index.ht
 
 ```csharp
 using System.Buffers.Binary;
+using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
@@ -77,9 +78,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddWebRtcAudioCallOpenApi();
 var app = builder.Build();
 
-await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Options, async call =>
+await using var calls = new AudioCallHost(async (call, ct) =>
 {
-    await call.WaitForConnectedAsync();
+    await call.WaitForConnectedAsync(ct);
     using var stop = new CancellationTokenSource();
     Task tone = SendToneAsync(call.OutboundAudio!, 440, stop.Token);
     try
@@ -92,10 +93,11 @@ await using var calls = new WebRtcAudioCallEndpoint(WebRtcAudioCallDefaults.Opti
         await tone;
     }
 });
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(calls);
+app.MapWebRtcAudioCalls(webrtc);
 app.MapOpenApi();
 app.Run();
 
@@ -188,8 +190,8 @@ A PCMU call prints `8000 Hz, 1 ch`.
 ## What Happens
 
 `WaitForConnectedAsync` returns once ICE and DTLS complete, or throws a
-`WebRtcAudioCallException` with the failure reason. Before that, `OutboundAudio` accepts frames
-and discards them.
+`AudioCallException` with the failure reason. Before that, `OutboundAudio` accepts frames
+and drops them.
 
 `SendToneAsync` reads `PreferredFormat`, fills one 20 ms buffer per timer tick, and writes the
 same sample to every channel. A running sample counter keeps the sine continuous across frames.
@@ -198,8 +200,8 @@ The buffer is reused: the frame is encoded during `TryWrite`.
 `MeasureLevelAsync` reads every frame, converts each 16-bit sample to the range -1 to 1, and
 prints the RMS level in dBFS after a second of audio. It returns when `HasFrame` is false.
 
-The handler's `finally` stops the tone when the call ends. When the handler returns, the endpoint
-ends the call.
+The handler's `finally` stops the tone when the call ends. When the handler returns, the
+`AudioCallHost` ends the call.
 
 For hot paths, `WebRtcAudioCallOptions.InboundAudioSink` takes an `IAudioFrameViewSink` that
 receives each decoded frame on the receive loop, with no copy and no queue; `InboundAudio` is then
