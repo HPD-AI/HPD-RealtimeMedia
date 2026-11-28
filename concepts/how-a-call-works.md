@@ -39,6 +39,9 @@ PATCH /offer (late candidates) ---------->  added to ICE
 
            RTCP reports (SRTCP) and ICE consent checks, ongoing
 <========================================================================>
+
+DELETE /offer {pc_id} ------------------->  call ends: RemoteHungUp
+                           <-------------- 204                 [Closed]
 ```
 
 ICE checks, DTLS, RTP, and RTCP all go through the one UDP socket the call bound. See [Network Scenarios](/guides/network-scenarios#which-ports-does-a-call-use).
@@ -78,12 +81,12 @@ These are the moves between them:
 | --- | --- | --- |
 | `New` | `Connecting` | `AnswerAsync` applies the offer and starts connecting before it returns. On the offering side, `AcceptAnswerAsync` does it. |
 | `Connecting` | `Connected` | ICE selects a pair, then the DTLS handshake and fingerprint check succeed. |
-| `Connecting` | `Failed` | ICE finds no working pair (`IceFailed`), or the handshake or fingerprint check fails (`DtlsFailed`). |
+| `Connecting` | `Failed` | ICE finds no working pair within 16 seconds, or sooner once the peer has ended its candidates and every pair has failed (`IceFailed`); or the handshake or fingerprint check fails (`DtlsFailed`). |
 | `Connected` | `Disconnected` | No consent response for the ICE layer's degraded timeout, 8 seconds. |
 | `Disconnected` | `Connected` | Consent is refreshed. |
 | `Connected` or `Disconnected` | `Failed` | Consent expires after the failed timeout, 16 seconds (`IceFailed`). |
 | `Connected` | `Connecting`, then `Connected` | `RenegotiateAsync` receives new ICE credentials and restarts ICE. The call returns to `Connected` whether or not the new path is found, since a failed restart leaves it on the old path. |
-| Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host. |
+| Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host, including when the client hangs up with `DELETE /offer`. |
 
 `Failed` moves only to `Closed`, and `Closed` is final. No `WebRtcAudioCallOptions` member changes the two consent timeouts.
 
@@ -94,7 +97,7 @@ These are the moves between them:
 | `End` | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or your code called `HangUpAsync` or disposed the call. |
-| `RemoteHungUp` | The peer hung up, for example by replacing the call with `restart_pc: true`. |
+| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or replaced the call with `restart_pc: true`. |
 | `Failed` | The call failed; `Failure` says why. |
 | `HandlerFaulted` | The handler threw before the call ended. The host reports the exception through `AudioCallHostOptions.HandlerFailed`, which by default writes it with `Trace.TraceError`. |
 | `HostStopped` | The host or the endpoint that admitted the call was disposed. |

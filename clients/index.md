@@ -11,7 +11,7 @@ into an `AudioCallHost` that runs your handler. Only the browser side changes.
 
 ## How The Pieces Fit
 
-A client and the server exchange two kinds of HTTP request on one path. Audio never passes
+A client and the server exchange three kinds of HTTP request on one path. Audio never passes
 through them:
 
 ```text:no-line-numbers
@@ -22,7 +22,7 @@ through them:
 |  pipecat SmallWebRTC,| PATCH /offer  |   v                        |
 |  or your own page    | ------------> | WebRtcAudioCallEndpoint    |
 +----------------------+ <--- 204 ---  |   |  one WebRtcAudioCall   |
-           ^                           |   v  per new call          |
+           ^             DELETE /offer |   v  per new call          |
            |                           | AudioCallHost              |
            |                           |   |                        |
            |                           |   v                        |
@@ -38,7 +38,9 @@ through them:
    returns the answer SDP and a `pc_id`. The host runs your handler once for the call.
 4. The client sends later candidates with `PATCH /offer` and later offers, such as an ICE
    restart, with `POST /offer`. Both carry the `pc_id`.
-5. Audio flows directly between the browser and your server's process, or through a TURN relay
+5. To hang up, the client sends `DELETE /offer` with the `pc_id`. The endpoint ends the call with
+   `AudioCallEnd.RemoteHungUp` and answers 204.
+6. Audio flows directly between the browser and your server's process, or through a TURN relay
    when one is configured. There is no media server in between.
 
 The exact requests, responses, and refusals are in the [Signaling API](/reference/signaling-api).
@@ -89,16 +91,18 @@ Whatever you choose, a working client:
 - Posts the offer SDP as JSON to the endpoint's path, `/offer` unless you mapped another one.
 - Keeps the `pc_id` from the answer and sends it with every later offer and candidate request.
 - Ends trickled candidates with an empty `candidate` string.
+- Sends `DELETE /offer` with the `pc_id` when it hangs up, so the server's call ends at once.
 - Branches on the `reason` of a refusal, not on its `title` or `detail`.
 - Posts a fresh offer with `restart_pc: true` and the same `pc_id` when the server answers
   `unknown_call` to a call it lost.
 
 ## Pitfalls
 
-- **Hanging up sends nothing.** No client request ends a call. The server's call ends when ICE
-  consent expires, as `Failed` with `ice_failed`, and its `End` is `AudioCallEnd.Failed`.
-- **One path for both operations.** `POST` and `PATCH` always share one path. If you map the
-  endpoint at `/calls/offer`, point the client there for both.
+- **A client that does not hang up.** A client that closes without `DELETE /offer`, such as a
+  pipecat client or a tab that was killed, leaves the server's call running until ICE consent
+  expires. It then ends as `Failed` with `ice_failed`, and its `End` is `AudioCallEnd.Failed`.
+- **One path for every operation.** `POST`, `PATCH`, and `DELETE` always share one path. If you
+  map the endpoint at `/calls/offer`, point the client there for all three.
 - **The network decides whether audio flows.** Signaling can succeed while ICE finds no path. See
   [Network Scenarios](/guides/network-scenarios).
 

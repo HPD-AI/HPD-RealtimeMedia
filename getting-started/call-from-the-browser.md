@@ -155,9 +155,11 @@ Playback is automatic. When the remote track arrives, the client attaches it to 
 `playback: false` to handle `call.remoteAudio` (or the `track` event) yourself. Pass
 `microphone: false` to receive only.
 
-`close()` hangs up: it closes the peer connection, stops a microphone the call opened, and removes
-the audio element it created. No message goes to the server: its call ends when ICE consent
-expires, and the handler's `InboundAudio` then reports no more frames.
+`close()` hangs up. It first sends `DELETE /offer` with the call id, so the server ends its call
+at once with `AudioCallEnd.RemoteHungUp` and the handler's `InboundAudio` reports no more frames.
+Then it closes the peer connection, stops a microphone the call opened, and removes the audio
+element it created. The hang-up is best effort: `close()` waits at most two seconds for the reply
+and never rejects because of it.
 
 Refusals throw a `RealtimeMediaError`. Its `reason` is the server's
 [failure reason](/reference/failure-reasons), such as `busy` or `unknown_call`, or one of the

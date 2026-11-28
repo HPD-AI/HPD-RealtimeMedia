@@ -75,7 +75,8 @@ await using var calls = new AudioCallHost(async (call, ct) =>
         call.OutboundAudio!.TryWrite(read.Frame);
     }
 
-    // The call ended: Failed (with a Failure), or RemoteHungUp when a restart_pc offer replaced it.
+    // The call ended: Failed (with a Failure), or RemoteHungUp when the client hung up or a
+    // restart_pc offer replaced it.
     Console.WriteLine($"Ended: {call.End} {call.Failure}");
 });
 await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
@@ -122,7 +123,7 @@ The codec check runs after a restart in the same offer has begun, so an offer th
 
 ## Replacing A Lost Call
 
-The `AudioCallHost` removes a call when its handler returns, or when the call fails or closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
+The `AudioCallHost` removes a call when its handler returns, when the client hangs up with `DELETE /offer`, or when the call fails or closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
 
 To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`. The endpoint ends the old call with `AudioCallEnd.RemoteHungUp` if it still has it: that handler's token is cancelled and its inbound audio completes. Then it answers a new call under that `pc_id`, and the handler runs again for the new call. The new peer connection means a new DTLS session.
 

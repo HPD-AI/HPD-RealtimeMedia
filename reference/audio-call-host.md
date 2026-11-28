@@ -152,7 +152,7 @@ string answer = call.LocalDescription;
 public async ValueTask EndAsync(string id, AudioCallEnd reason)
 ```
 
-Hangs up the call with `reason` and waits until the host has removed it. Does nothing for an unknown id. `WebRtcAudioCallEndpoint` uses it with `RemoteHungUp` for an offer with `restart_pc: true`.
+Hangs up the call with `reason` and waits until the host has removed it. Does nothing for an unknown id. `WebRtcAudioCallEndpoint` uses it with `RemoteHungUp` for a hang-up (`HandleHangUpAsync`) and for an offer with `restart_pc: true`.
 
 ### DisposeAsync
 

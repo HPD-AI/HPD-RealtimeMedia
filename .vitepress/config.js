@@ -75,6 +75,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Hang-Up And Network Fixes', 'changelog/2026-11-28-hang-up-and-network-fixes'],
     ['One Call Model', 'changelog/2026-11-27-call-model']
   ]]
 ]

@@ -19,12 +19,13 @@ Call one of them. Use `AddWebRtcAudioCallOpenApi` when you want the server to se
 
 ## Map The Endpoint
 
-`MapWebRtcAudioCalls(webrtc, pattern)` maps two routes on one path:
+`MapWebRtcAudioCalls(webrtc, pattern)` maps three routes on one path:
 
 - `POST {pattern}` reads a `WebRtcOfferRequest`, calls `HandleOfferAsync`, and returns 200 with a `WebRtcOfferResponse`.
 - `PATCH {pattern}` reads a `WebRtcCandidateRequest`, calls `HandleCandidatesAsync`, and returns 204.
+- `DELETE {pattern}` reads a `WebRtcHangUpRequest`, calls `HandleHangUpAsync`, and returns 204 once the call has ended with `RemoteHungUp` and the host has removed it.
 
-`pattern` defaults to `/offer`. Both handlers pass the request's `RequestAborted` token to the endpoint.
+`pattern` defaults to `/offer`. The handlers pass the request's `RequestAborted` token to the endpoint.
 
 An `AudioCallException` becomes an `application/problem+json` body, an `AudioCallProblem`, with the status from `AudioCallProblem.StatusCodeFor`. A body that is not valid JSON, is empty, or lacks a required member never reaches the endpoint: the handler answers 400 with `invalid_request`. [The Problem Body](/reference/failure-reasons#the-problem-body) lists every member.
 
@@ -66,7 +67,7 @@ await using var calls = new AudioCallHost(async (call, ct) =>
 });
 await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
-app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapWebRtcAudioCalls(webrtc); // POST, PATCH, and DELETE /offer
 app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
@@ -75,7 +76,7 @@ app.Run();
 
 ## Create The Host And Endpoint Once
 
-The host holds every running call by `pc_id`, and the endpoint finds only the calls it admitted, so a `PATCH` or a renegotiation finds its call only on the same instances. Create them per app, not per request. Disposing the endpoint ends the calls it admitted with `HostStopped`; disposing the host ends every call and admits no more.
+The host holds every running call by `pc_id`, and the endpoint finds only the calls it admitted, so a `PATCH`, a `DELETE`, or a renegotiation finds its call only on the same instances. Create them per app, not per request. Disposing the endpoint ends the calls it admitted with `HostStopped`; disposing the host ends every call and admits no more.
 
 The sample above declares both with `await using` before `app.Run()`. `app.Run()` returns when the host shuts down, and they are disposed after it, the endpoint first. To resolve them from dependency injection instead, register them as singletons. The container disposes them when the app shuts down (standard ASP.NET Core behavior for services the container creates):
 
@@ -119,7 +120,7 @@ static async Task EchoAsync(AudioCall call, CancellationToken ct)
 
 - is OpenAPI 3.1;
 - includes only operations tagged `WebRtcAudioCalls`, so your other routes stay out of it;
-- has the title `HPD Realtime Media signaling` and the version `2.0.0` (`ContractVersion`);
+- has the title `HPD Realtime Media signaling` and the version `2.1.0` (`ContractVersion`);
 - lists no servers, because each deployment serves it at its own address;
 - types integers as JSON numbers only. ASP.NET Core's web JSON defaults also read numbers from strings and say so in the schema; a schema transformer removes the string type and its pattern.
 
@@ -182,7 +183,7 @@ HTTPS also matters for the page: Chrome offers the microphone only to secure ori
 
 ## Allow Another Origin
 
-When the page comes from a different origin than the signaling routes, the browser sends a CORS preflight first. Both requests need one: `PATCH` is not a simple method, and the client sends `Content-Type: application/json`. Add a policy with ASP.NET Core's CORS middleware and require it on the group:
+When the page comes from a different origin than the signaling routes, the browser sends a CORS preflight first. Every request needs one: `PATCH` and `DELETE` are not simple methods, and the client sends `Content-Type: application/json`. Add a policy with ASP.NET Core's CORS middleware and require it on the group:
 
 ```csharp
 using HPD.Audio.Calls;
@@ -194,7 +195,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddWebRtcAudioCalls();
 builder.Services.AddCors(cors => cors.AddPolicy("calls", policy => policy
     .WithOrigins("https://app.example.com")
-    .WithMethods("POST", "PATCH")
+    .WithMethods("POST", "PATCH", "DELETE")
     .WithHeaders("Content-Type", "Authorization")));
 var app = builder.Build();
 
@@ -221,7 +222,7 @@ The client's `dist` folder is plain ES modules. Serve it with `UseStaticFiles` a
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `pattern` on `MapWebRtcAudioCalls` | `string` | `"/offer"` | The path both routes share. Set the client's `endpoint` to match. |
+| `pattern` on `MapWebRtcAudioCalls` | `string` | `"/offer"` | The path the three routes share. Set the client's `endpoint` to match. |
 | `documentName` on `AddWebRtcAudioCallOpenApi` | `string` | `"hpd-realtime-media-v2"` | The OpenAPI document name; `MapOpenApi` serves it at `/openapi/{documentName}.json`. |
 
 ## Pitfalls
@@ -230,7 +231,8 @@ The client's `dist` folder is plain ES modules. Serve it with `UseStaticFiles` a
 - **Cookies across origins.** The client calls `fetch` without a `credentials` setting, so the browser sends no cookies to another origin. Use a token through `headers`, or pass your own `fetch` option that sets `credentials: 'include'` and add `AllowCredentials()` to the CORS policy.
 - **An endpoint per request.** A new `WebRtcAudioCallEndpoint` knows no calls, so every `PATCH` gets `unknown_call`. Create it and its host once.
 - **Handler exceptions you never see.** Without `HandlerFailed`, a throwing handler is reported only through `Trace.TraceError`. Wire it to `app.Logger` as shown in [Host The Calls](#host-the-calls).
-- **A rewritten path.** A reverse proxy that changes the path must leave `POST` and `PATCH` on the same one; the client sends both to its single `endpoint`.
+- **A rewritten path.** A reverse proxy that changes the path must leave `POST`, `PATCH`, and `DELETE` on the same one; the client sends all three to its single `endpoint`.
+- **A proxy that drops `DELETE`.** A proxy or firewall that refuses `DELETE` makes every hang-up fail. The browser client still closes the call on the page, reporting a refusal on its `error` event, and the server's call then ends when ICE consent expires.
 
 ## Next
 

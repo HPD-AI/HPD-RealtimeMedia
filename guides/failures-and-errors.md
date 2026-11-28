@@ -17,7 +17,7 @@ Read this before a deployment, so calls that fail leave a trace and callers see 
 | An HTTP response from `MapWebRtcAudioCalls` | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected` and `dtls_failed`. |
 | `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`. |
 
-A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` throws `ArgumentException` for a candidate it cannot parse. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when `Codecs` is empty. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
+A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` throws `ArgumentException` for a candidate it cannot parse. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when no codec in `Codecs` is available, an empty list included. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
 
 ## How A Call Ends
 
@@ -26,7 +26,7 @@ Once a call has ended, `call.End` says why. It is an `AudioCallEnd`, and it stay
 | `AudioCallEnd` | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or the call was hung up with `HangUpAsync` or disposed. |
-| `RemoteHungUp` | The peer hung up, for example by sending a `restart_pc` offer that replaced the call. |
+| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or a `restart_pc` offer replaced the call. |
 | `Failed` | The call failed. `call.Failure` says why, such as `IceFailed`. |
 | `HandlerFaulted` | The handler threw before the call ended. |
 | `HostStopped` | The `AudioCallHost` or the `WebRtcAudioCallEndpoint` was disposed. |
@@ -208,9 +208,9 @@ A body of `{not json` returns 400 with `"reason":"invalid_request"`, and so does
 
 ## Pitfalls
 
-### Every Hang-Up Logs ice_failed
+### Hang-Ups That Log ice_failed
 
-The browser client's `close()` sends nothing to the server. The server's call shows `Disconnected` about 8 seconds later and fails with `ice_failed` about 16 seconds later: `End` is `Failed`, and its inbound audio completes. A closed tab looks the same. Expect `ice_failed` after ordinary hang-ups, and do not alert on it alone.
+The browser client's `close()` sends `DELETE /offer`, so an ordinary hang-up ends the server's call at once with `End` set to `RemoteHungUp`. A client that never sends it ends differently: a crashed or killed tab, a page with its own `RTCPeerConnection` code that sends no hang-up, a pipecat client, or a hang-up a proxy dropped. The server's call then shows `Disconnected` about 8 seconds later and fails with `ice_failed` about 16 seconds later: `End` is `Failed`, and its inbound audio completes. Expect some `ice_failed` after ordinary use, and do not alert on it alone.
 
 ### invalid_state From WaitForConnectedAsync After A Hang-Up
 

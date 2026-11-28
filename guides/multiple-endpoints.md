@@ -40,8 +40,8 @@ await using var gcm = new WebRtcAudioCallEndpoint(
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);             // POST and PATCH /offer
-app.MapWebRtcAudioCalls(gcm, "/gcm/offer");  // POST and PATCH /gcm/offer
+app.MapWebRtcAudioCalls(webrtc);             // POST, PATCH, DELETE /offer
+app.MapWebRtcAudioCalls(gcm, "/gcm/offer");  // POST, PATCH, DELETE /gcm/offer
 app.MapGet("/calls", () => $"active={calls.ActiveCalls}");
 app.MapOpenApi();
 app.Run();
@@ -108,7 +108,7 @@ await using var desk = new AudioCallHost(
 await using var webrtc = new WebRtcAudioCallEndpoint(desk, RealtimeMediaDefaults.WebRtc);
 ```
 
-While a call is in progress, `HandleOfferAsync` refuses a new call with `busy`, before the call is created, and `MapWebRtcAudioCalls` returns 409. A call is in progress until its handler returns, or until it fails or closes, whichever comes first. A connected call whose handler is still running holds the line. The limit counts the calls of every front end on the host.
+While a call is in progress, `HandleOfferAsync` refuses a new call with `busy`, before the call is created, and `MapWebRtcAudioCalls` returns 409. A call is in progress until its handler returns, until the client hangs up with `DELETE`, or until it fails or closes, whichever comes first. A connected call whose handler is still running holds the line. The limit counts the calls of every front end on the host.
 
 Two offers are never `busy`:
 
@@ -119,7 +119,7 @@ In the browser, retry `busy` with a delay or tell the caller the line is taken. 
 
 ## Count And End Calls
 
-`AudioCallHost.ActiveCalls` is the number of calls in progress across all front ends of the host. It drops when a handler returns or a call fails or closes. The first sample serves it at `/calls`.
+`AudioCallHost.ActiveCalls` is the number of calls in progress across all front ends of the host. It drops when a handler returns, a client hangs up, or a call fails or closes. The first sample serves it at `/calls`.
 
 Disposing an endpoint ends the calls it admitted, with `End` set to `HostStopped`, and leaves the host and the other endpoints running. Each handler's read loop finishes with `call.Failure` null. Disposing the host ends every call it runs the same way and admits no more. With `await using`, as in the samples, the endpoints are disposed first, then the host, when `app.Run()` returns at shutdown.
 
@@ -129,7 +129,7 @@ Disposing an endpoint ends the calls it admitted, with `End` set to `HostStopped
 | --- | --- | --- | --- |
 | `AudioCallHostOptions.MaxCalls` | `int?` | null (no limit) | Refuses a new call with `busy` while that many calls run on the host. |
 | `AudioCallHostOptions.HandlerFailed` | `Action<AudioCall, Exception>?` | null: `Trace.TraceError` | Reports a handler that throws before its call ends. |
-| `MapWebRtcAudioCalls` `pattern` | `string` | `"/offer"` | The path of both `POST` and `PATCH`. |
+| `MapWebRtcAudioCalls` `pattern` | `string` | `"/offer"` | The path of `POST`, `PATCH`, and `DELETE`. |
 | Client `endpoint` | `string` | `/offer` | The path the TypeScript client posts to; must match `pattern`. |
 
 ## Pitfalls

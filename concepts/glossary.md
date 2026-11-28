@@ -10,7 +10,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **Candidate**: An address and port at which a peer may be reachable, exchanged in SDP or trickled later. ICE tests pairs of local and remote candidates to find one that works. See [Connecting](/concepts/connecting).
 
-**Codec**: The encoder and decoder that turn PCM audio into compressed packets and back. A call negotiates one from `WebRtcAudioCallOptions.Codecs`, in your order. The defaults are Opus, then PCMU, or PCMU alone where no bundled libopus loads. See [Codecs](/guides/codecs).
+**Codec**: The encoder and decoder that turn PCM audio into compressed packets and back. A call negotiates one from `WebRtcAudioCallOptions.Codecs`, in your order. The defaults are Opus, then PCMU; where libopus does not load, calls offer and accept PCMU alone. See [Codecs](/guides/codecs).
 
 **Consent freshness**: The ICE rule that a peer keeps sending only while the other side keeps answering its checks (RFC 7675). HPD sends a consent check every few seconds; with no response for 8 seconds the call moves to `Disconnected`, and at 16 seconds it moves to `Failed` with `ice_failed`. See [How A Call Works](/concepts/how-a-call-works#the-call-states).
 
@@ -18,9 +18,9 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **DTLS role**: Which side of the DTLS handshake is the client and which the server, chosen by `a=setup` in the SDP. When HPD answers a browser's `actpass` it answers `active` and is the client; when HPD offers and the peer answers `active`, HPD is the server.
 
-**End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string.
+**End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string. Once the peer's candidates have ended and every candidate pair has failed, a call fails with `ice_failed` at once instead of after 16 seconds.
 
-**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers and candidates by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
+**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers, candidates, and hang-ups by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
 
 **Failure reason**: The `AudioCallFailure` value that says why a call or a request failed, such as `ice_failed` or `unknown_call`. It is on `AudioCallException.Reason`, on `call.Failure`, and in the `reason` of a refusal body. See [Failure Reasons](/reference/failure-reasons).
 
@@ -38,7 +38,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **mDNS candidate**: A host candidate whose address is hidden behind a random `.local` name, as Chrome signals its host candidates. HPD does not resolve these names and ignores such candidates; it learns the browser's address from its connectivity checks instead.
 
-**NAT**: Network address translation, which lets devices with private addresses share a public one and blocks unsolicited inbound traffic. It is why a call may need `AdvertisedAddress` or TURN. See [Network Scenarios](/guides/network-scenarios).
+**NAT**: Network address translation, which lets devices with private addresses share a public one and blocks unsolicited inbound traffic. It is why a call may need `AdvertisedAddress`, a `stun:` entry, or TURN. See [Network Scenarios](/guides/network-scenarios).
 
 **Offer**: The session description that proposes a call: its media, codecs, ICE credentials, fingerprint, and candidates. A browser usually writes it; `WebRtcAudioCall.OfferAsync` writes one when HPD places the call. See [Place A Call](/guides/place-a-call).
 
@@ -62,7 +62,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **SDP**: The Session Description Protocol, the text format of offers and answers. HPD writes one audio section per description, with `UDP/TLS/RTP/SAVPF`, `a=rtcp-mux`, and every local candidate. See [Signaling](/concepts/signaling).
 
-**Server-reflexive candidate**: A candidate showing the public address a NAT gives a peer, learned from a STUN server. Browsers gather them; HPD's server side gathers none, even with a `stun:` entry in `IceServers`.
+**Server-reflexive candidate**: A candidate showing the public address and port a NAT gives a peer, learned from a STUN server. Browsers gather them, and so does each call for every `stun:` entry in `IceServers`, sending the request from the call's own ICE socket, when `IcePolicy` is `All`. See [Connecting](/concepts/connecting#candidates).
 
 **Signaling**: Carrying offers, answers, and candidates between the peers, which WebRTC leaves to the application. HPD-RealtimeMedia supplies HTTP signaling through `WebRtcAudioCallEndpoint`, and works with any transport you bring. See [Signaling](/concepts/signaling).
 
@@ -70,7 +70,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **SRTP profile**: The cipher and authentication suite SRTP uses, agreed during the DTLS handshake. `WebRtcAudioCallOptions.SrtpProfiles` lists the ones HPD accepts, `AeadAes128Gcm` then `Aes128CmHmacSha1_80` by default, and the DTLS server picks among them.
 
-**STUN**: Session Traversal Utilities for NAT, the message format of ICE connectivity checks and of servers that tell a peer its public address. HPD uses STUN for its checks and consent; a `stun:` server in `IceServers` gathers nothing on the server side.
+**STUN**: Session Traversal Utilities for NAT, the message format of ICE connectivity checks and of servers that tell a peer its public address. HPD uses STUN for its checks and consent, and asks each `stun:` server in `IceServers` for the call's server-reflexive address.
 
 **Trickle**: Sending candidates after the description, as they are gathered (RFC 8838). HPD accepts trickled remote candidates through `AddRemoteCandidateAsync` or `PATCH /offer`, but never trickles its own: its descriptions already carry every local candidate.
 

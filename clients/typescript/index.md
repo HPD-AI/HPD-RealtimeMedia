@@ -43,9 +43,10 @@ microphone it opened) and rejects with a `RealtimeMediaError`.
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `endpoint` | `string` | `'/offer'` | The URL that takes `POST` offers and `PATCH` candidates. |
+| `endpoint` | `string` | `'/offer'` | The URL that takes `POST` offers, `PATCH` candidates, and `DELETE` hang-ups. |
 | `headers` | `Record<string, string>` or a function returning one, or a promise of one | none | Headers added to every request, such as authorization. A function is called once per request. |
 | `fetch` | `FetchLike` | the global `fetch` | The function that sends each request. |
+| `keepalive` | `boolean` | none | Passed to `fetch` as `keepalive` on every request. `close()` sets it for the hang-up whatever you pass. |
 | `microphone` | `boolean`, `MediaTrackConstraints`, or `MediaStream` | `true` | `true` asks for the microphone; constraints are passed as `audio`; a stream is sent as given; `false` only receives. |
 | `iceServers` | `RTCIceServer[]` | `[]` | STUN and TURN servers for the browser's peer connection. |
 | `playback` | `boolean` or `HTMLAudioElement` | `true` | `true` plays remote audio through a hidden `<audio>` element the call creates; an element is used instead; `false` leaves playback to you. |
@@ -63,7 +64,7 @@ A `reconnect` object you pass is merged over the defaults, so `{ attempts: 5 }` 
 ### Headers
 
 Pass a function when the value changes, such as a token that expires. It is awaited before each
-`POST` and `PATCH`:
+`POST`, `PATCH`, and `DELETE`:
 
 ```ts
 import { RealtimeAudioCall } from '@hpd/realtime-media-client';
@@ -150,7 +151,7 @@ With the default reconnect policy:
 | `connectionState` becomes `new` or `connecting` | the same name | Usually no event, since the call is already `connecting`. |
 | A recovery attempt's offer is refused or cannot be sent | `failed` when none are left | Emits `error`, then starts the next attempt. |
 | `restart()` | unchanged | The browser's `connectionState` drives later changes. If the server lost the call, the replacement peer connection sets `connecting`. |
-| `close()` | `closed` | From any state. Also happens inside a `connect` that fails, before it rejects. |
+| `close()` | `closed` | From any state, after the hang-up request is answered or two seconds pass. Also happens inside a `connect` that fails, before it rejects. |
 
 Changes from a peer connection the call has replaced, or after `close()`, are ignored.
 
@@ -170,7 +171,7 @@ handler is caught and ignored, so it cannot break the call.
 | --- | --- | --- |
 | `state` | `RealtimeAudioCallState` | The state changes. Never twice in a row with the same value. |
 | `track` | `MediaStream` | A remote track arrives, after playback is attached. The stream is also in `call.remoteAudio`. A replacement peer connection fires it again. |
-| `error` | `RealtimeMediaError` | A `PATCH` with trickled candidates fails, or an automatic recovery attempt fails. Not for errors that `connect` or `restart` throw. |
+| `error` | `RealtimeMediaError` | A `PATCH` with trickled candidates fails, an automatic recovery attempt fails, or the server refuses the hang-up with a reason other than `unknown_call`. Not for errors that `connect` or `restart` throw. |
 
 ```ts
 import { RealtimeAudioCall } from '@hpd/realtime-media-client';
@@ -296,13 +297,26 @@ See [Call Quality](/guides/call-quality) for the server's view of the same call.
 
 ## Hang Up
 
-`close()` cancels a pending grace timer, closes the peer connection, stops a microphone the call
-opened, removes an audio element it created, clears `srcObject` on its element, and sets `closed`.
-Calling it again does nothing.
+`close()` hangs up in two steps:
 
-`close()` sends nothing to the server. The server's call ends when ICE consent expires, as
-`Failed` with `ice_failed`, and its inbound audio completes. To end the server's call sooner, end
-it from your own server code, for example with `AudioCallHost.EndAsync` and the call's `pc_id`.
+1. It tells the server. When the call has a `pc_id`, it sends `DELETE` to the endpoint with
+   `{ "pc_id": ... }`, with `keepalive` set so the request outlives the page, as when `close()`
+   runs while the tab unloads. The server ends its call with `AudioCallEnd.RemoteHungUp`, and the
+   handler's token is canceled.
+2. It closes locally: it cancels a pending grace timer, closes the peer connection, stops a
+   microphone the call opened, removes an audio element it created, clears `srcObject` on its
+   element, and sets `closed`.
+
+The hang-up is best effort. `close()` waits at most two seconds for the server's reply, then
+closes anyway while the request carries on alone. An `unknown_call` refusal (the server already
+ended the call) and a request that cannot be sent (`network`) are ignored; any other refusal is
+reported through the `error` event. `close()` never rejects because of the hang-up. A call that
+never received a `pc_id`, such as one whose offer was refused, sends no hang-up.
+
+Calling `close()` again returns the same promise and sends nothing more.
+
+A page that never calls `close()`, such as a tab that crashed, sends no hang-up. The server's call
+then ends when ICE consent expires, about 16 seconds later, as `Failed` with `ice_failed`.
 
 ## Errors
 
@@ -316,6 +330,7 @@ page lists what each reason means and when the client raises it.
 | `connect()` | The promise rejects; the call is already closed. |
 | `restart()` | The promise rejects, except `unknown_call`, which the client handles. |
 | Trickled candidates | `error` event. |
+| The hang-up in `close()` | `error` event, except `unknown_call` and `network`, which are ignored. |
 | Automatic recovery | `error` event for each failed attempt, then `failed` when none are left. |
 
 ## Low-Level Signaling Functions
@@ -327,14 +342,16 @@ them with your own `RTCPeerConnection` when `RealtimeAudioCall` does not fit.
 | --- | --- | --- |
 | `sendOffer(options, body, signal?)` | `POST` with a `WebRtcOfferRequest` | 200; resolves to the `WebRtcOfferResponse` |
 | `sendCandidates(options, body, signal?)` | `PATCH` with a `WebRtcCandidateRequest` | 204; resolves to `undefined` |
+| `hangUp(options, body, signal?)` | `DELETE` with a `WebRtcHangUpRequest` | 204; resolves to `undefined` |
 
-Both take the same `SignalingOptions` as `connect` (`endpoint`, `headers`, `fetch`) and default
+All three take the same `SignalingOptions` as `connect` (`endpoint`, `headers`, `fetch`,
+`keepalive`) and default
 the endpoint to `signalingPath`, which is `'/offer'`. Any status other than the success status is
 a refusal, even another 2xx. Pass an `AbortSignal` to cancel a request; an aborted request rejects
 with the abort error as it is, not wrapped.
 
 ```ts
-import { sendCandidates, sendOffer, signalingPath } from '@hpd/realtime-media-client';
+import { hangUp, sendCandidates, sendOffer, signalingPath } from '@hpd/realtime-media-client';
 import type { SignalingOptions, WebRtcCandidate } from '@hpd/realtime-media-client';
 
 const options: SignalingOptions = { endpoint: signalingPath };
@@ -377,6 +394,15 @@ const answer = await sendOffer(
 pcId = answer.pc_id;
 await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 await flush();
+
+// Later, to hang up: tell the server, then close the peer connection.
+async function hangUpCall(): Promise<void> {
+  if (pcId) {
+    await hangUp({ ...options, keepalive: true }, { pc_id: pcId }).catch(() => undefined);
+  }
+  pc.close();
+  microphone.getTracks().forEach(track => track.stop());
+}
 ```
 
 `errorFromResponse(status, contentType, body)` is the function the client uses to turn a refusal
@@ -393,8 +419,8 @@ console.log(error.reason, error.status, error.message);
 // unexpected_response 502 The signaling request failed with HTTP 502.
 ```
 
-`sendSignaling` is the shared function behind both operations. It is exported for the generated
-code; prefer `sendOffer` and `sendCandidates`.
+`sendSignaling` is the shared function behind the three operations. It is exported for the
+generated code; prefer `sendOffer`, `sendCandidates`, and `hangUp`.
 
 ## Without A Bundler
 

@@ -151,7 +151,7 @@ static async Task WatchAsync(WebRtcAudioCall call, LevelSink levels)
 }
 ```
 
-Read `RealtimeMediaDefaults.WebRtc` once and reuse it, since each read loads libopus. A call you create yourself has no host and no endpoint: no handler runs, you hang it up, and your code carries the answer, trickled candidates (`AddRemoteCandidateAsync`), and later offers (`RenegotiateAsync`). See [Place A Call](/guides/place-a-call) for your own signaling.
+Read `RealtimeMediaDefaults.WebRtc` once and reuse it, since each read builds a new instance. A call you create yourself has no host and no endpoint: no handler runs, you hang it up, and your code carries the answer, trickled candidates (`AddRemoteCandidateAsync`), and later offers (`RenegotiateAsync`). See [Place A Call](/guides/place-a-call) for your own signaling.
 
 ## What Is Allocation-Free
 

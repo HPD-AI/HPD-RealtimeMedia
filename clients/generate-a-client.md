@@ -40,14 +40,14 @@ Paths are relative to the repository root. The tools live in
 
 ### The Contract
 
-`AddWebRtcAudioCallOpenApi` makes the server describe its two signaling operations as an OpenAPI
+`AddWebRtcAudioCallOpenApi` makes the server describe its three signaling operations as an OpenAPI
 3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
-committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.0.0`. Its operations
+committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.1.0`. Its operations
 are listed in the [Signaling API](/reference/signaling-api).
 
 The test `OpenApiDocument_MatchesTheCommittedContract` in
 `HPD.RealtimeMedia.AspNetCore.Tests` keeps the two equal. It serves the document, checks that it
-has the one path `/offer` with `SendOffer` and `SendCandidates`, checks that its `AudioCallFailure`
+has the one path `/offer` with `SendOffer`, `SendCandidates`, and `HangUp`, checks that its `AudioCallFailure`
 schema matches the `AudioCallFailure` enum, and compares it with the committed file. The test project runs
 on `net11.0` and `net10.0`, which write OpenAPI `3.1.2` and `3.1.1` for the same document. The
 committed contract comes from `net11.0`, and the patch number is the only difference allowed.
@@ -56,7 +56,7 @@ committed contract comes from `net11.0`, and the patch number is the only differ
 
 `OpenApiContractReader` (in `HPD-RealtimeMedia.SDK.Contract`) reads the contract into a
 `RealtimeMediaSdkIr`, IR version `1.0`, and `RealtimeMediaSdkIrWriter` writes it as deterministic
-JSON, `sdk-ir.json`: the types, the two operations, and the problem body with its reasons.
+JSON, `sdk-ir.json`: the types, the three operations, and the problem body with its reasons.
 Generators read the IR, never the OpenAPI document.
 
 ### The Generator
@@ -88,10 +88,11 @@ and `dist` alone. It prints the manifest as JSON.
 | Test | Checks |
 | --- | --- |
 | `TypeScriptClient_IsUpToDateWithTheContract` | Every file the generator would write equals the committed one; otherwise it lists the stale files. |
-| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer` and `SendCandidates`, the problem media type `application/problem+json`, as many reasons as `AudioCallFailure` has values, and the same JSON on every read. |
-| `Reader_RejectsAContractClientsCouldNotRelyOn` | Six broken contracts are refused with the expected message. |
+| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer`, `SendCandidates`, and `HangUp`, the problem media type `application/problem+json`, as many reasons as `AudioCallFailure` has values, and the same JSON on every read. |
+| `Reader_RejectsAContractClientsCouldNotRelyOn` | Eleven broken contracts are refused with the expected message. |
 | `ConformanceRefusals_MatchTheServerProblems` | Each refusal fixture equals the problem body the server builds for that reason. |
 | `ConformanceRequests_RoundTripThroughTheServerTypes` | Each request fixture reads into the server's JSON types, and each answer serializes back to the expected result. |
+| `ConformanceRequestRefusals_AreWhatTheEndpointSends` | The request fixture that expects a refusal, a hang-up of an unknown call, gets that refusal from a real `WebRtcAudioCallEndpoint`; and the file holds 18 fixtures. |
 
 ## Regenerate After A Change
 
@@ -155,31 +156,33 @@ The reader refuses a contract that a client could not rely on. It requires:
 
 The validator then requires the signaling rules, and reports every rule broken at once:
 
-- Exactly two operations, `SendOffer` and `SendCandidates`.
+- Exactly three operations, `SendOffer`, `SendCandidates`, and `HangUp`.
 - `SendOffer` is a `POST` answered with 200 and a response schema.
 - `SendCandidates` is a `PATCH` answered with 204 and no body.
-- Both share one path, so a client needs a single endpoint URL.
+- `HangUp` is a `DELETE` answered with 204 and no body.
+- All three share one path, so a client needs a single endpoint URL.
 - The offer request has `sdp`, `type`, `pc_id`, and `restart_pc`; the offer response has `sdp`,
-  `type`, and `pc_id`; the candidate request has `pc_id` and `candidates`.
+  `type`, and `pc_id`; the candidate request has `pc_id` and `candidates`; the hang-up request
+  requires `pc_id`.
 - Every reference resolves to a schema in the contract.
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 16 fixtures for contract version `2.0.0`. Every
-client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types
-and `AudioCallProblem`.
+`contracts/conformance/signaling.json` holds 18 fixtures for contract version `2.1.0`. Every
+client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types,
+the endpoint itself, and `AudioCallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
-| `request` | 4 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response. |
+| `request` | 6 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult`; for a refused request, `responseContentType` and `expectedReason` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response, or throws an error with reason `expectedReason` and status `responseStatus`. |
 | `refusal` | 12 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
 
 The request fixtures cover a new call, a renegotiation at `/calls/offer`, a `restart_pc` offer,
-and trickled candidates. The refusal fixtures cover the ten reasons, plus two that must give
+trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the ten reasons, plus two that must give
 `unexpected_response` (an unknown reason and an HTML error page), which the server's test skips.
 
 In TypeScript, `conformance.mjs` runs them against the built package: `errorFromResponse` for the
-refusals, and `sendOffer` or `sendCandidates` with a fake `fetch` for the requests. A fixture of
+refusals, and `sendOffer`, `sendCandidates`, or `hangUp` with a fake `fetch` for the requests. A fixture of
 any other kind fails the run.
 
 ## Add A Language
@@ -187,7 +190,7 @@ any other kind fails the run.
 A new client needs four pieces:
 
 1. **A generator over the IR.** Read `RealtimeMediaSdkIr` (through `OpenApiContractReader`) and
-   write the models and the two operations, as `TypeScriptSdkGenerator` does. Wire it into the
+   write the models and the three operations, as `TypeScriptSdkGenerator` does. Wire it into the
    `--target` switch in `HPD-RealtimeMedia.SDK.Generator/Program.cs`.
 2. **A hand-written runtime.** The HTTP half (send the JSON, accept only the success status, turn
    a refusal into a typed error) and, if the language has WebRTC, the call itself. In TypeScript

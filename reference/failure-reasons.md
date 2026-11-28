@@ -30,13 +30,13 @@ A reason reaches you in one of three ways:
 | `offer_rejected` | `POST` | No |
 | `answer_rejected` | Never | No |
 | `no_common_codec` | `POST` | No |
-| `ice_failed` | `POST`, when no local candidate is gathered | Yes |
+| `ice_failed` | `POST`, when every port in `Ports` is in use or no local candidate is gathered | Yes |
 | `dtls_failed` | Never | Yes |
 | `renegotiation_rejected` | `POST` that renegotiates | No |
 | `invalid_state` | `POST` that renegotiates a call not yet connected, or that restarts an id another endpoint runs | No |
-| `unknown_call` | `POST` and `PATCH` | No |
+| `unknown_call` | `POST`, `PATCH`, and `DELETE` | No |
 | `busy` | `POST` | No |
-| `invalid_request` | `POST` and `PATCH` | No |
+| `invalid_request` | `POST`, `PATCH`, and `DELETE` | No |
 
 `answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all ten the same way.
 
@@ -81,17 +81,18 @@ ICE could not find, or lost, a working path between the peers.
 
 **Where it surfaces.** In two places:
 
-- **Before the answer.** `AnswerAsync` and `OfferAsync` throw it when gathering finds no local candidate within `GatheringTimeout`. Through the endpoint, `POST /offer` returns 500. The message reads `No local ICE candidate was gathered; with relay-only, check the TURN server.`
-- **On a running call.** When connectivity checks find no working candidate pair, or ICE consent on the connected path expires, the call sets `Failure` to `IceFailed` and moves to `Failed`. `WaitForConnectedAsync` throws if the call had not yet connected. The host ends the failed call with `AudioCallEnd.Failed`, cancels the handler's token, and removes the call.
+- **Before the answer.** `AnswerAsync` and `OfferAsync` throw it when every port in `Ports` is in use, with a message that names the range, such as `No free UDP port in 50000-50099 on 0.0.0.0.`; and when gathering finds no local candidate within `GatheringTimeout`, with the message `No local ICE candidate was gathered; with relay-only, check the TURN server.` Through the endpoint, `POST /offer` returns 500.
+- **On a running call.** When connectivity checks find no working candidate pair, within 16 seconds or as soon as every pair has failed after the peer ended its candidates, or ICE consent on the connected path expires, the call sets `Failure` to `IceFailed` and moves to `Failed`. `WaitForConnectedAsync` throws if the call had not yet connected. The host ends the failed call with `AudioCallEnd.Failed`, cancels the handler's token, and removes the call.
 
 **Causes.**
 
+- `Ports` is too small for the calls running at once, or other programs hold its ports.
 - With `IcePolicy = IceGatheringPolicy.RelayOnly`, the TURN server is unreachable or refuses the credentials, so no relay candidate exists.
 - The server advertises an address the browser cannot reach, such as a private address behind NAT or inside a container.
 - UDP between the peers is blocked.
-- After connecting, the browser closed the tab or lost its network, and consent expired.
+- After connecting, the browser closed the tab without hanging up, or lost its network, and consent expired.
 
-**Fix.** Set `AdvertisedAddress` to the address the browser can reach, add a TURN server in `IceServers` (a `stun:` entry gathers nothing on the server), or open the UDP ports. See [Network Scenarios](/guides/network-scenarios) and [TURN And Relay](/guides/turn-and-relay). On a running call, the browser can recover with an ICE restart; see [Restart And Recovery](/guides/restart-and-recovery).
+**Fix.** Set `AdvertisedAddress` to the address the browser can reach, add a STUN or TURN server in `IceServers` (a `stun:` entry helps only behind a NAT that keeps one mapping per socket), or open the UDP ports. Widen `Ports`, or lower `MaxCalls` so extra callers get `busy` instead. See [Network Scenarios](/guides/network-scenarios) and [TURN And Relay](/guides/turn-and-relay). On a running call, the browser can recover with an ICE restart; see [Restart And Recovery](/guides/restart-and-recovery).
 
 ## dtls_failed
 
@@ -133,11 +134,11 @@ The operation does not fit the call's current state.
 
 The request named a call the endpoint does not have.
 
-**Where it surfaces.** `WebRtcAudioCallEndpoint.HandleOfferAsync` throws it for a `pc_id` it does not know without `restart_pc: true`. An endpoint knows only the calls it admitted, not calls another endpoint on the same host runs. `HandleCandidatesAsync` throws it for any unknown `pc_id`. Through the endpoint, `POST` and `PATCH /offer` return 404.
+**Where it surfaces.** `WebRtcAudioCallEndpoint.HandleOfferAsync` throws it for a `pc_id` it does not know without `restart_pc: true`. An endpoint knows only the calls it admitted, not calls another endpoint on the same host runs. `HandleCandidatesAsync` and `HandleHangUpAsync` throw it for any unknown `pc_id`. Through the endpoint, `POST`, `PATCH`, and `DELETE /offer` return 404.
 
 **Causes.** The call ended: its handler returned, it failed, it closed, or the server restarted. The host removes such calls. A typo in `pc_id`, or a request sent to a different endpoint mapping, gives the same result.
 
-**Fix.** Post a fresh offer with `restart_pc: true` and the same `pc_id`, which answers a new call under that id. The TypeScript client does this on its own when an ICE restart gets `unknown_call`.
+**Fix.** Post a fresh offer with `restart_pc: true` and the same `pc_id`, which answers a new call under that id. The TypeScript client does this on its own when an ICE restart gets `unknown_call`. For a `DELETE`, treat `unknown_call` as success: the call is already over, and the TypeScript client's `close()` ignores it.
 
 ## busy
 
@@ -153,7 +154,7 @@ The host already runs as many calls as it allows.
 
 The body is not signaling JSON.
 
-**Where it surfaces.** Only from `MapWebRtcAudioCalls`, before the endpoint sees the request. `POST` and `PATCH /offer` return 400 when the body is not valid JSON, is empty, or lacks a required member: `sdp` for a `POST`, `pc_id` or `candidates` for a `PATCH`. The `detail` starts with `The request body is not valid signaling JSON:`.
+**Where it surfaces.** From `MapWebRtcAudioCalls`, before the endpoint sees the request, and from `HandleHangUpAsync` for an empty `pc_id`. `POST`, `PATCH`, and `DELETE /offer` return 400 when the body is not valid JSON, is empty, or lacks a required member: `sdp` for a `POST`, `pc_id` or `candidates` for a `PATCH`, `pc_id` for a `DELETE`. A `DELETE` whose `pc_id` is empty gets it too. The `detail` starts with `The request body is not valid signaling JSON:`.
 
 **Causes.** A hand-written client that sends a different shape, form data instead of JSON, or an empty body. The tests send `{not json`, `{"type":"offer"}`, and an empty string, and get this reason.
 

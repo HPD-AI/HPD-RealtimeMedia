@@ -39,7 +39,7 @@ The server refused the request. The body is a problem whose `reason` says why:
 
 The browser could not reach the address the server advertised in its one host candidate:
 
-- `BindAddress` is `IPAddress.Any` by default, on a UDP port the operating system picks for each call.
+- `BindAddress` is `IPAddress.Any` by default, on a UDP port the operating system picks for each call, unless `Ports` sets a range.
 - The candidate carries `AdvertisedAddress` when it is set. When it is null and the bind address is a wildcard, the candidate carries `127.0.0.1`.
 
 Chrome hides its own host candidates behind mDNS names. The server learns the browser's address from the browser's connectivity checks instead, as a peer-reflexive candidate. Those checks have to reach the advertised address first.
@@ -63,9 +63,9 @@ Chrome shows `connected` and the server's call is `Connected`, but you hear noth
 
 `chrome://webrtc-internals` shows PCMU as the codec instead of Opus, and `RealtimeMediaDefaults.OpusVersion` is null.
 
-`RealtimeMediaDefaults.Codecs` lists Opus, then PCMU, when libopus loads, and PCMU alone when it does not. The packages bundle libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to PCMU. The call still works; G.711 carries 8 kHz audio.
+`RealtimeMediaDefaults.Codecs` lists Opus, then PCMU, and loads libopus when a call first writes its description. Where libopus does not load, calls offer and accept PCMU alone. The packages bundle libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`; on any other platform calls fall back to PCMU. The call still works; G.711 carries 8 kHz audio.
 
-To use another libopus build, load it with `LibOpusOptions.LibraryPath` and fall back to the defaults when it does not load:
+To use another libopus build, load it with `LibOpusOptions.LibraryPath` and offer PCMU alone when it does not load:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
@@ -76,7 +76,7 @@ using HPD.RealtimeMedia;
 LibOpusCodecProviderFactory.TryCreate(new LibOpusOptions { LibraryPath = "/path/to/libopus" }, out LibOpusCodecProviderFactory? opus, out string? error);
 WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
-    Codecs = opus is null ? RealtimeMediaDefaults.Codecs : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
+    Codecs = opus is null ? [RtpAudioCodec.Pcmu()] : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
 Console.WriteLine(opus?.Version ?? $"libopus unavailable ({error}); offering PCMU only.");
 ```

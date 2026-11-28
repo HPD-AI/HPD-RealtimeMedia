@@ -8,7 +8,7 @@ Every public member of `WebRtcAudioCall` and the RTP types it builds on: its opt
 | `WebRtcAudioCallOptions` | record | `HPD.Audio.WebRTC` | Configures a WebRTC call. |
 | `RtpAudioCall` | abstract class | `HPD.Audio.Rtp` | A call whose audio runs on an `RtpAudioSession`. |
 | `RtpAudioCallOptions` | abstract record | `HPD.Audio.Rtp` | Options every RTP call kind shares. |
-| `RtpAudioCodec` | class | `HPD.Audio.Rtp` | A codec an RTP call may negotiate, with the Opus, PCMU, and PCMA presets. |
+| `RtpAudioCodec` | record | `HPD.Audio.Rtp` | A codec an RTP call may negotiate, with the Opus, PCMU, and PCMA presets. |
 | `RealtimeMediaDefaults` | static class | `HPD.RealtimeMedia` | Ready-made options with DTLS and codecs. |
 
 `WebRtcAudioCall` and its options are in the `HPD-Audio.WebRTC` package, the RTP types in `HPD-Audio.Rtp`, and `RealtimeMediaDefaults` in `HPD-RealtimeMedia`. The members every call has, such as `State`, `InboundAudio`, `Statistics`, and `HangUpAsync`, and the state, failure, and end types, are on [AudioCall](/reference/audio-call).
@@ -23,7 +23,7 @@ A call is created by one of two static methods: `AnswerAsync` answers a peer's o
 
 The call connects in the background as soon as both descriptions are known. `InboundAudio` and `OutboundAudio` exist as soon as the codec is negotiated, before the call connects, so you can wire audio up front. Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
 
-Local candidates are gathered before the description is written, so `LocalDescription` carries all of them and ends with end-of-candidates. The call does not trickle its own candidates. Remote candidates can come in the peer's description or later through `AddRemoteCandidateAsync`.
+Local candidates are gathered before the description is written, so `LocalDescription` carries all of them and ends with end-of-candidates. The call does not trickle its own candidates. Remote candidates can come in the peer's description or later through `AddRemoteCandidateAsync`. When the peer ends its candidates, with `a=end-of-candidates` in its description or an empty trickled candidate, the call fails with `IceFailed` as soon as every candidate pair has failed, instead of after the ICE failed timeout. With no candidate pair at all, it still waits for the timeout, since a peer-reflexive candidate can arrive.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
@@ -60,8 +60,8 @@ Answers a remote offer. `id` becomes the call's `Id`; null creates one with `New
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `offerSdp`, `options`, or `options.Dtls` is null. |
-| `ArgumentException` | `options.Codecs` is empty. |
-| `AudioCallException` with `IceFailed` | No local candidate was gathered within `GatheringTimeout`. The message reads `No local ICE candidate was gathered; with relay-only, check the TURN server.` |
+| `ArgumentException` | No codec in `options.Codecs` is available, which includes an empty list. |
+| `AudioCallException` with `IceFailed` | Every port in `options.Ports` is in use; the message names the range. Or no local candidate was gathered within `GatheringTimeout`; the message reads `No local ICE candidate was gathered; with relay-only, check the TURN server.` |
 | `AudioCallException` with `OfferRejected` | The offer could not be parsed, applied, or answered. |
 | `AudioCallException` with `NoCommonCodec` | The offer has no audio section with a codec in `options.Codecs`, or the negotiated audio has no usable codec. |
 | `AudioCallException` with `InvalidState` | The local answer was not accepted. |
@@ -86,8 +86,8 @@ Creates an offer. `id` becomes the call's `Id`; null creates one with `NewId()`.
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `options` or `options.Dtls` is null. |
-| `ArgumentException` | `options.Codecs` is empty. |
-| `AudioCallException` with `IceFailed` | No local candidate was gathered within `GatheringTimeout`. |
+| `ArgumentException` | No codec in `options.Codecs` is available, which includes an empty list. |
+| `AudioCallException` with `IceFailed` | Every port in `options.Ports` is in use, or no local candidate was gathered within `GatheringTimeout`. |
 | `AudioCallException` with `InvalidState` | The offer could not be written, or was not accepted as the local description. |
 
 ### NewId
@@ -145,7 +145,7 @@ See [Restart And Recovery](/guides/restart-and-recovery).
 public async Task AddRemoteCandidateAsync(string candidate, string? sdpMid = null, CancellationToken cancellationToken = default)
 ```
 
-Adds a trickled remote candidate: the `candidate:` line from the peer, as `RTCIceCandidate.candidate` gives it. An `a=` prefix is removed. An empty or whitespace string is the browser's end-of-candidates marker and is ignored.
+Adds a trickled remote candidate: the `candidate:` line from the peer, as `RTCIceCandidate.candidate` gives it. An `a=` prefix is removed. An empty or whitespace string, or `end-of-candidates`, is the browser's end-of-candidates marker (RFC 8838): it ends the remote candidates, and once every candidate pair has failed the call fails with `IceFailed` at once.
 
 **Throws**
 
@@ -203,13 +203,13 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `Dtls` | `Func<DtlsRole, ISecureHandshake>` | required | Creates the DTLS-SRTP handshake for a call in the role the SDP gives it. `BouncyCastleDtlsSrtpHandshake.ForCalls()` is the implementation the defaults use. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Only `turn:` entries produce a candidate (a relay candidate); a `stun:` entry gathers nothing on the server. |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. `RelayOnly` hides the host candidate. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry is asked from the call's own socket and gives a server-reflexive candidate when its mapped address differs from the host candidate's; the first `turn:` entry that allocates gives a relay candidate. |
+| `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` hides the host candidate. |
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a fresh self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
 
-Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `AdvertisedAddress`, `RtcpInterval`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`.
+Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`.
 
 `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`.
 
@@ -243,6 +243,7 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 {
     public IReadOnlyList<RtpAudioCodec> Codecs { get; init; } = [RtpAudioCodec.Pcmu()];
     public IPAddress BindAddress { get; init; } = IPAddress.Any;
+    public UdpPortRange? Ports { get; init; }
     public IPAddress? AdvertisedAddress { get; init; }
     public TimeSpan RtcpInterval { get; init; } = TimeSpan.FromSeconds(5);
 }
@@ -250,19 +251,21 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `Codecs` | `IReadOnlyList<RtpAudioCodec>` | `[RtpAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. Must not be empty. |
-| `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address to bind. The UDP port is always ephemeral; no option pins it. |
+| `Codecs` | `IReadOnlyList<RtpAudioCodec>` | `[RtpAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. A codec whose `IsAvailable` returns false is left out; at least one must be available. |
+| `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address to bind. |
+| `Ports` | `UdpPortRange?` | null | The UDP ports the call's socket may use. The call binds the first free port in the range; when every port is in use, creating the call fails with `IceFailed` and a message naming the range. Null lets the operating system pick an ephemeral port. `UdpPortRange` is in `HPD.Media.Transport`; see [Firewalls And Ports](/guides/firewalls-and-ports#limit-calls-to-a-port-range). |
 | `AdvertisedAddress` | `IPAddress?` | null | The address to advertise when `BindAddress` is a wildcard. For a WebRTC call with the default `BindAddress` and no `AdvertisedAddress`, the host candidate is `127.0.0.1`. |
 | `RtcpInterval` | `TimeSpan` | 5 seconds | The mean RTCP report interval. |
 
 ## RtpAudioCodec
 
 ```csharp
-public sealed class RtpAudioCodec
+public sealed record RtpAudioCodec
 {
     public required SdpRtpMap RtpMap { get; init; }
     public string? FmtpParameters { get; init; }
     public required IAudioCodecFactory Factory { get; init; }
+    public Func<bool> IsAvailable { get; init; } = static () => true;
 
     public static RtpAudioCodec Opus(IAudioCodecFactory opus);
     public static RtpAudioCodec Pcmu();
@@ -271,14 +274,15 @@ public sealed class RtpAudioCodec
 }
 ```
 
-An audio codec an RTP call may negotiate: its SDP description and the factory that runs it.
+An audio codec an RTP call may negotiate: its SDP description and the factory that runs it. A record, so you adjust a preset with `with { ... }`.
 
 | Member | Type | Description |
 | --- | --- | --- |
 | `RtpMap` | `SdpRtpMap` | The SDP `rtpmap`: payload type, encoding name, clock rate, and channels. `SdpRtpMap` is in `HPD.Media.Sdp`. |
 | `FmtpParameters` | `string?` | The SDP `fmtp` parameters, or null. |
 | `Factory` | `IAudioCodecFactory` | Creates the encoder and decoder. `IAudioCodecFactory` is in `HPD.Audio.Codecs`. |
-| `Combine(codecs)` | `IAudioCodecFactory` | One factory over several codecs: the first codec whose factory can make a format wins. Use it for `RtpAudioSessionOptions.Codecs`. |
+| `IsAvailable` | `Func<bool>` | Whether the codec can run, checked when a call writes its description. A codec that returns false is left out of the offer or answer. Always true by default; a codec backed by a native library uses it to load the library on first use. |
+| `Combine(codecs)` | `IAudioCodecFactory` | One factory over several codecs: the first available codec whose factory can make a format wins. Use it for `RtpAudioSessionOptions.Codecs`. |
 
 The presets:
 
@@ -306,10 +310,10 @@ Ready-made settings, in the `HPD-RealtimeMedia` package.
 | Member | Description |
 | --- | --- |
 | `WebRtc` | Options for `WebRtcAudioCall` and `WebRtcAudioCallEndpoint` with `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs` from the `Codecs` property. Every other option keeps the record's default. A new instance is returned on each read; adjust it with `with { ... }`. |
-| `Codecs` | Opus, then PCMU, when libopus loads; PCMU alone when it does not, for example on a platform without a bundled build. |
-| `OpusVersion` | The loaded libopus version, such as `libopus 1.5.2`, or null when Opus is unavailable. |
+| `Codecs` | Always Opus, then PCMU. The Opus entry's `IsAvailable` loads libopus, so where libopus does not load, for example on a platform without a bundled build, calls offer and accept PCMU alone. |
+| `OpusVersion` | The loaded libopus version, such as `libopus 1.5.2`, or null when Opus is unavailable. Reading it loads libopus. |
 
-libopus is loaded once, on first use, and the factory is shared by every call. Reading `WebRtc` evaluates `Codecs`, which loads libopus, even if you then replace `Codecs`. Where it looks for libopus is in [Native libopus](/reference/native-libopus#how-the-library-is-found).
+Reading `WebRtc` or `Codecs` loads nothing. libopus loads once per process, the first time a call that lists the defaults' Opus writes its description, or when `OpusVersion` is read; the factory is shared by every call. Options whose `Codecs` you replace without the defaults' Opus never load it. Where it looks for libopus is in [Native libopus](/reference/native-libopus#how-the-library-is-found).
 
 ## Related
 

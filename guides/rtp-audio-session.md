@@ -168,7 +168,7 @@ public static class DtlsRoles
 }
 ```
 
-`Codecs` must create a decoder and an encoder for whichever codec was negotiated. To support every codec your description offered, pass `RtpAudioCodec.Combine(codecs)`, one factory over the list; `RtpAudioCodec.Combine(RealtimeMediaDefaults.Codecs)` gives the same codecs as the defaults.
+`Codecs` must create a decoder and an encoder for whichever codec was negotiated. To support every codec your description offered, pass `RtpAudioCodec.Combine(codecs)`, one factory over the list; `RtpAudioCodec.Combine(RealtimeMediaDefaults.Codecs)` gives the same codecs as the defaults. `Combine` skips a codec whose `IsAvailable` returns false, so the defaults' Opus loads libopus when the session first creates a codec.
 
 | `DtlsSrtpKeying` member | Type | Default | Effect |
 | --- | --- | --- | --- |

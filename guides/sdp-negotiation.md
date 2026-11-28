@@ -28,30 +28,36 @@ using HPD.Media.WebRTC;
 
 public static class LocalDescription
 {
-    // The same description WebRtcAudioCall writes: your codecs in order, ICE credentials,
-    // the certificate's fingerprint, and every local candidate.
+    // The same description WebRtcAudioCall writes: your available codecs in order, ICE
+    // credentials, the certificate's fingerprint, and every local candidate.
     public static WebRtcDescriptionOptions Create(
         IReadOnlyList<RtpAudioCodec> codecs,
         IceCredentials localIce,
         X509Certificate2 certificate,
-        IReadOnlyList<IceCandidate> localCandidates) => new()
+        IReadOnlyList<IceCandidate> localCandidates)
     {
-        Audio = new SdpAudioOfferOptions
+        RtpAudioCodec[] available = codecs.Where(codec => codec.IsAvailable()).ToArray();
+        return new WebRtcDescriptionOptions
         {
-            PayloadTypes = codecs.Select(codec => codec.RtpMap.PayloadType).ToArray(),
-            RtpMaps = codecs.Select(codec => codec.RtpMap).ToArray(),
-            Fmtps = codecs
-                .Where(codec => codec.FmtpParameters is not null)
-                .Select(codec => new SdpFmtp { PayloadType = codec.RtpMap.PayloadType, Parameters = codec.FmtpParameters! })
-                .ToArray()
-        },
-        LocalIceCredentials = localIce,
-        LocalCertificate = new LocalCertificate { Certificate = certificate },
-        LocalCandidates = localCandidates.ToArray(),
-        EndOfCandidates = true
-    };
+            Audio = new SdpAudioOfferOptions
+            {
+                PayloadTypes = available.Select(codec => codec.RtpMap.PayloadType).ToArray(),
+                RtpMaps = available.Select(codec => codec.RtpMap).ToArray(),
+                Fmtps = available
+                    .Where(codec => codec.FmtpParameters is not null)
+                    .Select(codec => new SdpFmtp { PayloadType = codec.RtpMap.PayloadType, Parameters = codec.FmtpParameters! })
+                    .ToArray()
+            },
+            LocalIceCredentials = localIce,
+            LocalCertificate = new LocalCertificate { Certificate = certificate },
+            LocalCandidates = localCandidates.ToArray(),
+            EndOfCandidates = true
+        };
+    }
 }
 ```
+
+`IsAvailable` leaves out a codec that cannot run, such as the defaults' Opus where libopus does not load, as the call does. Calling it on the defaults' Opus loads libopus.
 
 `localIce` is the ICE factory's `LocalCredentials` and `localCandidates` are its gathered candidates; [ICE Agent](/guides/ice-agent#create-a-factory-and-gather) shows both.
 
@@ -151,7 +157,7 @@ public static class Offering
 }
 ```
 
-`TryCreateOffer` writes one audio m-line with `Audio.Mid`, a BUNDLE group of that mid, and `a=setup:actpass` by default. Local offers are numbered `"1"`, `"2"`, and so on. Send the id with the offer and have the peer return it with the answer. An answer that names an older offer is `StaleAnswer`, a repeat is `DuplicateAnswer`, and an answer passed with a null id is not checked for either.
+`TryCreateOffer` writes one audio m-line with `Audio.Mid`, a BUNDLE group of that mid, and `a=setup:actpass` by default. Offers and answers from the builder give every m= section the connection line `c=IN IP4 0.0.0.0`, as JSEP (RFC 9429) requires; the candidates carry the real addresses. Local offers are numbered `"1"`, `"2"`, and so on. Send the id with the offer and have the peer return it with the answer. An answer that names an older offer is `StaleAnswer`, a repeat is `DuplicateAnswer`, and an answer passed with a null id is not checked for either.
 
 ### Glare
 
@@ -198,7 +204,58 @@ public static class PlainRtpAnswer
 }
 ```
 
-The answered section takes the offer's mid, or `local.Mid` when the offer has none, and `local.Port`. Write the sections into a description with your own profile's transport attributes.
+The answered section takes the offer's mid, or `local.Mid` when the offer has none, and `local.Port`. Write the sections into a description with your own profile's transport attributes and a connection address, as the next section shows.
+
+## Read And Write Connection Data
+
+A plain RTP description says where to send media with a `c=` line, at session level, per m= section, or both. The parser reads it into `SdpConnectionData`, on `SdpSessionDescription.Connection` and `SdpMediaSection.Connection`; a section without its own uses the session's. The writer takes the same members:
+
+```csharp
+using System.Buffers;
+using HPD.Media.Sdp;
+
+public static class PlainRtpDescription
+{
+    // A plain RTP audio offer: PCMU at 203.0.113.10:49170.
+    public static string Write()
+    {
+        var description = new SdpSessionDescription
+        {
+            Origin = "- 1 1 IN IP4 203.0.113.10",
+            SessionName = "-",
+            Connection = new SdpConnectionData { AddressType = SdpAddressType.IP4, Address = "203.0.113.10" },
+            MediaSections = new[]
+            {
+                new SdpMediaSection
+                {
+                    Kind = SdpMediaKind.Audio,
+                    Protocol = "RTP/AVP",
+                    Port = 49170,
+                    PayloadTypes = new byte[] { 0 },
+                    RtpMaps = new[] { new SdpRtpMap { PayloadType = 0, EncodingName = "PCMU", ClockRate = 8000 } }
+                }
+            }
+        };
+
+        var buffer = new ArrayBufferWriter<char>();
+        SdpStatus status = new SdpWriter().TryWrite(description, buffer);
+        return status == SdpStatus.Success
+            ? new string(buffer.WrittenSpan)
+            : throw new InvalidOperationException($"The description could not be written ({status}).");
+    }
+}
+```
+
+| `SdpConnectionData` member | Type | Meaning |
+| --- | --- | --- |
+| `AddressType` | `SdpAddressType` | `IP4` or `IP6`. |
+| `Address` | `string` | The address or host name, without the `/ttl` or `/count` suffixes. |
+| `Ttl` | `byte?` | The multicast TTL, IPv4 only. |
+| `AddressCount` | `int?` | The number of multicast addresses. IPv4 needs `Ttl` with it. |
+
+`SdpMediaSection.PortCount` holds the count of an `m=audio 49170/2 ...` line, with `Port` the first port; null when the line has none.
+
+The writer puts every line where RFC 8866 orders it: `v`, `o`, `s`, then `i`, `u`, `e`, `p`, `c`, `b`, `t`, `r`, `z`, `k`, and the attributes; in each m= section, `m`, then `i`, `c`, `b`, `k`, and the attributes. Other one-letter lines, such as `b=`, travel in `Attributes` with the letter as the name and are written at their positions. An entry in `Attributes` named `v`, `o`, `s`, `t`, `m`, or `c` is refused with `SdpStatus.InvalidSyntax`; for `c`, set `Connection` instead. So are connection data the writer cannot express, such as an empty address or a TTL on IPv6, and a `PortCount` below 1. The parser refuses a malformed `c=` line, or a second one at the same level, the same way.
 
 ## Build The Media Map
 
@@ -292,7 +349,7 @@ When `IceRestart` is true, restart ICE with `RemoteIceCredentials` (see [ICE Age
 ```csharp
 using HPD.Media.WebRTC;
 
-public static class Trickle
+public static class TrickledCandidates
 {
     // A candidate from your signaling, such as "candidate:1 1 udp 2122260223 192.0.2.4 54400 typ host".
     public static async Task AddAsync(

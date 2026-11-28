@@ -54,7 +54,7 @@ await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefault
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapWebRtcAudioCalls(webrtc); // POST, PATCH, and DELETE /offer
 app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
@@ -122,13 +122,13 @@ Use headphones. Without them the speakers feed the echo back into the microphone
 - The page shows a `pc_id` such as `pc_0123456789abcdef`, then `connection: connected`.
 - The server prints `Call connected`.
 
-When you close the tab, the server prints `Call ended: Failed IceFailed` about 16 seconds later: the page sends no hang-up, so the server's call ends when ICE consent expires.
+When you close the tab, the server prints `Call ended: Failed IceFailed` about 16 seconds later: this page sends no hang-up, so the server's call ends when ICE consent expires. A client that sends `DELETE /offer` ends the call at once, as `RemoteHungUp`; the client in [Call From The Browser](/getting-started/call-from-the-browser) does.
 
 ## What Happens
 
 **The packages.** `HPD-RealtimeMedia` brings the call and its defaults. `HPD-RealtimeMedia.AspNetCore` brings the HTTP mapping.
 
-**`AddWebRtcAudioCallOpenApi`** registers the signaling JSON and an OpenAPI document for the two signaling operations.
+**`AddWebRtcAudioCallOpenApi`** registers the signaling JSON and an OpenAPI document for the three signaling operations.
 
 **`AudioCallHost`** runs your handler once per call, and ends the call when the handler returns. The handler gets the call and a cancellation token that is canceled if the call ends first.
 
@@ -140,7 +140,7 @@ When you close the tab, the server prints `Call ended: Failed IceFailed` about 1
 
 **`UseDefaultFiles` and `UseStaticFiles`** serve `wwwroot/index.html` at `/`.
 
-**`MapWebRtcAudioCalls`** maps `POST /offer` and `PATCH /offer` to the endpoint. **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v2.json`.
+**`MapWebRtcAudioCalls`** maps `POST /offer`, `PATCH /offer`, and `DELETE /offer` (hang-up) to the endpoint. **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v2.json`.
 
 **The page** opens the microphone, adds its track, and creates an offer. It waits for ICE gathering to complete, for at most one second, so the offer carries its candidates. It posts `{sdp, type, pc_id: null}`; a null `pc_id` asks for a new call. The answer's `sdp` goes to `setRemoteDescription`, and the browser connects. The remote track plays through the `<audio autoplay>` element. Chrome plays remote WebRTC audio only through a media element.
 

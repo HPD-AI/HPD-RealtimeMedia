@@ -20,6 +20,8 @@ POST /offer {sdp, pc_id:null}  new call -----------> AnswerAsync(offer)
 PATCH /offer {pc_id, cands}    same pc_id ---------> AddRemoteCandidateAsync
 POST /offer {sdp, pc_id}       same pc_id ---------> RenegotiateAsync(offer)
           <- 200 {sdp, pc_id}  <-------------------- the answer
+DELETE /offer {pc_id}          same pc_id ---------> ends: RemoteHungUp
+          <- 204
 ```
 
 ### What The Answer Contains
@@ -32,7 +34,7 @@ POST /offer {sdp, pc_id}       same pc_id ---------> RenegotiateAsync(offer)
 - **The fingerprint.** `a=fingerprint:sha-256` of the call's DTLS certificate. The browser checks that the certificate in the DTLS handshake matches it.
 - **`a=setup`.** The answer's DTLS role. Against a browser's `actpass` it answers `active`, so HPD is the DTLS client. It answers `passive` to `active`, and `active` to `passive`.
 - **The candidates.** The call gathers its local candidates before it writes the description, for up to `GatheringTimeout` (5 seconds), so the answer carries every candidate and then `a=end-of-candidates`.
-- **Transport lines.** `UDP/TLS/RTP/SAVPF`, `a=rtcp-mux`, `a=rtcp-rsize`, the offer's `a=mid`, and a `BUNDLE` group when the offer had one.
+- **Transport lines.** `UDP/TLS/RTP/SAVPF`, the connection line `c=IN IP4 0.0.0.0` in each m= section (JSEP's placeholder; the candidates carry the real addresses), `a=rtcp-mux`, `a=rtcp-rsize`, the offer's `a=mid`, and a `BUNDLE` group when the offer had one.
 
 An answer from the default options, with the fingerprint shortened, looks like this:
 
@@ -46,6 +48,7 @@ a=fingerprint:sha-256 0E:76:43:F1:DC:0C:D3:91:60:BB:...:5A:47
 a=ice-ufrag:BLGK5CEM6Z8
 a=ice-pwd:z0a4yHbnz67Fq6rMWOHRLNF1f16UPtv3
 m=audio 9 UDP/TLS/RTP/SAVPF 111 0
+c=IN IP4 0.0.0.0
 a=mid:0
 a=sendrecv
 a=rtpmap:111 opus/48000/2
@@ -64,7 +67,7 @@ The candidate's address follows `BindAddress` and `AdvertisedAddress`, as [Netwo
 
 HPD does not trickle its own candidates. They are all in the description it writes, and no later message carries more.
 
-Remote candidates can arrive either way. The ones in the offer apply when the call answers. Later ones go to `AddRemoteCandidateAsync`, which the endpoint calls for each candidate in a `PATCH /offer`. An empty candidate marks the end of the browser's candidates and is skipped. A candidate the call cannot parse throws `ArgumentException`; the endpoint ignores it and applies the rest of the batch. Chrome's mDNS `.local` candidates are not resolved, which [Connecting](/concepts/connecting) covers.
+Remote candidates can arrive either way. The ones in the offer apply when the call answers. Later ones go to `AddRemoteCandidateAsync`, which the endpoint calls for each candidate in a `PATCH /offer`. An empty candidate marks the end of the browser's candidates (RFC 8838), as `a=end-of-candidates` does in a description. After it, the call fails with `ice_failed` as soon as every candidate pair has failed, rather than waiting the full 16 seconds. A candidate the call cannot parse throws `ArgumentException`; the endpoint ignores it and applies the rest of the batch. Chrome's mDNS `.local` candidates are not resolved, which [Connecting](/concepts/connecting) covers.
 
 ### Renegotiation And ICE Restart
 
@@ -76,7 +79,7 @@ Other changes apply to the running call. An offer that changes the codec the cal
 
 ### The pc_id And The Endpoint
 
-The endpoint names each call it answers with a `pc_id` from `WebRtcAudioCall.NewId()`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
+The endpoint names each call it answers with a `pc_id` from `WebRtcAudioCall.NewId()`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate, and with `DELETE /offer` to hang up. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
 
 ### HPD As The Offerer
 
@@ -139,7 +142,7 @@ public static class Placing
 }
 ```
 
-You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`. To keep HTTP but use another web framework, call `HandleOfferAsync` and `HandleCandidatesAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
+You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`. To keep HTTP but use another web framework, call `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
 
 ## Where To Learn More
 

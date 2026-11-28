@@ -12,18 +12,19 @@ Once media flows, each side must keep checking that the other still wants it, or
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port. ICE checks, DTLS, RTP, RTCP, and TURN traffic all share it.
+`WebRtcAudioCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port, or on the first free port in `Ports` when you set a range. ICE checks, STUN requests to `stun:` servers, DTLS, RTP, RTCP, and TURN traffic all share it.
 
 ### Candidates
 
-A candidate is one address the call can be reached at. A call gathers its own candidates before it writes its description, so the SDP carries all of them and ends with `a=end-of-candidates`. It gathers at most two:
+A candidate is one address the call can be reached at. A call gathers its own candidates before it writes its description, so the SDP carries all of them and ends with `a=end-of-candidates`. It gathers three kinds:
 
 | Candidate | Where it comes from |
 | --- | --- |
 | Host (`typ host`) | The bound address, or `AdvertisedAddress` when set. When the bound address is the wildcard `IPAddress.Any` and no `AdvertisedAddress` is set, the call advertises `127.0.0.1`. |
+| Server-reflexive (`typ srflx`) | The public address and port a NAT maps the call's socket to, learned by sending a STUN Binding request to each `stun:` entry in `IceServers` from that same socket. One per server that answers within 3 seconds. Gathered only with `IcePolicy` `All`, and left out when the mapped address and port equal the host candidate's. |
 | Relay (`typ relay`) | An allocation on the first `turn:` entry in `IceServers` that succeeds. One relay per call. |
 
-The call gathers no server-reflexive candidate. A `stun:` entry in `IceServers` does nothing on the server, so a server behind NAT needs `AdvertisedAddress` or TURN. [Network Scenarios](/guides/network-scenarios) lists which one each deployment needs.
+Because the STUN request leaves from the ICE socket, datagrams the browser sends to the server-reflexive candidate reach the socket that runs checks and media. Whether they get through the NAT depends on the NAT; [Network Scenarios](/guides/network-scenarios) lists what each deployment needs.
 
 The browser's candidates arrive in its offer, or later through `AddRemoteCandidateAsync` (trickle). Chrome signals its host address as an mDNS name ending in `.local`. The call has no mDNS resolver, so it rejects those candidates and applies the rest.
 
@@ -72,7 +73,7 @@ One side of the call is controlling and decides which pair to use; the other is 
 - **Controlling.** Once a pair's check succeeds, the call checks the best succeeded pair again with `USE-CANDIDATE`, and selects it when that check succeeds.
 - **Controlled.** The call selects the pair the peer nominated with `USE-CANDIDATE`, once its own check on that pair has also succeeded.
 
-"Best" means a direct pair before a relayed one, then the higher remote priority. If both sides claim the same role, a random tie-breaker settles it and one side switches, answering with a 487 role-conflict error where needed. When no pair is selected within 16 seconds, the call fails with `ice_failed`.
+"Best" means a direct pair before a relayed one, then the higher remote priority. If both sides claim the same role, a random tie-breaker settles it and one side switches, answering with a 487 role-conflict error where needed. When no pair is selected within 16 seconds, the call fails with `ice_failed`. It fails sooner when the browser has ended its candidates (RFC 8838), with `a=end-of-candidates` in its description or an empty trickled candidate, and every candidate pair has failed: there is nothing left to try. With no pair at all it still waits the 16 seconds, because a peer-reflexive candidate can arrive.
 
 ### Consent Freshness
 
@@ -84,7 +85,7 @@ A connected call keeps asking the peer for consent to send (RFC 7675). It sends 
 | Consent returns | Ready | `Connected` |
 | 16 seconds | Failed | `Failed`, with `Failure` set to `IceFailed` |
 
-Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser hangs up. The browser client's `close()` sends nothing to the server, so the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `AudioCallEnd.Failed`. [Failure Reasons](/reference/failure-reasons#ice_failed) lists the other causes.
+Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser goes away without hanging up, such as a closed tab whose page sent no `DELETE /offer`: the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `AudioCallEnd.Failed`. A client that hangs up through signaling ends the call at once with `AudioCallEnd.RemoteHungUp` instead. [Failure Reasons](/reference/failure-reasons#ice_failed) lists the other causes.
 
 ### ICE Restart
 

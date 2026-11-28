@@ -259,8 +259,8 @@ public enum AudioCallEnd
 | Value | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or the call was hung up or disposed. |
-| `RemoteHungUp` | The peer hung up. A WebRTC offer with `restart_pc: true` ends the call it replaces this way. |
-| `Failed` | The call failed; `Failure` says why. A browser that closes its peer connection ends the call this way, once ICE consent expires, with `ice_failed`. |
+| `RemoteHungUp` | The peer hung up. A WebRTC client's `DELETE /offer` ends the call this way, and so does an offer with `restart_pc: true` for the call it replaces. |
+| `Failed` | The call failed; `Failure` says why. A browser that closes its peer connection without hanging up ends the call this way, once ICE consent expires, with `ice_failed`. |
 | `HandlerFaulted` | The host's handler threw before the call ended. See [AudioCallHost](/reference/audio-call-host#handler-exceptions). |
 | `HostStopped` | The host or the endpoint that admitted the call was disposed. |
 

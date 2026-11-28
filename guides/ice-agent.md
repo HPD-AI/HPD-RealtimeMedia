@@ -4,21 +4,21 @@ This guide drives the ICE layer directly: creating an ICE factory, gathering can
 
 ## When To Use This
 
-`WebRtcAudioCall` creates one `FullIceDatagramPathFactory` per call and sets six of its options (`Mode`, `BindEndPoint`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `IceServers`). Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, a server-reflexive gatherer, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
+`WebRtcAudioCall` creates one `FullIceDatagramPathFactory` per call and sets seven of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `IceServers`). Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
 
 The ICE types are in `HPD.Media.WebRTC`:
 
 | Type | What it does |
 | --- | --- |
 | `PublicHostFullIceDatagramPathFactory` | Full ICE on one UDP socket, gathering only the host candidate. |
-| `FullIceDatagramPathFactory` | The same agent, plus a server-reflexive candidate (when a gatherer is set) and a TURN relay candidate. This is what `WebRtcAudioCall` uses. |
+| `FullIceDatagramPathFactory` | The same agent, plus server-reflexive candidates from `stun:` servers and a TURN relay candidate, all on the one socket. This is what `WebRtcAudioCall` uses. |
 | `IceLiteDatagramPathFactory` | ICE-lite, with `Mode = IceMode.IceLite`: answers checks and waits to be nominated, never sending checks of its own. |
 
 All three implement `IIceDatagramPathFactory`.
 
 ## Create A Factory And Gather
 
-The constructor binds the UDP socket and creates the local ICE credentials, `LocalCredentials`. Read candidate events until `LocalCandidateGatheringComplete`, with a timeout, as the call does:
+The constructor binds the UDP socket, inside `Ports` when you set it, and creates the local ICE credentials, `LocalCredentials`. Read candidate events until `LocalCandidateGatheringComplete`, with a timeout, as the call does:
 
 ```csharp
 using System.Net;
@@ -88,22 +88,30 @@ public static class IceConnecting
         CancellationToken cancellationToken = default)
     {
         await ice.SetRemoteCredentialsAsync(generation.RemoteIceCredentials, cancellationToken);
-        foreach (IceCandidate candidate in generation.RemoteDescription.MediaDescriptions.Span[0].IceCandidates.ToArray())
+        WebRtcMediaDescription remote = generation.RemoteDescription.MediaDescriptions.Span[0];
+        foreach (IceCandidate candidate in remote.IceCandidates.ToArray())
         {
             await ice.AddRemoteCandidateAsync(candidate, cancellationToken);
         }
 
-        // Throws InvalidOperationException when no pair is selected within FailedTimeout.
+        // a=end-of-candidates in the description: no more candidates come for this generation.
+        if (remote.SdpMedia.EndOfCandidates)
+        {
+            await ice.EndRemoteCandidatesAsync(cancellationToken);
+        }
+
+        // Throws InvalidOperationException when no pair is selected within FailedTimeout,
+        // or once every pair has failed after the peer's end-of-candidates.
         return await ice.ConnectAsync(cancellationToken);
     }
 }
 ```
 
-`ConnectAsync` runs the connectivity checks and returns the selected path. It throws `InvalidOperationException` when remote credentials are missing, when another connect is running, or when no pair is selected within `FailedTimeout`. Candidates added while it runs join the checks, and a peer's authenticated check from an unknown address adds a peer-reflexive candidate.
+`ConnectAsync` runs the connectivity checks and returns the selected path. It throws `InvalidOperationException` when remote credentials are missing, when another connect is running, when no pair is selected within `FailedTimeout`, or when every pair has failed after the peer ended its candidates. Candidates added while it runs join the checks, and a peer's authenticated check from an unknown address adds a peer-reflexive candidate.
 
 `AddRemoteCandidateAsync` does not throw for a candidate it cannot use. It reports a `CandidateRejected` event with a `RejectReason`: `InvalidSyntax`, `UnsupportedTransport` (only UDP is accepted), `Duplicate`, or `MdnsResolutionFailed`. Accepted candidates report `RemoteCandidateAccepted`. Read these from `ReadCandidateEventAsync` after gathering.
 
-`EndRemoteCandidatesAsync` records the end of the peer's candidates and reports `RemoteEndOfCandidatesAccepted`; `ConnectAsync` still runs until a pair is selected or `FailedTimeout` passes.
+`EndRemoteCandidatesAsync` records that the peer has sent all its candidates for the current ICE generation (RFC 8838) and reports `RemoteEndOfCandidatesAccepted`. From then on, `ConnectAsync` fails as soon as every candidate pair has failed, instead of waiting for `FailedTimeout`. With no pair at all it keeps waiting until `FailedTimeout`, since a peer-reflexive candidate can still arrive. You can call it before or during `ConnectAsync`; a restart starts a generation whose candidates are open again. `WebRtcAudioCall` calls it for an empty trickled candidate and for `a=end-of-candidates` in a remote description.
 
 ## Watch The Path
 
@@ -173,7 +181,7 @@ While the new checks run, the old path keeps receiving the old pair's datagrams,
 
 ## Gather A Server-Reflexive Candidate
 
-`FullIceDatagramPathFactory` can ask a STUN server for the server's public address, through `ServerReflexiveCandidateGatherer`. `WebRtcAudioCall` does not set it, so a call gathers no server-reflexive candidate and this path is not exercised by `WebRtcAudioCall`. At this layer you set it yourself:
+For each `stun:` entry in `IceServers`, `FullIceDatagramPathFactory` sends a STUN Binding request (RFC 8489) from the ICE socket itself. The address and port the STUN server reports become a `typ srflx` candidate, so datagrams sent to that address reach the socket that runs checks and media. `WebRtcAudioCall` passes its `IceServers` through, so a call gathers these candidates too.
 
 ```csharp
 using System.Net;
@@ -189,44 +197,17 @@ public static class ServerReflexive
         IceServers = new[]
         {
             new IceServerOptions { Uri = new Uri("stun:stun.example.com:3478") }
-        },
-        ServerReflexiveCandidateGatherer = new UdpStunServerReflexiveCandidateGatherer(TimeSpan.FromSeconds(3))
+        }
     };
 }
 ```
 
-Gathering then reports a `typ srflx` candidate after the host candidate, for each `stun:` entry that answers within the timeout (3 seconds by default). `RelayOnly` skips it.
+Gathering reports a `typ srflx` candidate after the host candidate, one for each server that answers, with `raddr` and `rport` naming the host candidate. The details:
 
-::: warning The candidate's port is not the ICE socket's
-`UdpStunServerReflexiveCandidateGatherer` sends its Binding request from a new socket it binds for that request, and closes that socket when it returns. The candidate carries that socket's mapped address and port, not the ICE socket's, so datagrams sent to it do not reach the ICE socket. Use it to learn the public address; to be reachable, use `AdvertisedAddress` or TURN ([Network Scenarios](/guides/network-scenarios)).
-:::
-
-A STUN server that does not answer, or whose name does not resolve, makes `ReadCandidateEventAsync` throw (`OperationCanceledException` or `SocketException`) before any candidate is returned. The gathering loop above treats that cancellation as a timeout and ends with no candidates. To skip such a server instead, wrap the gatherer:
-
-```csharp
-using System.Net;
-using System.Net.Sockets;
-using HPD.Media.WebRTC;
-
-// Skips a STUN server that does not answer or resolve, instead of failing gathering.
-public sealed class SkippingGatherer(IIceServerReflexiveCandidateGatherer inner) : IIceServerReflexiveCandidateGatherer
-{
-    public async ValueTask<IceCandidate?> GatherAsync(
-        IceServerOptions server,
-        IPEndPoint localEndPoint,
-        CancellationToken cancellationToken = default)
-    {
-        try
-        {
-            return await inner.GatherAsync(server, localEndPoint, cancellationToken);
-        }
-        catch (Exception ex) when ((ex is OperationCanceledException or SocketException) && !cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
-}
-```
+- Only `GatheringPolicy = IceGatheringPolicy.All` gathers it; `HostOnly` and `RelayOnly` skip it.
+- A mapped address and port equal to the host candidate's, as on a machine with a public address, is not a new candidate and is left out.
+- Requests are retransmitted from 250 ms, doubling, for up to 3 seconds. A server that never answers, or whose name does not resolve, adds nothing; gathering goes on to the relay.
+- `stun:host` without a port uses 3478. `stuns:` entries are skipped.
 
 ## Resolve mDNS Candidates
 
@@ -257,12 +238,12 @@ public static class MdnsOptions
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `Mode` | `IceMode` | required | `Full` or `PublicHostFull` for full ICE; `IceLite` answers only. |
-| `BindEndPoint` | `IPEndPoint` | required | The UDP socket's address and port; port 0 picks an ephemeral one. |
+| `BindEndPoint` | `IPEndPoint` | required | The UDP socket's address and port; port 0 picks an ephemeral one. The port must be 0 when `Ports` is set. |
+| `Ports` | `UdpPortRange?` | null | The UDP ports the socket may use. The factory binds the first free port and throws `IOException`, naming the range, when every port is in use. |
 | `AdvertisedAddress` | `IPAddress?` | null | The host candidate's address. Same address family as `BindEndPoint`. |
 | `Role` | `IceRole` | `Controlled` | `Controlling` for the offerer, `Controlled` for the answerer. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | `stun:` entries for the gatherer; the first `turn:` entry that allocates gives the relay. Only `FullIceDatagramPathFactory` uses them. |
-| `GatheringPolicy` | `IceGatheringPolicy` | `All` | `HostOnly` skips the relay; `RelayOnly` skips host and server-reflexive. See [TURN And Relay](/guides/turn-and-relay). |
-| `ServerReflexiveCandidateGatherer` | `IIceServerReflexiveCandidateGatherer?` | null | Gathers `typ srflx`; null gathers none. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate; the first `turn:` entry that allocates gives the relay. Only `FullIceDatagramPathFactory` uses them. |
+| `GatheringPolicy` | `IceGatheringPolicy` | `All` | `HostOnly` skips server-reflexive and relay; `RelayOnly` skips host and server-reflexive. See [TURN And Relay](/guides/turn-and-relay). |
 | `EnableMdnsCandidateResolution` | `bool` | true | False rejects `.local` candidates outright. |
 | `MdnsResolver` | `IIceMdnsResolver?` | null | Resolves `.local` candidates; null rejects them. |
 | `MdnsResolutionTimeout` | `TimeSpan` | 2 s | Per resolution attempt. |
@@ -271,10 +252,9 @@ public static class MdnsOptions
 | `CheckInterval` | `TimeSpan` | 50 ms | Pacing between connectivity checks. |
 | `KeepAliveInterval` | `TimeSpan` | 3 s | Mean interval between consent checks on the selected path. |
 | `DegradedTimeout` | `TimeSpan` | 8 s | Without consent, the path turns `Degraded`. Also how long one pair's check is retried. |
-| `FailedTimeout` | `TimeSpan` | 16 s | Without consent, the path turns `Failed`. Also how long `ConnectAsync` runs. Must exceed `DegradedTimeout`. |
-| `Trickle` | `bool` | true | Not read by the factories. |
+| `FailedTimeout` | `TimeSpan` | 16 s | Without consent, the path turns `Failed`. Also how long `ConnectAsync` runs, unless the peer ended its candidates and every pair failed. Must exceed `DegradedTimeout`. |
 
-The constructor throws for options it cannot use: a non-positive interval or timeout, `FailedTimeout` not above `DegradedTimeout`, a mismatched `AdvertisedAddress` family, or a server URI that is not `stun:`, `stuns:`, `turn:`, or `turns:`.
+The constructor throws `ArgumentException` for options it cannot use: a non-positive interval or timeout, `FailedTimeout` not above `DegradedTimeout`, a mismatched `AdvertisedAddress` family, `Ports` together with a nonzero `BindEndPoint` port, or a server URI that is not `stun:`, `stuns:`, `turn:`, or `turns:`. It throws `IOException` when every port in `Ports` is in use.
 
 ## Pitfalls
 
@@ -288,7 +268,7 @@ The offerer should be `Controlling` and the answerer `Controlled`. If both claim
 
 ### Expecting TURN From PublicHostFullIceDatagramPathFactory
 
-Only `FullIceDatagramPathFactory` allocates a relay or asks a gatherer. `PublicHostFullIceDatagramPathFactory` ignores `IceServers`.
+Only `FullIceDatagramPathFactory` allocates a relay or asks a STUN server. `PublicHostFullIceDatagramPathFactory` ignores `IceServers`.
 
 ## Next
 

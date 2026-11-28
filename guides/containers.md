@@ -6,25 +6,27 @@ This guide runs an HPD-RealtimeMedia call server in Docker or Kubernetes so brow
 
 Use this when you package the server as a container image. Calls need more than a published HTTP port, for two reasons:
 
-- **Per-call ports.** Each call binds a UDP socket on a port the operating system picks, and no option pins the port or a range. A fixed port mapping such as `-p 5000:5000/udp` cannot publish ports that are not known in advance. See [Firewalls And Ports](/guides/firewalls-and-ports).
+- **Per-call ports.** Each call binds its own UDP socket. By default the operating system picks the port, so a port mapping cannot publish it. Set `Ports` to a `UdpPortRange` and every call binds inside that range, which you can publish. See [Firewalls And Ports](/guides/firewalls-and-ports).
 - **The container's address.** On a bridge network, the call binds inside the container. The address it could advertise is the container's own, which browsers outside cannot reach.
 
-There are two ways around both: run on the host's network and advertise the host's address, or send every call through TURN.
+There are three ways around both: publish a UDP port range and advertise the host's address, run on the host's network and advertise the host's address, or send every call through TURN.
 
 | Option | Container needs | Server options |
 | --- | --- | --- |
-| Host networking | The host's network namespace; inbound UDP on the host's ephemeral range | `AdvertisedAddress` set to the host's reachable address |
+| Published port range | A UDP range published to the same port numbers on the host; a published HTTP port | `Ports` set to that range, `AdvertisedAddress` set to the host's reachable address |
+| Host networking | The host's network namespace; inbound UDP on the host's ephemeral range, or on `Ports` | `AdvertisedAddress` set to the host's reachable address |
 | TURN for every call | Outbound UDP to the TURN server; a published HTTP port | `IceServers` with a `turn:` entry, `IcePolicy = IceGatheringPolicy.RelayOnly` |
 
 ## Read The Settings From Configuration
 
-Both options change only `WebRtcAudioCallOptions`, so read them from configuration and set them per environment. This server reads an advertised address, or a TURN server, from `Calls:*` keys:
+Every option changes only `WebRtcAudioCallOptions`, so read them from configuration and set them per environment. This server reads an advertised address, a port range, or a TURN server, from `Calls:*` keys:
 
 ```csharp
 using System.Net;
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
+using HPD.Media.Transport;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
@@ -37,6 +39,11 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
 if (config["Calls:AdvertisedAddress"] is { Length: > 0 } advertised)
 {
     options = options with { AdvertisedAddress = IPAddress.Parse(advertised) };
+}
+
+if (config["Calls:FirstPort"] is { Length: > 0 } first && config["Calls:LastPort"] is { Length: > 0 } last)
+{
+    options = options with { Ports = new UdpPortRange(int.Parse(first), int.Parse(last)) };
 }
 
 if (config["Calls:TurnUri"] is { Length: > 0 } turn)
@@ -82,15 +89,29 @@ app.Run();
 
 ASP.NET Core maps environment variables to configuration keys, with a double underscore for the colon. So `Calls__AdvertisedAddress=203.0.113.7` sets `Calls:AdvertisedAddress`. Pass the TURN password as a secret, not in the image.
 
+## Publish A Port Range
+
+With `Ports`, every call binds the first free port in a range you choose, so a bridge network can publish that range. Publish it to the same port numbers on the host, because the call advertises the port it bound inside the container. Advertise the host's address that browsers reach:
+
+```bash
+docker run -p 8080:8080 -p 50000-50099:50000-50099/udp \
+  -e Calls__AdvertisedAddress=203.0.113.7 \
+  -e Calls__FirstPort=50000 \
+  -e Calls__LastPort=50099 \
+  my-call-server
+```
+
+Each call holds one port for as long as it lasts, so the range caps the number of calls at once: 100 here. When every port is in use, the next call fails at creation with `IceFailed`, and its message names the range; the `POST` returns HTTP 500 with `ice_failed`. Open the same range for inbound UDP in the host's firewall.
+
 ## Host Networking
 
-With host networking, the container shares the host's network interfaces. The call's socket binds on the host, the operating system picks a port from the host's ephemeral range, and nothing needs publishing. Advertise the host's address that browsers reach:
+With host networking, the container shares the host's network interfaces. The call's socket binds on the host, the operating system picks a port from the host's ephemeral range (or the call binds in `Ports` when you set it), and nothing needs publishing. Advertise the host's address that browsers reach:
 
 ```bash
 docker run --network host -e Calls__AdvertisedAddress=203.0.113.7 my-call-server
 ```
 
-Open the host's firewall as for any server: the web port over TCP, and inbound UDP on the ephemeral range. The `-p` flag has no effect with `--network host`; the web app listens on the host's port directly.
+Open the host's firewall as for any server: the web port over TCP, and inbound UDP on the ephemeral range or on `Ports`. The `-p` flag has no effect with `--network host`; the web app listens on the host's port directly.
 
 This works on a Linux host. Docker Desktop on macOS and Windows runs containers in a virtual machine, so the "host" network is the virtual machine's, not your computer's.
 
@@ -117,16 +138,16 @@ Docker Desktop puts NAT between the macOS host and its containers. Two consequen
 - With the defaults, a call inside the container advertises `127.0.0.1`, which is the container itself, and its port is not published. Chrome on the Mac has no address to reach.
 - TURN permissions break across that NAT. The relay tests ran with every peer and the coturn server inside one Docker network for this reason.
 
-Chrome on the macOS host calling a server inside Docker Desktop has not been verified, with or without TURN. For development on a Mac, run the server with `dotnet run` outside the container.
+Chrome on the macOS host calling a server inside Docker Desktop has not been verified, with a published port range, with TURN, or without either. For development on a Mac, run the server with `dotnet run` outside the container.
 
 ## Kubernetes
 
-The same two options apply:
+The same options apply:
 
-- **`hostNetwork: true`** in the pod spec puts the pod on the node's network. Set `Calls__AdvertisedAddress` to the node's reachable address, and open the node's ephemeral UDP range. Only one pod per node can then listen on the web port.
+- **`hostNetwork: true`** in the pod spec puts the pod on the node's network. Set `Calls__AdvertisedAddress` to the node's reachable address, and open the node's ephemeral UDP range, or set `Ports` and open that range. Only one pod per node can then listen on the web port.
 - **TURN for every call** keeps the pod on the cluster network. It needs egress UDP to the TURN server, which a `NetworkPolicy` must allow if one restricts egress. The HTTP port goes through a normal `Service` or ingress.
 
-A UDP `Service` maps fixed ports, so it cannot expose per-call ports either. Neither option has been run on Kubernetes by the project; the pod settings above are general Kubernetes behavior.
+A UDP `Service` maps fixed ports, so it cannot expose ports the operating system picks. None of these options has been run on Kubernetes by the project; the pod settings above are general Kubernetes behavior.
 
 ### More Than One Replica
 
@@ -152,9 +173,13 @@ The publish output keeps the bundled libopus under `runtimes/<rid>/native`, wher
 
 ## Pitfalls
 
-### Publishing A Port Range
+### Publishing A Port Range Without `Ports`
 
-Publishing a UDP range with `-p` does not decide which port a call binds. The call takes a port from the container's own ephemeral range, which the published range does not necessarily cover, and it still advertises an address inside the container. Use host networking or TURN.
+Publishing a UDP range with `-p` does not by itself decide which port a call binds. Without `Ports`, the call takes a port from the container's own ephemeral range, which the published range does not necessarily cover. Set `Ports` to the published range, and set `AdvertisedAddress`, or the call still advertises an address inside the container.
+
+### Publishing To Different Port Numbers
+
+A mapping such as `-p 60000-60099:50000-50099/udp` sends traffic for host port 60000 to container port 50000, but the call advertises 50000. Browsers send their checks to the wrong port and the call fails with `ice_failed`. Publish the range to the same numbers.
 
 ### Advertising The Container's Address
 

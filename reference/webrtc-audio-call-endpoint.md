@@ -9,6 +9,7 @@ Every public member of `WebRtcAudioCallEndpoint`, the signaling JSON types, and 
 | `WebRtcOfferResponse` | class | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | The answer returned to the client. |
 | `WebRtcCandidateRequest` | class | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | Trickled candidates for a call. |
 | `WebRtcCandidate` | class | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | One trickled candidate. |
+| `WebRtcHangUpRequest` | class | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | A hang-up sent by a client. |
 | `WebRtcAudioCallJsonContext` | class | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | Source-generated JSON for the request and response types. |
 | `WebRtcAudioCallEndpointRouteBuilderExtensions` | static class | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` | `MapWebRtcAudioCalls` and the OpenAPI tag. |
 | `WebRtcAudioCallServiceCollectionExtensions` | static class | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` | `AddWebRtcAudioCalls`, `AddWebRtcAudioCallOpenApi`, and the contract constants. |
@@ -23,7 +24,7 @@ What each request means on the wire, how a `POST` is routed, and every refusal a
 public sealed class WebRtcAudioCallEndpoint : IAsyncDisposable
 ```
 
-The WebRTC signaling front end of an [`AudioCallHost`](/reference/audio-call-host). A new call id answers a new call, a known one renegotiates it (an ICE restart included), and candidates trickle in by id. The JSON follows the shape of pipecat's SmallWebRTC signaling. The endpoint creates calls; the host runs the handler for each, limits how many run, and ends them.
+The WebRTC signaling front end of an [`AudioCallHost`](/reference/audio-call-host). A new call id answers a new call, a known one renegotiates it (an ICE restart included), candidates trickle in by id, and a hang-up ends a call by id. The offer and candidate JSON follows the shape of pipecat's SmallWebRTC signaling. The endpoint creates calls; the host runs the handler for each, limits how many run, and ends them.
 
 ```csharp
 await using var calls = new AudioCallHost(async (call, ct) =>
@@ -40,6 +41,7 @@ app.MapWebRtcAudioCalls(webrtc);
 | `WebRtcAudioCallEndpoint(host, options)` | constructor | Creates an endpoint that admits calls with `options` into `host`. |
 | `HandleOfferAsync` | method | Answers a new call or renegotiates an existing one. |
 | `HandleCandidatesAsync` | method | Adds trickled candidates to a call. |
+| `HandleHangUpAsync` | method | Ends a call the client hung up. |
 | `DisposeAsync` | method | Ends the calls this endpoint admitted. |
 
 The number of running calls is on the host: `AudioCallHost.ActiveCalls`.
@@ -86,13 +88,30 @@ The endpoint sees only the calls it admitted itself. An id that another front en
 public async Task HandleCandidatesAsync(WebRtcCandidateRequest request, CancellationToken cancellationToken = default)
 ```
 
-Adds each candidate in `request.Candidates` to the call named by `request.PcId`, through `WebRtcAudioCall.AddRemoteCandidateAsync` with the candidate's `Candidate` and `SdpMid`. A candidate the call cannot parse, such as an unresolved mDNS name, is skipped and the rest still apply. An empty `Candidate` is the end-of-candidates marker and is ignored.
+Adds each candidate in `request.Candidates` to the call named by `request.PcId`, through `WebRtcAudioCall.AddRemoteCandidateAsync` with the candidate's `Candidate` and `SdpMid`. A candidate the call cannot parse, such as an unresolved mDNS name, is skipped and the rest still apply. An empty `Candidate` is the end-of-candidates marker: it ends the call's remote candidates, so once every candidate pair has failed the call fails with `IceFailed` at once instead of after the ICE failed timeout.
 
 **Throws**
 
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `request` is null. |
+| `AudioCallException` with `UnknownCall` | `PcId` names no running call of this endpoint. |
+
+### HandleHangUpAsync
+
+```csharp
+public async Task HandleHangUpAsync(WebRtcHangUpRequest request, CancellationToken cancellationToken = default)
+```
+
+Ends the call named by `request.PcId` through the host's `AudioCallHost.EndAsync`, with `AudioCallEnd.RemoteHungUp`. The returned task completes once the host has removed the call: its handler's token is canceled, its `InboundAudio` has completed, and its `pc_id` gets `unknown_call` from then on.
+
+**Throws**
+
+| Exception | When |
+| --- | --- |
+| `ArgumentNullException` | `request` is null. |
+| `OperationCanceledException` | `cancellationToken` is already canceled. |
+| `AudioCallException` with `InvalidRequest` | `PcId` is null or empty. |
 | `AudioCallException` with `UnknownCall` | `PcId` names no running call of this endpoint. |
 
 ### DisposeAsync
@@ -109,7 +128,7 @@ The host runs its `AudioCallHandler` once per new call, on the thread pool, as s
 
 - The handler returns, or throws. A handler that throws while its call runs is reported through `AudioCallHostOptions.HandlerFailed` and the call ends with `HandlerFaulted`.
 - The call moves to `Failed`.
-- A `restart_pc` offer replaces the call, or the endpoint or host is disposed.
+- The client hangs up with `HandleHangUpAsync` (`DELETE`), a `restart_pc` offer replaces the call, or the endpoint or host is disposed.
 
 The host then removes the call, so its `pc_id` gets `unknown_call`, and closes it. Closing completes `InboundAudio`, so a handler blocked reading it sees the end and can return; the handler's cancellation token is canceled as well. The host does not wait for a handler that keeps running.
 
@@ -207,12 +226,29 @@ One trickled candidate, as `RTCIceCandidate.toJSON()` gives it in snake case.
 | `SdpMid` | `sdp_mid` | The media id. |
 | `SdpMLineIndex` | `sdp_mline_index` | The m-line index. Accepted but not used. |
 
+## WebRtcHangUpRequest
+
+```csharp
+public sealed class WebRtcHangUpRequest
+{
+    [JsonPropertyName("pc_id")]
+    public required string PcId { get; init; }
+}
+```
+
+A hang-up sent by a client that ends its call: `{"pc_id"}`.
+
+| Property | JSON | Description |
+| --- | --- | --- |
+| `PcId` | `pc_id` | The id of the call to end. |
+
 ## WebRtcAudioCallJsonContext
 
 ```csharp
 [JsonSerializable(typeof(WebRtcOfferRequest))]
 [JsonSerializable(typeof(WebRtcOfferResponse))]
 [JsonSerializable(typeof(WebRtcCandidateRequest))]
+[JsonSerializable(typeof(WebRtcHangUpRequest))]
 public sealed partial class WebRtcAudioCallJsonContext : JsonSerializerContext;
 ```
 
@@ -227,16 +263,17 @@ public static RouteGroupBuilder MapWebRtcAudioCalls(
     string pattern = "/offer")
 ```
 
-Maps `POST {pattern}` to `HandleOfferAsync` and `PATCH {pattern}` to `HandleCandidatesAsync`, in a route group tagged `WebRtcAudioCalls`.
+Maps `POST {pattern}` to `HandleOfferAsync`, `PATCH {pattern}` to `HandleCandidatesAsync`, and `DELETE {pattern}` to `HandleHangUpAsync`, in a route group tagged `WebRtcAudioCalls`.
 
 | Request | Operation ID | Success |
 | --- | --- | --- |
 | `POST {pattern}` | `SendOffer` | 200 with a `WebRtcOfferResponse` |
 | `PATCH {pattern}` | `SendCandidates` | 204, no body |
+| `DELETE {pattern}` | `HangUp` | 204, no body, once the call is removed |
 
 A body that is empty, not valid JSON, or missing a required member gets a 400 `invalid_request` problem before the endpoint sees it. An `AudioCallException` from the endpoint becomes an `AudioCallProblem` with the status from `StatusCodeFor`. The handlers use source-generated JSON and the request delegate generator, so they are safe under Native AOT.
 
-**Returns** the `RouteGroupBuilder` for both operations, so conventions you add, such as authorization, apply to both. See [ASP.NET Core](/guides/aspnet-core).
+**Returns** the `RouteGroupBuilder` for the three operations, so conventions you add, such as authorization, apply to all of them. See [ASP.NET Core](/guides/aspnet-core).
 
 **Throws** `ArgumentNullException` when `endpoints` or `calls` is null.
 
@@ -285,7 +322,7 @@ The OpenAPI document name the clients are generated from, on `WebRtcAudioCallSer
 ## ContractVersion
 
 ```csharp
-public const string ContractVersion = "2.0.0";
+public const string ContractVersion = "2.1.0";
 ```
 
 The signaling contract version, written to the document's `info.version`, on `WebRtcAudioCallServiceCollectionExtensions`.
@@ -340,4 +377,4 @@ Source-generated JSON for the problem body and the `AudioCallFailure` wire names
 - [Signaling API](/reference/signaling-api): the HTTP requests, routing, and refusals.
 - [AudioCallHost](/reference/audio-call-host): runs the handler for every call the endpoint admits.
 - [ASP.NET Core](/guides/aspnet-core): mapping, OpenAPI, authorization, and CORS.
-- [Other Web Frameworks](/guides/other-web-frameworks): `HandleOfferAsync` and `HandleCandidatesAsync` without ASP.NET Core.
+- [Other Web Frameworks](/guides/other-web-frameworks): `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` without ASP.NET Core.

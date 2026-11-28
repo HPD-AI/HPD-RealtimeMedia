@@ -6,7 +6,7 @@ This guide configures a TURN server for HPD-RealtimeMedia calls, forces calls th
 
 Use TURN when the server sits behind NAT it does not control, such as a home router, or when neither side can reach the other directly. When the server has an address the browser can reach, `AdvertisedAddress` is simpler; [Network Scenarios](/guides/network-scenarios) says which case you are in.
 
-The server gathers its relay candidate only from `turn:` entries. A `stun:` entry gathers nothing on the server, so it does not replace TURN.
+The server gathers its relay candidate only from `turn:` entries. A `stun:` entry gives a server-reflexive candidate, the public address a NAT maps the call's socket to, which gets through some NATs but not a symmetric NAT or blocked UDP. It does not replace TURN.
 
 ## Add A TURN Server
 

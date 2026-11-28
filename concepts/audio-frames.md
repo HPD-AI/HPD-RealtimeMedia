@@ -90,7 +90,7 @@ Three presets build them:
 
 The list order is the preference order. When the call answers, the answer lists the shared codecs
 in `Codecs` order, with the payload type numbers from the offer, and the call sends with the first.
-`RealtimeMediaDefaults.Codecs` is Opus then PCMU when libopus loads, and PCMU alone otherwise.
+`RealtimeMediaDefaults.Codecs` is Opus then PCMU; where libopus does not load, calls leave Opus out and use PCMU alone.
 `RtpAudioCallOptions.Codecs` on its own defaults to PCMU alone.
 See [Codecs](/guides/codecs).
 

@@ -12,13 +12,13 @@ Read this before you deploy, or when a call that works on your machine fails els
 | Same LAN | `AdvertisedAddress` set to the LAN address, or `BindAddress` | None |
 | Server with a public IP on its interface | `AdvertisedAddress` or `BindAddress` set to the public IP | None |
 | Cloud VM with a private and a public address | `AdvertisedAddress` set to the public IP | None |
-| Server behind a home router | TURN in `IceServers` | STUN or TURN |
+| Server behind a home router | STUN or TURN in `IceServers`; or a forwarded `Ports` range with `AdvertisedAddress` | STUN or TURN |
 | Strict or symmetric NAT, UDP blocked | TURN in `IceServers`, optionally `IcePolicy = IceGatheringPolicy.RelayOnly` | TURN; over TCP or TLS where UDP is blocked |
-| Server in a container | `AdvertisedAddress` on the host network, or TURN | None, or STUN with TURN |
+| Server in a container | `Ports` published with `AdvertisedAddress`, `AdvertisedAddress` on the host network, or TURN | None, or STUN with TURN |
 | Caller on a mobile or VPN network | What the server's own network needs | STUN; TURN if the network blocks UDP |
 
-::: warning STUN does not help the server
-`WebRtcAudioCall` gathers a host candidate and, when `IceServers` has a `turn:` entry, a relay candidate. A `stun:` entry in `IceServers` gathers no server-reflexive candidate, so it does nothing for the server. Behind NAT, use `AdvertisedAddress` or TURN.
+::: info What each `IceServers` entry gives the server
+`WebRtcAudioCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` entry adds a relay candidate. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
 :::
 
 All the samples below use these namespaces:
@@ -26,6 +26,7 @@ All the samples below use these namespaces:
 ```csharp
 using System.Net;
 using HPD.Audio.WebRTC;
+using HPD.Media.Transport;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 ```
@@ -91,7 +92,35 @@ This works when the provider forwards every UDP port on the public address to th
 
 ### Home Router
 
-A router forwards only the ports you configure, and the call's port changes with every call, so a port forward cannot cover it. Use a TURN server that both sides can reach:
+A router has the public address and translates the server's. There are three ways through it.
+
+**Ask a STUN server.** With a `stun:` entry, each call learns the public address and port the router maps its socket to, and signals it as a `typ srflx` candidate:
+
+```csharp
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+{
+    IceServers = new[]
+    {
+        new IceServerOptions { Uri = new Uri("stun:stun.example.com:3478") }
+    }
+};
+```
+
+This works when the router keeps one mapping for the socket whatever the destination, and lets the browser's checks in once the server has sent its own checks out. A router that maps each destination separately (symmetric NAT) gives the browser a port it cannot use; use TURN there. This path has not been verified with Chrome behind a real router.
+
+**Forward a port range.** Set `Ports` to a range, forward that range on the router to the server, and advertise the public address:
+
+```csharp
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+{
+    Ports = new UdpPortRange(50000, 50099),
+    AdvertisedAddress = IPAddress.Parse("203.0.113.7")
+};
+```
+
+The router must forward each port to the same port number on the server, because the call advertises the port it bound.
+
+**Relay through TURN.** Use a TURN server that both sides can reach:
 
 ```csharp
 WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
@@ -103,7 +132,7 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 };
 ```
 
-Give the browser a STUN or TURN server too:
+With STUN or TURN, give the browser a STUN or TURN server too:
 
 ```ts
 import { RealtimeAudioCall } from '@hpd/realtime-media-client';
@@ -114,7 +143,7 @@ const call = await RealtimeAudioCall.connect({
 });
 ```
 
-The relay only forwards traffic from addresses the server has permitted, and the server permits each remote candidate the browser signals. Chrome's mDNS host candidate is ignored, so the browser must signal a server-reflexive or relay candidate, and that takes an entry in its `iceServers`. [TURN And Relay](/guides/turn-and-relay) covers running a TURN server.
+Chrome's mDNS host candidate is ignored, so the server's own checks need a server-reflexive or relay candidate from the browser, and that takes an entry in its `iceServers`. The relay, too, only forwards traffic from addresses the server has permitted, and the server permits each remote candidate the browser signals. [TURN And Relay](/guides/turn-and-relay) covers running a TURN server.
 
 ## Strict NAT, Symmetric NAT, And Blocked UDP
 
@@ -137,7 +166,7 @@ The browser needs a TURN server in `iceServers`, for the same permission reason 
 
 ## Server In A Container
 
-Inside a container, the socket binds to the container's address, and the call's port is chosen per call, so a fixed port mapping cannot publish it. Run the container on the host's network and advertise the host's address, as in the LAN or public IP sections, or use TURN as for a home router.
+Inside a container, the socket binds to the container's address. By default the call's port is chosen per call, so a fixed port mapping cannot publish it. Set `Ports` and publish that range to the same port numbers, with `AdvertisedAddress` set to the host's address; or run the container on the host's network and advertise the host's address, as in the LAN or public IP sections; or use TURN as for a home router.
 
 Docker Desktop on macOS puts NAT between the host and its containers. The relay tests ran with every peer and the TURN server inside one Docker network for that reason. A Chrome on the macOS host calling a server inside Docker Desktop has not been verified. See [Containers](/guides/containers).
 
@@ -149,19 +178,20 @@ Give the browser a STUN server so it signals a usable address, and a TURN server
 
 ## Which Ports Does A Call Use
 
-Each call binds one UDP socket to `BindAddress` with port 0, so the operating system picks an ephemeral port per call. No option pins the port or a port range. ICE checks, DTLS, RTP, RTCP, and TURN traffic all use that one socket. Open inbound UDP on your OS's ephemeral range, or use TURN. See [Firewalls And Ports](/guides/firewalls-and-ports).
+Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port per call. With `Ports = new UdpPortRange(first, last)`, the call binds the first free port in that range instead, and a call that finds every port in use fails at creation with `IceFailed`, naming the range. ICE checks, STUN requests, DTLS, RTP, RTCP, and TURN traffic all use that one socket. Open inbound UDP on your OS's ephemeral range or on `Ports`, or use TURN. See [Firewalls And Ports](/guides/firewalls-and-ports).
 
 ## Options
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to, on an ephemeral port. |
+| `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to. |
+| `Ports` | `UdpPortRange?` | `null` | The UDP ports a call may bind; the first free one is used. Null lets the operating system pick an ephemeral port. |
 | `AdvertisedAddress` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | TURN servers for the relay candidate. The first `turn:` entry that allocates is used; one relay per call. |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | `All`, `HostOnly`, or `RelayOnly`. `RelayOnly` hides the host candidate. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate. The first `turn:` entry that allocates gives the relay candidate; one relay per call. |
+| `IcePolicy` | `IceGatheringPolicy` | `All` | `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` hides the host candidate. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering may take before the description is written without the rest. |
 
-`IceServerOptions` takes `Uri`, `Username`, `Credential`, and optionally `Realm` and `Nonce`. TURN uses long-term credentials over UDP and relays media as ChannelData. Write the URI as `turn:host:port`; the port defaults to 3478. `turns:` URIs and TURN over TCP or TLS are not supported, and a TURN entry without a username and credential allocates nothing.
+`IceServerOptions` takes `Uri`, `Username`, `Credential`, and optionally `Realm` and `Nonce`. A STUN entry needs only `Uri`, written as `stun:host:port`, with the port defaulting to 3478; `stuns:` entries are skipped. A STUN server that does not answer within 3 seconds adds nothing. TURN uses long-term credentials over UDP and relays media as ChannelData. Write the URI as `turn:host:port`; the port defaults to 3478. `turns:` URIs and TURN over TCP or TLS are not supported, and a TURN entry without a username and credential allocates nothing.
 
 ## Pitfalls
 

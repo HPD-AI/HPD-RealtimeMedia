@@ -8,7 +8,7 @@ The defaults suit most browser calls, so read this when you need G.711 only, wan
 
 ## The Presets
 
-Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Audio.Rtp` namespace: an SDP rtpmap (`RtpMap`), optional fmtp parameters (`FmtpParameters`), and the factory that encodes and decodes it (`Factory`). Three presets cover browser calls:
+Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Audio.Rtp` namespace: an SDP rtpmap (`RtpMap`), optional fmtp parameters (`FmtpParameters`), the factory that encodes and decodes it (`Factory`), and whether it can run (`IsAvailable`). Three presets cover browser calls:
 
 | Preset | Payload type | rtpmap | fmtp | Frames |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,9 @@ Frames are always 16-bit little-endian PCM, and outbound frames are 20 ms. See [
 
 `Opus` takes an `IAudioCodecFactory`, usually `new OpusCodecFactory(libOpusFactory)`. `Pcmu` and `Pcma` use the managed `G711CodecFactory` and need nothing native.
 
-`RtpAudioCodec.Combine(codecs)` turns a list into one `IAudioCodecFactory`, where the first codec that can make a format wins. You need it only when you run an [`RtpAudioSession`](/guides/rtp-audio-session) yourself, whose `Codecs` option takes a single factory; calls take the list.
+`RtpAudioCodec` is a record, so you adjust a preset with `with { ... }`. `IsAvailable` is a `Func<bool>`, true by default, that a call checks when it writes its description. A codec that returns false is left out of the offer or answer, as if it were not in the list. A codec backed by a native library uses it to load the library on first use instead of when the options are built.
+
+`RtpAudioCodec.Combine(codecs)` turns a list into one `IAudioCodecFactory`, where the first available codec that can make a format wins. You need it only when you run an [`RtpAudioSession`](/guides/rtp-audio-session) yourself, whose `Codecs` option takes a single factory; calls take the list.
 
 ## Order Is Preference
 
@@ -30,14 +32,15 @@ If no codec matches, the offer is refused with `no_common_codec`.
 
 ## The Defaults
 
-`RealtimeMediaDefaults.Codecs`, which `RealtimeMediaDefaults.WebRtc` uses, is:
+`RealtimeMediaDefaults.Codecs`, which `RealtimeMediaDefaults.WebRtc` uses, is always Opus, then PCMU. The Opus entry loads libopus lazily, through its `IsAvailable`:
 
-- Opus, then PCMU, when libopus loads.
-- PCMU alone when it does not.
+- Reading `RealtimeMediaDefaults.WebRtc` or `RealtimeMediaDefaults.Codecs` loads nothing.
+- libopus loads, once per process and with default `LibOpusOptions`, when a call that lists the defaults' Opus first writes its description.
+- Where libopus does not load, the Opus entry is unavailable, so calls offer and accept PCMU alone.
 
-Options you build without the defaults start from `[RtpAudioCodec.Pcmu()]`, the default of `Codecs` itself.
+Options you build without the defaults start from `[RtpAudioCodec.Pcmu()]`, the default of `Codecs` itself. Options that replace `Codecs` with a list that leaves out the defaults' Opus never load libopus.
 
-The defaults load libopus once, with default `LibOpusOptions`. `RealtimeMediaDefaults.OpusVersion` holds the loaded version, such as `libopus 1.5.2`, or null when Opus is unavailable:
+`RealtimeMediaDefaults.OpusVersion` holds the loaded version, such as `libopus 1.5.2`, or null when Opus is unavailable. Reading it loads libopus:
 
 ```csharp
 using HPD.RealtimeMedia;
@@ -57,7 +60,7 @@ Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "Opus unavailable; offeri
 | `linux-arm64` | Linux arm64 (glibc) |
 | `win-x64` | Windows x64 |
 
-`HPD-RealtimeMedia` references it, so nothing needs installing. On any other platform the defaults fall back to PCMU. See [Native libopus](/reference/native-libopus) for the build script, the manifest, and licensing.
+`HPD-RealtimeMedia` references it, so nothing needs installing. On any other platform, calls with the defaults offer and accept PCMU alone. See [Native libopus](/reference/native-libopus) for the build script, the manifest, and licensing.
 
 ### How The Library Is Found
 
@@ -88,7 +91,7 @@ if (!LibOpusCodecProviderFactory.TryCreate(settings, out LibOpusCodecProviderFac
 WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = opus is null
-        ? RealtimeMediaDefaults.Codecs
+        ? [RtpAudioCodec.Pcmu()]
         : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
 ```
@@ -168,7 +171,7 @@ A renegotiation that changes the sending codec is refused with `renegotiation_re
 
 ### Opus Missing On A Platform
 
-On a platform without a bundled build and no system libopus, the defaults offer PCMU only, and your frames are 8000 Hz mono. Check `RealtimeMediaDefaults.OpusVersion` at startup, and write frame code that reads the format from `InboundAudio` rather than assuming 48000 Hz.
+On a platform without a bundled build and no system libopus, calls with the defaults offer and accept PCMU alone, and your frames are 8000 Hz mono. Check `RealtimeMediaDefaults.OpusVersion` at startup, and write frame code that reads the format from `InboundAudio` rather than assuming 48000 Hz.
 
 ### No Common Codec
 

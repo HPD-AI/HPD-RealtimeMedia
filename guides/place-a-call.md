@@ -246,7 +246,7 @@ Open the page in Chrome on the same machine, wear headphones, and click **Answer
 
 On the answering side, `WebRtcAudioCall.AnswerAsync(offerSdp, options)` answers the offer and starts connecting at once; send `LocalDescription` back. Later candidates from the peer go to `AddRemoteCandidateAsync(candidate, sdpMid)`, and later offers to `RenegotiateAsync`. [Signaling](/concepts/signaling#bring-your-own-signaling) has the basic sample. Two details matter in practice:
 
-- `AddRemoteCandidateAsync` skips an empty candidate, the end-of-candidates marker, and throws `ArgumentException` for one it cannot parse, such as Chrome's mDNS `.local` names. Catch it and go on, as the endpoint does.
+- `AddRemoteCandidateAsync` treats an empty candidate as the end-of-candidates marker: once every candidate pair has failed, the call fails with `ice_failed` at once. It throws `ArgumentException` for a candidate it cannot parse, such as Chrome's mDNS `.local` names. Catch it and go on, as the endpoint does.
 - `ReadStateChangesAsync` can be read by any number of readers at once. Each reader starts with the current state, sees every later change, and ends after `Closed`.
 
 ```csharp

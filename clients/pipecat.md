@@ -11,9 +11,10 @@ this repository builds and tests.
 
 ## The Same JSON Shape
 
-The endpoint's JSON uses the property names of pipecat's SmallWebRTC. The OpenAPI contract
-describes itself as offer/answer and candidate trickle "in the JSON shape of pipecat's
-SmallWebRTC".
+The endpoint's offer and candidate JSON uses the property names of pipecat's SmallWebRTC. The
+OpenAPI contract describes its offers and candidates as using "the JSON shape of pipecat's
+SmallWebRTC". The hang-up, `DELETE /offer` with `{"pc_id"}`, is the endpoint's own and has no
+SmallWebRTC counterpart.
 
 An offer posted to `POST /offer` (the SDP in these examples is shortened):
 
@@ -41,7 +42,7 @@ Trickled candidates sent to `PATCH /offer`, answered with 204 and no body:
 
 So a client that posts this JSON to `/offer` and patches candidates there can reach the endpoint.
 Point the client's offer URL at the path you mapped: `/offer` by default, or the pattern you passed
-to `MapWebRtcAudioCalls`. Both operations always share that one path.
+to `MapWebRtcAudioCalls`. Every operation always shares that one path.
 
 Every field, the routing of `pc_id` and `restart_pc`, and each refusal are in the
 [Signaling API](/reference/signaling-api).
@@ -69,10 +70,13 @@ No test runs a pipecat client against the endpoint.
   already runs its `MaxCalls`) and `unknown_call` (404).
 - **Audio only.** The endpoint answers each new offer with a `WebRtcAudioCall`. The repository's
   tests do not cover offers that also carry video or data channels.
-- **Anything beyond offer, answer, and candidates.** `MapWebRtcAudioCalls` maps only `POST` and
-  `PATCH` on its path. A client feature that needs another request is not served.
-- **Hanging up.** No signaling request ends a call. The server's call ends when ICE consent
-  expires, as `Failed` with `ice_failed`.
+- **Anything beyond offer, answer, candidates, and hang-up.** `MapWebRtcAudioCalls` maps only
+  `POST`, `PATCH`, and `DELETE` on its path. A client feature that needs another request is not
+  served.
+- **Hanging up.** pipecat's clients do not send `DELETE /offer`, so closing one tells the server
+  nothing. The server's call ends when ICE consent expires, about 16 seconds later, as `Failed`
+  with `ice_failed`. To end it at once, send `DELETE /offer` with the `pc_id` yourself when the
+  client closes. See [Signaling API](/reference/signaling-api#delete-offer).
 
 ## Next
 

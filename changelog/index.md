@@ -4,9 +4,11 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 | Date | Change | Breaks |
 | --- | --- | --- |
+| 2026-11-28 | [Hang-Up And Network Fixes](/changelog/2026-11-28-hang-up-and-network-fixes): a `DELETE` hang-up and signaling contract `2.1.0`, UDP port ranges, server-reflexive candidates from the call's socket, end-of-candidates, SDP connection data, and lazy libopus loading. | Removed ICE options and types, TypeScript `close()` behavior, signaling contract version |
 | 2026-11-27 | [One Call Model](/changelog/2026-11-27-call-model): `AudioCall` and `AudioCallHost` for every call kind, an RTP audio session with pluggable keying, and signaling contract `2.0.0`. | .NET API, signaling contract version, TypeScript type names |
 
 ## Next
 
+- [Hang-Up And Network Fixes](/changelog/2026-11-28-hang-up-and-network-fixes): what was added and removed, and how to move code across.
 - [One Call Model](/changelog/2026-11-27-call-model): the before and after of every renamed and removed type.
 - [Getting Started](/getting-started/): the current API from the first call.

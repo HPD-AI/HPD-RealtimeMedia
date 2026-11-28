@@ -1,25 +1,26 @@
 # Signaling API
 
-The HTTP contract a client uses to start, renegotiate, and trickle candidates into a call, rendered from the committed OpenAPI 3.1 document `contracts/hpd-realtime-media-v2.json` (contract version `2.0.0`). This page is for client authors and for anyone calling the endpoint without the TypeScript client.
+The HTTP contract a client uses to start, renegotiate, trickle candidates into, and hang up a call, rendered from the committed OpenAPI 3.1 document `contracts/hpd-realtime-media-v2.json` (contract version `2.1.0`). This page is for client authors and for anyone calling the endpoint without the TypeScript client.
 
 | Method | Path | Operation | Body | Success | Refusals |
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/offer` | `SendOffer` | `WebRtcOfferRequest` | 200, `WebRtcOfferResponse` | 400, 404, 409, 500 |
 | `PATCH` | `/offer` | `SendCandidates` | `WebRtcCandidateRequest` | 204, no body | 400, 404 |
+| `DELETE` | `/offer` | `HangUp` | `WebRtcHangUpRequest` | 204, no body | 400, 404 |
 
-Both operations take `application/json`. Every refusal is an `application/problem+json` body whose `reason` is a [failure reason](/reference/failure-reasons). The contract defines no other routes; there is no `DELETE`.
+Every operation takes `application/json`. Every refusal is an `application/problem+json` body whose `reason` is a [failure reason](/reference/failure-reasons). The contract defines no other routes.
 
-The JSON follows the shape of pipecat's SmallWebRTC signaling, so a client written for that shape can post to the endpoint. See [Pipecat Clients](/clients/pipecat).
+The offer and candidate JSON follows the shape of pipecat's SmallWebRTC signaling, so a client written for that shape can post to the endpoint. See [Pipecat Clients](/clients/pipecat).
 
 ## The Path
 
-`MapWebRtcAudioCalls(webrtc)` maps both operations at `/offer`. Pass a pattern to put them elsewhere:
+`MapWebRtcAudioCalls(webrtc)` maps the three operations at `/offer`. Pass a pattern to put them elsewhere:
 
 ```csharp
-app.MapWebRtcAudioCalls(webrtc, "/calls/offer"); // POST and PATCH /calls/offer
+app.MapWebRtcAudioCalls(webrtc, "/calls/offer"); // POST, PATCH, and DELETE /calls/offer
 ```
 
-The TypeScript client defaults to `/offer`; set its `endpoint` option to match another path. Both operations always share one path. See [ASP.NET Core](/guides/aspnet-core).
+The TypeScript client defaults to `/offer`; set its `endpoint` option to match another path. The operations always share one path. See [ASP.NET Core](/guides/aspnet-core).
 
 ## POST /offer
 
@@ -55,7 +56,7 @@ Answers a new call, or renegotiates the call named by `pc_id`. The operation ID 
 | 409 | `busy`, `invalid_state` |
 | 500 | `ice_failed` |
 
-The contract types every refusal body as the `AudioCallProblem` schema, whose `reason` is the `AudioCallFailure` schema: any of the ten reasons. The reasons above are the ones `POST` produces. `ice_failed` here means the server gathered no local ICE candidate for the call, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
+The contract types every refusal body as the `AudioCallProblem` schema, whose `reason` is the `AudioCallFailure` schema: any of the ten reasons. The reasons above are the ones `POST` produces. `ice_failed` here means the server could not set up ICE for the call: every port in `Ports` is in use (the `detail` names the range), or it gathered no local ICE candidate, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
 
 ### Example: A New Call
 
@@ -120,7 +121,7 @@ A live call is one this endpoint admitted and its `AudioCallHost` still runs; a 
 
 A renegotiation can be refused with `offer_rejected`, `no_common_codec`, `renegotiation_rejected` (the offer changes the sending codec), or `invalid_state` (the call has not connected). A new call can be refused with `busy`, `invalid_state`, `offer_rejected`, `no_common_codec`, or `ice_failed`.
 
-A call stays live until its handler returns, it fails, or it closes. The host then removes it, and its `pc_id` gets `unknown_call`.
+A call stays live until its handler returns, it fails, it closes, or the client hangs up with `DELETE`. The host then removes it, and its `pc_id` gets `unknown_call`.
 
 ### The pc_id Format
 
@@ -181,6 +182,60 @@ Content-Type: application/json
 HTTP/1.1 204 No Content
 ```
 
+## DELETE /offer
+
+Hangs up the call named by `pc_id`. The operation ID is `HangUp`.
+
+### Request
+
+`WebRtcHangUpRequest`:
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `pc_id` | string | Yes | The id of the call to end. |
+
+### Response
+
+204 with no body. `WebRtcAudioCallEndpoint.HandleHangUpAsync` ends the call through its `AudioCallHost` with `AudioCallEnd.RemoteHungUp`, and the response comes back once the host has removed the call. By then the handler's token is canceled, the call is `Closed`, and its inbound audio has completed.
+
+### Refusals
+
+| Status | Reasons |
+| --- | --- |
+| 400 | `invalid_request` |
+| 404 | `unknown_call` |
+
+`invalid_request` covers a body that is not JSON, is empty, lacks `pc_id`, or has an empty `pc_id`. `unknown_call` covers an id this endpoint does not run, including a call that already ended and a call another endpoint on the same host admitted. A client that hangs up treats `unknown_call` as success: the call is over either way.
+
+### Example: Hanging Up
+
+```http
+DELETE /offer HTTP/1.1
+Content-Type: application/json
+
+{"pc_id": "pc_0123456789abcdef"}
+```
+
+```http
+HTTP/1.1 204 No Content
+```
+
+A hang-up of an unknown call:
+
+```http
+DELETE /offer HTTP/1.1
+Content-Type: application/json
+
+{"pc_id": "pc_fedcba9876543210"}
+```
+
+```http
+HTTP/1.1 404 Not Found
+Content-Type: application/problem+json
+
+{"type": "urn:hpd:realtime-media:unknown_call", "title": "unknown call", "status": 404, "detail": "Refused.", "reason": "unknown_call"}
+```
+
 ## Refusal Bodies
 
 A refusal looks like this `unknown_call` fixture:
@@ -193,7 +248,7 @@ A refusal looks like this `unknown_call` fixture:
 
 ## The OpenAPI Document
 
-The committed contract is `contracts/hpd-realtime-media-v2.json`, an OpenAPI 3.1 document titled `HPD Realtime Media signaling`, version `2.0.0`. Its component schemas are `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, `WebRtcCandidate`, `AudioCallFailure`, and `AudioCallProblem`. It names no server; each deployment serves it at its own address.
+The committed contract is `contracts/hpd-realtime-media-v2.json`, an OpenAPI 3.1 document titled `HPD Realtime Media signaling`, version `2.1.0`. Its component schemas are `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, `WebRtcCandidate`, `WebRtcHangUpRequest`, `AudioCallFailure`, and `AudioCallProblem`. It names no server; each deployment serves it at its own address.
 
 A server can serve the same document. Register it with `AddWebRtcAudioCallOpenApi` and map it with `MapOpenApi`:
 
@@ -211,4 +266,4 @@ The document is named `hpd-realtime-media-v2` and holds only the signaling opera
 - [Failure Reasons](/reference/failure-reasons): every reason, its status, cause, and fix.
 - [Clients](/clients/): the TypeScript client, pipecat's clients, and generated ones.
 - [ASP.NET Core](/guides/aspnet-core): `MapWebRtcAudioCalls`, OpenAPI, authorization, and CORS.
-- [Other Web Frameworks](/guides/other-web-frameworks): `HandleOfferAsync` and `HandleCandidatesAsync` without ASP.NET Core.
+- [Other Web Frameworks](/guides/other-web-frameworks): `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` without ASP.NET Core.

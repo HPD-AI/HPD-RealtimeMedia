@@ -113,10 +113,12 @@ To watch packet counts during the call, add the reporting task from [Call Qualit
 
 - **macOS firewall.** A newly built app can ask "Do you want the application to accept incoming network connections?". Until you click **Allow**, Chrome's checks get no response. Missed it? Allow the app under System Settings, Network, Firewall, Options.
 - **The advertised address.** For a browser on another machine, set `AdvertisedAddress` to an address it can reach, or add TURN. See [Network Scenarios](/guides/network-scenarios).
-- **STUN on the server.** A `stun:` entry in `IceServers` gathers nothing on the server. Only `turn:` entries add a candidate.
+- **STUN on the server.** Behind NAT, a `stun:` entry in `IceServers` adds a `typ srflx` candidate with the public address and port, when `IcePolicy` is `All`. Look for it in the answer. No `srflx` line means the STUN server did not answer within 3 seconds, or the mapped address equals the host candidate's. A symmetric NAT gives a `srflx` candidate the browser cannot use; use TURN there.
 - **Blocked UDP.** Use TURN, over TCP or TLS on the browser side.
 
-A call that connected and later fails with `ice_failed` lost ICE consent: the browser closed or lost its path. The browser client's `close()` sends nothing to the server, so a normal hang-up ends this way too.
+A call that connected and later fails with `ice_failed` lost ICE consent: the browser closed without hanging up, or lost its path. The browser client's `close()` sends `DELETE /offer`, so its hang-ups end with `RemoteHungUp` instead; a client that sends no hang-up ends this way.
+
+A call that never connects and fails with `ice_failed` well before 16 seconds had its candidates ended by the browser (`a=end-of-candidates`, or an empty trickled candidate) and every candidate pair failed. The checks reached no candidate the browser signaled.
 
 ## Step 3: Did DTLS Complete
 

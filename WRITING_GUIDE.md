@@ -118,25 +118,54 @@ One sentence on what is listed.
   the read throws instead of returning the end.
 - Read statistics as `call.Statistics.ReceivedPackets`, `.DroppedPackets`, and `.RoundTripTime`;
   the peer's report is on the session, through `RtpAudioCall.Session`.
+- `MapWebRtcAudioCalls` maps three operations on one path: `POST`, `PATCH`, and `DELETE`. Never
+  write "POST and PATCH" as the whole surface, "both operations", or "two operations".
+- `UdpPortRange` is in `HPD.Media.Transport`; add `using HPD.Media.Transport;` to any sample that
+  sets `Ports`. `Ports` with an `IceDatagramPathOptions.BindEndPoint` port other than 0 throws.
+- The ICE options have no server-reflexive gatherer and no `Trickle` member. Never mention
+  `ServerReflexiveCandidateGatherer`, `IIceServerReflexiveCandidateGatherer`,
+  `UdpStunServerReflexiveCandidateGatherer`, or `IceDatagramPathOptions.Trickle` outside
+  `changelog/`.
+- Never write `c=` through `SdpAttribute`; set `Connection`. SDP output samples from a WebRTC call
+  carry `c=IN IP4 0.0.0.0` right after the `m=` line.
+- A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
+  the call does.
+- The signaling contract version is `2.1.0`, with 18 conformance fixtures.
 
 ## Verified facts
 
-The validator confirmed these by running code in Chrome. Use them as stated, and keep pages
-consistent with them.
+The validator confirmed these by running code in Chrome, unless an entry says it was confirmed
+from the code and tests. Use them as stated, and keep pages consistent with them.
 
 - **Default addressing.** With default options a call binds `IPAddress.Any` on an ephemeral UDP
   port and advertises one host candidate at `127.0.0.1`. Chrome on the same machine connects to
-  it. Any other browser needs `AdvertisedAddress` or TURN.
-- **No server-side STUN.** A `stun:` entry in `IceServers` gathers nothing on the server. Only
-  `turn:` entries produce a (relay) candidate. No option pins the UDP port.
+  it. Any other browser needs `AdvertisedAddress`, a `stun:` entry behind a NAT that allows it,
+  or TURN.
+- **Server-side STUN** (code and tests). Each `stun:` entry in `IceServers` is queried with a
+  Binding request from the call's ICE socket itself, so the `typ srflx` candidate carries the ICE
+  socket's mapped port. Gathered only with `IcePolicy` `All`; left out when the mapped address and
+  port equal the host candidate's; retransmitted from 250 ms for up to 3 s, after which a silent
+  server adds nothing; `stuns:` is skipped. Not verified behind a real NAT or in Chrome.
+- **Port ranges** (code and tests). `Ports` (`UdpPortRange`, on `RtpAudioCallOptions` and
+  `IceDatagramPathOptions`) binds the first free port in the range. Exhaustion fails call creation
+  with `IceFailed` and a message naming the range (`POST` returns 500 `ice_failed`); the ICE
+  factory throws `IOException`. Without `Ports`, the port is ephemeral.
 - **macOS firewall.** A newly built app run with `dotnet run` can trigger "accept incoming network
   connections?"; until allowed, Chrome's connectivity checks get no response.
 - **Frame formats.** Opus calls carry 48000 Hz, 2 channels (confirmed in Chrome); PCMU and PCMA
   carry 8000 Hz, 1 channel (confirmed from the code and loopback tests, not in Chrome); always
   16-bit little-endian PCM. Outbound frames are 20 ms (`SampleRate / 50`).
-- **Hanging up.** The browser client's `close()` sends nothing to the server; the server's call
-  ends when ICE consent expires, as `Failed` with `ice_failed` (`End` is `AudioCallEnd.Failed`),
-  and its inbound audio completes. There is no `DELETE` route.
+- **Hanging up** (code and tests). `DELETE {pattern}` with `{"pc_id"}` (operation `HangUp`) ends
+  the call with `AudioCallEnd.RemoteHungUp` and answers 204 once the host removed it; 400
+  `invalid_request`, 404 `unknown_call`. The TypeScript client's `close()` sends it with
+  `keepalive` first, waits at most 2 s, ignores `unknown_call` and `network`, never rejects, then
+  closes. Not run in Chrome. A client that sends no `DELETE` (pipecat's clients, a plain
+  `RTCPeerConnection` page, a crashed tab) still ends through consent expiry, as `Failed` with
+  `ice_failed` (confirmed in Chrome).
+- **End-of-candidates** (code and tests). After the peer's end-of-candidates (an empty trickled
+  candidate, or `a=end-of-candidates` in its description), a call fails with `IceFailed` as soon as
+  every candidate pair has failed; with no pair at all it still waits `FailedTimeout` (16 s). A
+  restart opens a new generation.
 - **Mid-call failure in a handler.** The host closes a call as soon as it fails, so the inbound
   read loop finishes, then `call.Failure` holds the reason. The handler's token is canceled too.
 - **State is a broadcast.** `AudioCall.ReadStateChangesAsync` can be read by any number of readers
@@ -158,8 +187,10 @@ consistent with them.
   properties.
 - **RTCP needs sending.** `Statistics.RoundTripTime` and `Session.RemoteReceptionReport` stay null
   until the call has sent RTP (a Sender Report carries them).
-- **Defaults load libopus.** Reading `RealtimeMediaDefaults.WebRtc` evaluates `Codecs`, which
-  loads libopus, even if you then replace `Codecs`.
+- **Lazy libopus** (code and tests). `RealtimeMediaDefaults.Codecs` is always Opus then PCMU.
+  Reading `WebRtc` or `Codecs` loads nothing; the Opus entry's `IsAvailable` loads libopus when a
+  call first writes its description, and `OpusVersion` loads it. Where libopus does not load,
+  calls offer and accept PCMU alone. Never write that reading the defaults loads libopus.
 - **Frame sizes.** Recommend 20 ms outbound frames; the Opus encoder also accepts 2.5 to 60 ms.
   Do not say Opus accepts only 20 ms.
 - **Pipecat.** Say the JSON follows pipecat's SmallWebRTC shape; do not claim a pipecat client
@@ -195,7 +226,8 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `webrtc-audio-call-endpoint`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-27-call-model`. Only these pages describe change.
+- Changelog: `changelog/index`, `changelog/2026-11-28-hang-up-and-network-fixes`,
+  `changelog/2026-11-27-call-model`. Only these pages describe change.
 
 ## Install commands and package names
 
@@ -209,13 +241,13 @@ npm install @hpd/realtime-media-client
 
 Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Calls`,
 `HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs.Opus`,
-`HPD.Media.WebRTC`.
+`HPD.Media.WebRTC`, `HPD.Media.Transport`, `HPD.Media.Sdp`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome).
 
 Opus: libopus 1.5.2 is bundled by `HPD-Audio.Codecs.Opus.Native` for `osx-arm64`, `osx-x64`,
-`linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to
-PCMU, and `RealtimeMediaDefaults.OpusVersion` is null.
+`linux-x64`, `linux-arm64`, and `win-x64`. On any other platform calls with the defaults offer
+and accept PCMU alone, and `RealtimeMediaDefaults.OpusVersion` is null.
 
 ## Seed directory
 

@@ -19,17 +19,19 @@ TypeScript sources.
 | `sendSignaling` | function | hand-written | Sends one signaling request; used by the generated operations. |
 | `sendOffer` | function | generated | `POST` an offer. |
 | `sendCandidates` | function | generated | `PATCH` trickled candidates. |
-| `signalingPath` | constant | generated | The path both operations share. |
+| `hangUp` | function | generated | `DELETE` a call by its id. |
+| `signalingPath` | constant | generated | The path every operation shares. |
 | `WebRtcOfferRequest` | interface | generated | The `POST` body. |
 | `WebRtcOfferResponse` | interface | generated | The `POST` answer. |
 | `WebRtcCandidateRequest` | interface | generated | The `PATCH` body. |
+| `WebRtcHangUpRequest` | interface | generated | The `DELETE` body. |
 | `WebRtcCandidate` | interface | generated | One trickled candidate. |
 | `AudioCallProblem` | interface | generated | The `application/problem+json` refusal body. |
 | `AudioCallFailure` | type | generated | The server's failure reasons. |
 | `AudioCallFailureValues` | constant | generated | Every `AudioCallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.0.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.1.0`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeAudioCall
@@ -44,7 +46,7 @@ export class RealtimeAudioCall {
   on<K extends keyof Events>(event: K, handler: (value: Events[K]) => void): () => void;
   async restart(): Promise<void>;
   async stats(): Promise<RealtimeAudioCallStats>;
-  async close(): Promise<void>;
+  close(): Promise<void>;
 }
 ```
 
@@ -60,7 +62,7 @@ The constructor is private; create a call with `connect`.
 | `on(event, handler)` | Subscribes to an event and returns the unsubscribe function. Exceptions from `handler` are caught and ignored. |
 | `restart()` | Restarts ICE at once and renegotiates the same call. Throws `RealtimeMediaError` with reason `invalid_state` if the call is closed. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
 | `stats()` | Reads round-trip time, loss, jitter, packet counts, and the codec from `getStats()`. |
-| `close()` | Hangs up: closes the connection, stops a microphone this call opened, and removes the audio element it created. Sends nothing to the server. A second call does nothing. |
+| `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. |
 
 ### Events
 
@@ -219,14 +221,16 @@ export interface SignalingOptions {
   endpoint?: string;
   headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>);
   fetch?: FetchLike;
+  keepalive?: boolean;
 }
 ```
 
 | Member | Default | Description |
 | --- | --- | --- |
-| `endpoint` | the operation's path, `'/offer'` | The endpoint URL that takes `POST` offers and `PATCH` candidates. |
+| `endpoint` | the operation's path, `'/offer'` | The endpoint URL that takes `POST` offers, `PATCH` candidates, and `DELETE` hang-ups. |
 | `headers` | none | Headers for every request, such as authorization; a function is called per request. |
 | `fetch` | the global `fetch` | The fetch implementation. |
+| `keepalive` | none | When true, passed to `fetch` as `keepalive`, so the request outlives the page. `RealtimeAudioCall.close()` sets it for the hang-up. |
 
 ## FetchLike
 
@@ -235,7 +239,7 @@ export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 ```
 
 A `fetch`-compatible function. The client passes the endpoint URL and a `RequestInit` with
-`method`, `headers`, `body`, and, when given, `signal`.
+`method`, `headers`, `body`, and, when given, `signal` and `keepalive`.
 
 ## sendOffer
 
@@ -255,6 +259,17 @@ export function sendCandidates(options: SignalingOptions, body: WebRtcCandidateR
 
 Adds trickled ICE candidates to the call named by `pc_id`. Sends `PATCH` and resolves on 204. Any
 other status throws `RealtimeMediaError`; the contract lists refusals 400 and 404.
+
+## hangUp
+
+```ts
+export function hangUp(options: SignalingOptions, body: WebRtcHangUpRequest, signal?: AbortSignal): Promise<void>;
+```
+
+Ends the call named by `pc_id`. Sends `DELETE` and resolves on 204, once the server has ended and
+removed the call. Any other status throws `RealtimeMediaError`; the contract lists refusals 400
+and 404 (`unknown_call` for an id the endpoint does not run). Pass `keepalive: true` in `options`
+to send it while the page unloads.
 
 ## sendSignaling
 
@@ -304,7 +319,7 @@ it.
 export const signalingPath = '/offer';
 ```
 
-The path both operations share; the default endpoint.
+The path every operation shares; the default endpoint.
 
 ## WebRtcOfferRequest
 
@@ -353,6 +368,18 @@ export interface WebRtcCandidateRequest {
 | --- | --- |
 | `pc_id` | The call id. |
 | `candidates` | The candidates. |
+
+## WebRtcHangUpRequest
+
+```ts
+export interface WebRtcHangUpRequest {
+  pc_id: string;
+}
+```
+
+| Member | Description |
+| --- | --- |
+| `pc_id` | The id of the call to end. |
 
 ## WebRtcCandidate
 

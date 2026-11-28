@@ -52,7 +52,7 @@ await using var calls = new AudioCallHost(async (call, ct) =>
 });
 await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
-app.MapWebRtcAudioCalls(webrtc); // POST and PATCH /offer
+app.MapWebRtcAudioCalls(webrtc); // POST, PATCH, and DELETE /offer
 app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
@@ -79,9 +79,9 @@ Native AOT removes code it cannot see being used, and it cannot generate code at
 
 | Piece | Where | Why it matters |
 | --- | --- | --- |
-| `WebRtcAudioCallJsonContext` | `HPD.Audio.WebRTC` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, and `WebRtcCandidateRequest`. No reflection-based serialization. |
+| `WebRtcAudioCallJsonContext` | `HPD.Audio.WebRTC` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, and `WebRtcHangUpRequest`. No reflection-based serialization. |
 | `AudioCallProblemJsonContext` | `HPD.RealtimeMedia.AspNetCore` | Source-generated JSON for the `AudioCallProblem` body and the `AudioCallFailure` wire names. |
-| The request delegate generator | `HPD-RealtimeMedia.AspNetCore` project | The `POST` and `PATCH` handlers that `MapWebRtcAudioCalls` maps are generated at build time, so they are trim- and AOT-safe. |
+| The request delegate generator | `HPD-RealtimeMedia.AspNetCore` project | The `POST`, `PATCH`, and `DELETE` handlers that `MapWebRtcAudioCalls` maps are generated at build time, so they are trim- and AOT-safe. |
 | Unmanaged function pointers | `HPD.Audio.Codecs.Opus` | libopus is loaded with `NativeLibrary` and its exports are called through `delegate* unmanaged[Cdecl]` pointers. That needs no global resolver, and a missing library is a `TryCreate` failure with a message, not a type-load crash. |
 
 `AddWebRtcAudioCallOpenApi` calls `AddWebRtcAudioCalls`, which puts both JSON contexts first in the HTTP JSON options. You do not add a JSON context of your own for signaling.
@@ -90,13 +90,13 @@ Native AOT removes code it cannot see being used, and it cannot generate code at
 
 `HPD-RealtimeMedia` brings `HPD-Audio.Codecs.Opus.Native`, which carries libopus 1.5.2 for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. The publish folder carries the library under `runtimes/<rid>/native` (`libopus.dylib` on macOS, `libopus.so` on Linux, `opus.dll` on Windows), and depending on how the package is consumed, also beside the executable. Deploy the whole publish folder, not the executable alone.
 
-The first read of `RealtimeMediaDefaults.WebRtc`, `RealtimeMediaDefaults.Codecs`, or `RealtimeMediaDefaults.OpusVersion` loads libopus. With no explicit path it looks in this order:
+The defaults load libopus lazily: the first call that writes its description with the defaults' Opus loads it, as does the first read of `RealtimeMediaDefaults.OpusVersion`. Reading `RealtimeMediaDefaults.WebRtc` or `RealtimeMediaDefaults.Codecs` loads nothing. With no explicit path it looks in this order:
 
 1. `runtimes/<rid>/native` under the application folder.
 2. The application folder itself.
 3. A libopus installed on the system.
 
-When none loads, the defaults offer PCMU alone and `RealtimeMediaDefaults.OpusVersion` is null. Print it at startup to check that the published binary found its libopus:
+When none loads, calls with the defaults offer and accept PCMU alone, and `RealtimeMediaDefaults.OpusVersion` is null. Print it at startup to check that the published binary found its libopus:
 
 ```csharp
 Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");

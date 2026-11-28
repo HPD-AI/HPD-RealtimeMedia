@@ -29,8 +29,8 @@ Your code sees one object per call, an `AudioCall`, passed to the handler you gi
 | Package | Install | What it is for |
 | --- | --- | --- |
 | `HPD-RealtimeMedia` | `dotnet add package HPD-RealtimeMedia` | The call API with DTLS, Opus (bundled libopus), and G.711 wired in. `RealtimeMediaDefaults.WebRtc` gives ready-made call settings. |
-| `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST` and `PATCH /offer`, refusals as `application/problem+json` with a `reason`, and the OpenAPI document clients are generated from. |
-| `@hpd/realtime-media-client` | `npm install @hpd/realtime-media-client` | The browser client. It keeps the call id, trickles late candidates, restarts ICE, opens the microphone, plays the remote audio, reads stats, and reports refusals as typed errors. |
+| `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST`, `PATCH`, and `DELETE /offer`, refusals as `application/problem+json` with a `reason`, and the OpenAPI document clients are generated from. |
+| `@hpd/realtime-media-client` | `npm install @hpd/realtime-media-client` | The browser client. It keeps the call id, trickles late candidates, restarts ICE, hangs up on the server, opens the microphone, plays the remote audio, reads stats, and reports refusals as typed errors. |
 
 The server packages are all you need to answer a call. The browser client is optional: any page that speaks the signaling JSON can call the server, including one built on plain `RTCPeerConnection`.
 

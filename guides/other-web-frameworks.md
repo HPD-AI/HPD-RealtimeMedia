@@ -4,7 +4,7 @@ This guide serves the signaling API from a server that is not ASP.NET Core minim
 
 ## When To Use This
 
-`MapWebRtcAudioCalls` is a thin layer over two methods on `WebRtcAudioCallEndpoint`. When your server is not ASP.NET Core, call those methods yourself and do the JSON and the refusals the way `MapWebRtcAudioCalls` does. In ASP.NET Core, use [ASP.NET Core](/guides/aspnet-core) instead.
+`MapWebRtcAudioCalls` is a thin layer over three methods on `WebRtcAudioCallEndpoint`. When your server is not ASP.NET Core, call those methods yourself and do the JSON and the refusals the way `MapWebRtcAudioCalls` does. In ASP.NET Core, use [ASP.NET Core](/guides/aspnet-core) instead.
 
 ## The Pieces
 
@@ -12,7 +12,8 @@ This guide serves the signaling API from a server that is not ASP.NET Core minim
 | --- | --- | --- |
 | `WebRtcAudioCallEndpoint.HandleOfferAsync(WebRtcOfferRequest, CancellationToken)` | `HPD-RealtimeMedia` (namespace `HPD.Audio.WebRTC`) | Answers a new call or renegotiates one. Returns a `WebRtcOfferResponse`. |
 | `WebRtcAudioCallEndpoint.HandleCandidatesAsync(WebRtcCandidateRequest, CancellationToken)` | `HPD-RealtimeMedia` | Adds trickled candidates to a call. Returns nothing. |
-| `WebRtcAudioCallJsonContext` | `HPD-RealtimeMedia` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, and `WebRtcCandidateRequest`. |
+| `WebRtcAudioCallEndpoint.HandleHangUpAsync(WebRtcHangUpRequest, CancellationToken)` | `HPD-RealtimeMedia` | Ends a call the client hung up, with `RemoteHungUp`. Completes once the host has removed it. |
+| `WebRtcAudioCallJsonContext` | `HPD-RealtimeMedia` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, and `WebRtcHangUpRequest`. |
 | `AudioCallProblem.From(AudioCallException)` | `HPD-RealtimeMedia.AspNetCore` | Builds the problem body for a refusal: `type`, `title`, `status`, `detail`, and `reason`. |
 | `AudioCallProblem.StatusCodeFor(AudioCallFailure)` | `HPD-RealtimeMedia.AspNetCore` | The HTTP status for a reason. `From` puts it in `Status`. |
 | `AudioCallProblemJsonContext` | `HPD-RealtimeMedia.AspNetCore` | Source-generated JSON for `AudioCallProblem`. |
@@ -20,8 +21,8 @@ This guide serves the signaling API from a server that is not ASP.NET Core minim
 Each request takes four steps:
 
 1. Read the body into the request type with `WebRtcAudioCallJsonContext`.
-2. Call `HandleOfferAsync` or `HandleCandidatesAsync`.
-3. On success, write 200 with the `WebRtcOfferResponse` as `application/json`, or 204 with no body for candidates.
+2. Call `HandleOfferAsync`, `HandleCandidatesAsync`, or `HandleHangUpAsync`.
+3. On success, write 200 with the `WebRtcOfferResponse` as `application/json`, or 204 with no body for candidates and hang-ups.
 4. On an `AudioCallException`, write `AudioCallProblem.From(exception)` as `application/problem+json`, with its `Status` as the HTTP status.
 
 The [Signaling API](/reference/signaling-api) gives the paths, bodies, and statuses a client expects.
@@ -102,6 +103,12 @@ static async Task HandleAsync(HttpListenerContext context, WebRtcAudioCallEndpoi
         {
             WebRtcCandidateRequest candidates = await ReadAsync(context.Request, WebRtcAudioCallJsonContext.Default.WebRtcCandidateRequest);
             await webrtc.HandleCandidatesAsync(candidates);
+            response.StatusCode = 204;
+        }
+        else if (context.Request.HttpMethod == "DELETE")
+        {
+            WebRtcHangUpRequest hangUp = await ReadAsync(context.Request, WebRtcAudioCallJsonContext.Default.WebRtcHangUpRequest);
+            await webrtc.HandleHangUpAsync(hangUp);
             response.StatusCode = 204;
         }
         else
@@ -199,10 +206,10 @@ The listener serves signaling only. To call it from Chrome, serve your page from
 Any framework that can read a request body as a stream or a string and write a status, a content type, and bytes can host the endpoint:
 
 - **One host and endpoint.** Create the `AudioCallHost` and the `WebRtcAudioCallEndpoint` once and share them across requests. Dispose them at shutdown to end every call.
-- **One path, two methods.** The browser client sends `POST` and `PATCH` to the same `endpoint` URL.
+- **One path, three methods.** The browser client sends `POST`, `PATCH`, and `DELETE` to the same `endpoint` URL. The `DELETE` carries a JSON body, `{"pc_id"}`, so the server must read the body of a `DELETE` request.
 - **JSON.** Pass the `JsonTypeInfo` from `WebRtcAudioCallJsonContext.Default` and `AudioCallProblemJsonContext.Default` to `JsonSerializer`. This keeps the server trim-safe for [Native AOT](/guides/native-aot) and needs no serializer options.
 - **The problem body without the ASP.NET Core package.** `HPD-RealtimeMedia.AspNetCore` references the ASP.NET Core shared framework. To avoid it, write a type with the same five members yourself. `AudioCallFailure` carries its own string-enum converter, so it serializes as the snake_case wire name in any context. Use the statuses in [Failure Reasons](/reference/failure-reasons): 404 for `unknown_call`, 409 for `busy` and `invalid_state`, 500 for `ice_failed` and `dtls_failed`, 400 for the rest.
-- **CORS.** A page from another origin sends a preflight `OPTIONS` before both requests, because of `Content-Type: application/json` and the `PATCH` method. Answer it with `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods: POST, PATCH`, and `Access-Control-Allow-Headers: Content-Type`, plus any header you pass through the client's `headers` option.
+- **CORS.** A page from another origin sends a preflight `OPTIONS` before each request, because of `Content-Type: application/json` and the `PATCH` and `DELETE` methods. Answer it with `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods: POST, PATCH, DELETE`, and `Access-Control-Allow-Headers: Content-Type`, plus any header you pass through the client's `headers` option.
 
 ## Pitfalls
 
