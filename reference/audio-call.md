@@ -16,7 +16,7 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | `DtmfEvent` | record struct | `HPD.Audio.Calls` | A DTMF digit received on a call. |
 | `DtmfDigits` | static class | `HPD.Audio.Calls` | Converts between `DtmfDigit` values and keypad characters. |
 
-All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call) is an `AudioCall`, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
+All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call) and a [`CarrierAudioCall`](/reference/carrier-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
 
 ## AudioCall
 
@@ -26,11 +26,11 @@ public abstract class AudioCall : IAsyncDisposable
 
 One audio call of any kind. `InboundAudio` and `OutboundAudio` carry the audio, `State` follows the connection, and `HangUpAsync` or disposal ends it. Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued.
 
-Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescription` and renegotiation, `RtpAudioCall` for `Session`.
+Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescription` and renegotiation, `RtpAudioCall` for `Session`, [`CarrierAudioCall`](/reference/carrier-audio-call) for `Info` and `CarrierStatistics`.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
-| `Id` | property | The call id, such as `pc_3f9a0c51d2e87b46` for a WebRTC call. |
+| `Id` | property | The call id, such as `pc_3f9a0c51d2e87b46` for a WebRTC call, or the carrier's call id for a phone call. |
 | `State` | property | The call's state. |
 | `Failure` | property | Why the call failed, or null. |
 | `End` | property | Why the call ended, or null while it runs. |
@@ -140,7 +140,7 @@ await foreach (AudioCallState state in call.ReadStateChangesAsync(ct))
 public virtual bool CanSendDtmf { get; }
 ```
 
-Whether `SendDtmfAsync` can send digits on this call. False unless the call kind overrides it. `WebRtcAudioCall` does not, so it is false for every call in these packages.
+Whether `SendDtmfAsync` can send digits on this call. False unless the call kind overrides it. It is false for every call kind in these packages: `WebRtcAudioCall` does not override it, and `CarrierAudioCall` overrides it to false, because carrier media streams carry no outbound digits.
 
 ### ReadDtmfAsync
 
@@ -150,7 +150,7 @@ public IAsyncEnumerable<DtmfEvent> ReadDtmfAsync(CancellationToken cancellationT
 
 Reads the DTMF digits received from the peer, from the moment the reader starts until the call closes. Any number of readers can read at once, and each sees every digit received while it reads; earlier digits are not replayed. Each reader holds up to 64 unread digits and drops its oldest beyond that. A reader that starts after the call closed ends at once. Canceling `cancellationToken` stops only that reader.
 
-A call kind delivers digits through the protected `PublishDtmf` method. `WebRtcAudioCall` publishes none, so on a WebRTC call the sequence yields nothing and ends when the call closes.
+A call kind delivers digits through the protected `PublishDtmf` method. `CarrierAudioCall` publishes each key the caller presses, from the carrier's media stream, with `DtmfSource.Carrier`. `WebRtcAudioCall` publishes none, so on a WebRTC call the sequence yields nothing and ends when the call closes.
 
 ```csharp
 await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
@@ -177,7 +177,7 @@ The checks run in this order, and the first that fails throws:
 | `NotSupportedException` | `CanSendDtmf` is false. |
 | `AudioCallException` with `InvalidState` | The call is not `Connected`. |
 
-A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. On a `WebRtcAudioCall`, valid arguments throw `NotSupportedException`.
+A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. On a `WebRtcAudioCall` or a `CarrierAudioCall`, valid arguments throw `NotSupportedException`.
 
 ### ClearOutboundAudioAsync
 

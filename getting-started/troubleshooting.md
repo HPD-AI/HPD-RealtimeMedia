@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Find your symptom below for its likely causes and fixes. This page is for anyone whose first call from a browser does not work.
+Find your symptom below for its likely causes and fixes. This page is for anyone whose first call from a browser or a phone does not work.
 
 On the server, `AudioCall.State` and `AudioCall.Failure` say where a call is and why it failed. In Chrome, open `chrome://webrtc-internals` in another tab before you call: it shows the offer and answer, the ICE candidate pairs, the codec, and packet counts. [Debugging A Call](/guides/debugging-a-call) covers both.
 
@@ -93,8 +93,30 @@ dotnet run --urls http://localhost:5199
 
 Calls do not need fixed UDP ports. Each call binds a port the operating system picks.
 
+## Phone Webhooks Get 403
+
+The carrier's webhook reaches the server and gets 403 with an empty body. The signature did not match. The carrier signs the exact URL it called, and the server checks the signature against the URL it believes was called.
+
+- **`PublicBaseUrl` is not set, or differs.** Behind a tunnel or a TLS-terminating proxy, the server receives `http://localhost:...` while the carrier called `https://...`. Set `PublicBaseUrl` to the public address, exactly: scheme, host, and any port or path prefix.
+- **The tunnel's address changed.** Update both `PublicBaseUrl` and the number's webhook URL.
+- **The webhook URL and the route differ.** The number's webhook must be `PublicBaseUrl` followed by the mapped path, such as `/phone/twilio`.
+- **Forwarded headers instead of `PublicBaseUrl`.** Without `PublicBaseUrl`, the URL is rebuilt from the request. A proxy's `X-Forwarded-Proto` and `X-Forwarded-Host` count only with `app.UseForwardedHeaders()` configured for them, and only from proxies it trusts.
+- **The wrong secret.** Check `AuthToken`. If the account signs webhooks with a SharedKey, set `WebhookSharedKeySecret`.
+
+Set `Rejected` on the builder to log each refusal and its reason. See [Carrier Security](/guides/carrier-security#empty-403s).
+
+## The Phone Call Drops Right After It Connects
+
+The webhook succeeds, then the call ends within a second or two, and the handler never runs or the carrier reports a stream error.
+
+- **No WebSocket middleware.** Call `app.UseWebSockets()` before `MapCarrierCalls`. Without it, the media request gets a 400 problem.
+- **The token was refused.** More than `TokenLifetime` (60 s) passed, or the media socket reached another instance, which signs with its own random key. Set the same `TokenKey` on every instance.
+- **The upgrade's signature was refused.** If `Rejected` reports `InvalidMediaSignature` while webhooks pass, set `MediaSocketSignature = CarrierSignatureMode.IfPresent`.
+- **The proxy drops WebSocket upgrades.** The tunnel or proxy must forward the upgrade on the same address.
+
 ## Next
 
 - [Failure Reasons](/reference/failure-reasons): every reason, its HTTP status, and its fixes.
 - [Network Scenarios](/guides/network-scenarios): what the same machine, a LAN, other networks, and containers each need.
 - [Debugging A Call](/guides/debugging-a-call): server call state, `chrome://webrtc-internals`, and RTCP numbers in depth.
+- [Carrier Security](/guides/carrier-security): the checks behind a phone webhook's 403.

@@ -1,10 +1,10 @@
 # ASP.NET Core
 
-This guide hosts `WebRtcAudioCallEndpoint` and its `AudioCallHost` in an ASP.NET Core app: registering the services, mapping the signaling routes, logging handler failures, serving the OpenAPI document, and putting authorization, rate limits, HTTPS, and CORS around the endpoint. It is for developers deploying a call server built on ASP.NET Core.
+This guide hosts `WebRtcAudioCallEndpoint`, `CarrierCallEndpoint`, and their `AudioCallHost` in an ASP.NET Core app: registering the services, mapping the signaling and phone routes, logging handler failures, serving the OpenAPI document, and putting authorization, rate limits, HTTPS, and CORS around the endpoint. It is for developers deploying a call server built on ASP.NET Core.
 
 ## When To Use This
 
-Use `HPD-RealtimeMedia.AspNetCore` when your server is an ASP.NET Core app. It maps the [signaling API](/reference/signaling-api) in one call and writes refusals as problem bodies. For any other server, see [Other Web Frameworks](/guides/other-web-frameworks).
+Use `HPD-RealtimeMedia.AspNetCore` when your server is an ASP.NET Core app. It maps the [signaling API](/reference/signaling-api) in one call and writes refusals as problem bodies, and it maps a carrier's webhooks and media sockets for phone calls in another. For any other server, see [Other Web Frameworks](/guides/other-web-frameworks).
 
 ## Register The Services
 
@@ -218,12 +218,80 @@ List every header you pass through the client's `headers` option in `WithHeaders
 
 The client's `dist` folder is plain ES modules. Serve it with `UseStaticFiles` and a `PhysicalFileProvider`, and import it from the page by URL, as [Call From The Browser](/getting-started/call-from-the-browser#without-a-bundler) shows.
 
+## Map Phone Calls
+
+`MapCarrierCalls` answers phone calls from a carrier, such as Twilio, into the same `AudioCallHost`. The package names no provider: each provider package adds its carrier to the builder, as `HPD-Audio.Carriers.Twilio` adds `AddTwilio`:
+
+```bash
+dotnet add package HPD-Audio.Carriers.Twilio
+```
+
+```csharp
+using HPD.Audio.Calls;
+using HPD.Audio.Carriers;
+using HPD.Audio.WebRTC;
+using HPD.RealtimeMedia;
+using HPD.RealtimeMedia.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddWebRtcAudioCallOpenApi();
+var app = builder.Build();
+
+await using var calls = new AudioCallHost(async (call, ct) =>
+{
+    await call.WaitForConnectedAsync(ct); // a phone call is connected already
+    await call.WaitForEndAsync(ct);
+}, new AudioCallHostOptions
+{
+    MaxCalls = 20,
+    HandlerFailed = (call, error) => app.Logger.LogError(error, "Call {Id} failed", call.Id)
+});
+await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+
+app.UseWebSockets(); // carriers send call audio over WebSockets
+app.MapWebRtcAudioCalls(webrtc);
+app.MapCarrierCalls(calls, "/phone", carriers =>
+{
+    carriers.PublicBaseUrl = app.Configuration["PublicBaseUrl"]; // the URL the carrier calls
+    carriers.AddTwilio(new()
+    {
+        AccountSid = app.Configuration["Twilio:AccountSid"]!,
+        AuthToken = app.Configuration["Twilio:AuthToken"]!
+    });
+});
+app.MapOpenApi(); // the document holds the signaling operations only
+app.Run();
+```
+
+For each carrier, `MapCarrierCalls` maps:
+
+| Route | What it serves |
+| --- | --- |
+| `POST {pattern}/{carrier}` | The call webhook. A signed webhook gets the carrier's answer, which points the media stream at `wss://{public host}{pattern}/{carrier}/media/{token}` with a single-use token bound to the call. A host at `MaxCalls` gets the carrier's busy reject. |
+| `GET {pattern}/{carrier}/media/{token}` | The media WebSocket. The token and the upgrade's signature are checked before the upgrade; the call then runs in the host until it ends. |
+| `POST {pattern}/{carrier}/{path}` | Each of the carrier's `ExtraWebhookPaths`, such as Twilio's `status` callback. |
+
+**WebSockets.** Call `app.UseWebSockets()` before `MapCarrierCalls`. Without the middleware, a media request is not a WebSocket upgrade, and the route answers it with a 400 `invalid_request` problem.
+
+**Refusals.** A bad signature or token gets 403 with an empty body. A webhook that is not an `application/x-www-form-urlencoded` body of at most 64 KB, or not a valid form for the carrier, gets a 400 `invalid_request` problem. [Carrier Security](/guides/carrier-security) explains each check.
+
+**OpenAPI.** The routes carry the tag `CarrierCalls` and are excluded from API descriptions, so they never appear in the OpenAPI document. Carriers call them, not generated clients, and the served document still equals the committed signaling contract.
+
+**The public URL.** Carriers sign the URL they call. Behind a tunnel or a TLS-terminating proxy, set `PublicBaseUrl`. Without it, the URL is rebuilt from the request's scheme, host, path base, path, and raw query, which matches only when `UseForwardedHeaders` restores the forwarded scheme and host from proxies you trust. See [The Public URL](/guides/carrier-security#the-public-url).
+
+**Lifetime.** This overload builds a `CarrierCallEndpoint` and owns it. When the application stops, it disposes the endpoint, which ends its calls with `HostStopped`, then disposes every carrier that is disposable, such as `TwilioCarrier` and its HTTP client. To own the endpoint yourself, create a `CarrierCallEndpoint` and map it with `app.MapCarrierCalls(endpoint, "/phone")`; then you dispose it and its carriers.
+
+**Route conventions.** `MapCarrierCalls` returns the `RouteGroupBuilder` it created, like `MapWebRtcAudioCalls`. Do not add `RequireAuthorization` to it: a carrier cannot authenticate as your users, and the signatures are what authorizes its requests.
+
+[CarrierCallEndpoint](/reference/carrier-call-endpoint#mapcarriercalls) lists both overloads and every setting on the builder.
+
 ## Options
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `pattern` on `MapWebRtcAudioCalls` | `string` | `"/offer"` | The path the three routes share. Set the client's `endpoint` to match. |
 | `documentName` on `AddWebRtcAudioCallOpenApi` | `string` | `"hpd-realtime-media-v2"` | The OpenAPI document name; `MapOpenApi` serves it at `/openapi/{documentName}.json`. |
+| `pattern` on `MapCarrierCalls` | `string` | `"/phone"` on the overload that takes an endpoint; required on the one that takes a host | The path under which each carrier's routes are mapped. The carrier's webhook URL is the public URL plus `{pattern}/{carrier}`. |
 
 ## Pitfalls
 
@@ -232,11 +300,12 @@ The client's `dist` folder is plain ES modules. Serve it with `UseStaticFiles` a
 - **An endpoint per request.** A new `WebRtcAudioCallEndpoint` knows no calls, so every `PATCH` gets `unknown_call`. Create it and its host once.
 - **Handler exceptions you never see.** Without `HandlerFailed`, a throwing handler is reported only through `Trace.TraceError`. Wire it to `app.Logger` as shown in [Host The Calls](#host-the-calls).
 - **A rewritten path.** A reverse proxy that changes the path must leave `POST`, `PATCH`, and `DELETE` on the same one; the client sends all three to its single `endpoint`.
+- **No WebSocket middleware.** Without `app.UseWebSockets()`, every phone call fails at the media socket with a 400 problem after its webhook succeeded.
 - **A proxy that drops `DELETE`.** A proxy or firewall that refuses `DELETE` makes every hang-up fail. The browser client still closes the call on the page, reporting a refusal on its `error` event, and the server's call then ends when ICE consent expires.
 
 ## Next
 
 - [Signaling API](/reference/signaling-api): the requests and refusals these routes serve.
 - [Securing](/concepts/securing): what HTTPS protects and what DTLS-SRTP protects.
-- [Multiple Endpoints](/guides/multiple-endpoints): several mappings with different options.
-- [Other Web Frameworks](/guides/other-web-frameworks): the same endpoint without ASP.NET Core.
+- [Answer A Phone Call](/getting-started/answer-a-phone-call): `MapCarrierCalls` with Twilio, end to end.
+- [Other Web Frameworks](/guides/other-web-frameworks): the same endpoints without ASP.NET Core.

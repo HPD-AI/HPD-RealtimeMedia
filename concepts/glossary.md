@@ -1,14 +1,20 @@
 # Glossary
 
-Every term these docs use, defined once: what it means in WebRTC generally, then how HPD-RealtimeMedia uses it. Use it as a lookup while reading any other page.
+Every term these docs use, defined once: what it means in WebRTC or telephony generally, then how HPD-RealtimeMedia uses it. Use it as a lookup while reading any other page.
 
 **Answer**: The session description that replies to an offer and settles what the call uses. `WebRtcAudioCall.AnswerAsync` writes one, and `WebRtcAudioCallEndpoint` returns it as the `sdp` of a `POST /offer` response. See [Signaling](/concepts/signaling#what-the-answer-contains).
 
-**AudioCall**: One audio call of any kind, the type your handler receives. It carries PCM frames on `InboundAudio` and `OutboundAudio`, reports `State`, `Failure`, `End`, and a `Statistics` snapshot, and ends with `HangUpAsync` or disposal. `WebRtcAudioCall` is the WebRTC kind. See [AudioCall](/reference/audio-call).
+**AudioCall**: One audio call of any kind, the type your handler receives. It carries PCM frames on `InboundAudio` and `OutboundAudio`, reports `State`, `Failure`, `End`, and a `Statistics` snapshot, and ends with `HangUpAsync` or disposal. `WebRtcAudioCall` is the WebRTC kind and `CarrierAudioCall` the phone kind. See [AudioCall](/reference/audio-call).
 
 **AudioCallHost**: The object that runs your handler once per call, whatever signaling admitted the call. It ends a call when its handler returns, reports a handler that throws through `AudioCallHostOptions.HandlerFailed`, and limits concurrent calls with `MaxCalls`. Several endpoints can share one host. See [AudioCallHost](/reference/audio-call-host).
 
+**Bridge**: Two calls connected so each party hears the other. `AudioBridge` forwards each call's inbound audio to the other's outbound audio, converting rate and channels, and ends both calls together. See [Bridge Calls](/guides/bridge-calls).
+
 **Candidate**: An address and port at which a peer may be reachable, exchanged in SDP or trickled later. ICE tests pairs of local and remote candidates to find one that works. See [Connecting](/concepts/connecting).
+
+**Carrier**: A telephone company or service, such as Twilio, that connects calls on the phone network and hands their audio to your server. A provider package, such as `HPD-Audio.Carriers.Twilio`, implements one as a `Carrier`. See [CarrierCallEndpoint](/reference/carrier-call-endpoint#carrier).
+
+**Carrier call**: A phone call whose audio a carrier sends over a WebSocket, a `CarrierAudioCall`. It is connected when it reaches your handler, gives G.711 audio decoded to PCM at 8 kHz unless its options set another rate, and receives the caller's DTMF. See [Answer A Phone Call](/getting-started/answer-a-phone-call).
 
 **Codec**: The encoder and decoder that turn PCM audio into compressed packets and back. A call negotiates one from `WebRtcAudioCallOptions.Codecs`, in your order. The defaults are Opus, then PCMU; where libopus does not load, calls offer and accept PCMU alone. See [Codecs](/guides/codecs).
 
@@ -18,7 +24,7 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **DTLS role**: Which side of the DTLS handshake is the client and which the server, chosen by `a=setup` in the SDP. When HPD answers a browser's `actpass` it answers `active` and is the client; when HPD offers and the peer answers `active`, HPD is the server.
 
-**DTMF**: The telephone keypad tones, sent in RTP as RFC 4733 telephone events or by a carrier's own signaling. Every `AudioCall` has `ReadDtmfAsync`, `CanSendDtmf`, and `SendDtmfAsync`; no call kind in these packages receives or sends digits, and `WebRtcAudioCall.CanSendDtmf` is false. See [AudioCall](/reference/audio-call#readdtmfasync).
+**DTMF**: The telephone keypad tones, sent in RTP as RFC 4733 telephone events or by a carrier's own signaling. Every `AudioCall` has `ReadDtmfAsync`, `CanSendDtmf`, and `SendDtmfAsync`. A `CarrierAudioCall` receives the caller's digits from the carrier's media stream, as `DtmfSource.Carrier`; no call kind in these packages sends digits, and `CanSendDtmf` is false on every one. See [AudioCall](/reference/audio-call#readdtmfasync).
 
 **End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string. Once the peer's candidates have ended and every candidate pair has failed, a call fails with `ice_failed` at once instead of after 16 seconds.
 
@@ -45,6 +51,8 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 **Loss concealment**: Audio a decoder makes up for a lost packet so the listener hears no gap. With a jitter buffer, Opus uses its own concealment or in-band FEC, and G.711 and L16 use `PcmLossConcealer`. Concealed frames carry `RecoveryKind` `PacketLossConcealment`. See [Codecs](/guides/codecs#loss-recovery-in-the-decoders).
 
 **mDNS candidate**: A host candidate whose address is hidden behind a random `.local` name, as Chrome signals its host candidates. HPD does not resolve these names and ignores such candidates; it learns the browser's address from its connectivity checks instead.
+
+**Media stream**: A carrier's WebSocket that carries one call's audio, key presses, and control messages, such as Twilio Media Streams. The carrier opens it to the stream URL your webhook answered with. See [How A Call Works](/concepts/how-a-call-works#phone-calls).
 
 **NAT**: Network address translation, which lets devices with private addresses share a public one and blocks unsolicited inbound traffic. It is why a call may need `AdvertisedAddress`, a `stun:` entry, or TURN. See [Network Scenarios](/guides/network-scenarios).
 
@@ -82,11 +90,17 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **SRTP profile**: The cipher and authentication suite SRTP uses, agreed during the DTLS handshake. `WebRtcAudioCallOptions.SrtpProfiles` lists the ones HPD accepts, `AeadAes128Gcm` then `Aes128CmHmacSha1_80` by default, and the DTLS server picks among them.
 
+**Stream token**: The single-use token in a media stream's URL path, which binds the stream to the call its webhook announced. It expires after `TokenLifetime`, 60 seconds by default. See [Carrier Security](/guides/carrier-security#stream-tokens).
+
 **STUN**: Session Traversal Utilities for NAT, the message format of ICE connectivity checks and of servers that tell a peer its public address. HPD uses STUN for its checks and consent, and asks each `stun:` server in `IceServers` for the call's server-reflexive address.
 
 **Trickle**: Sending candidates after the description, as they are gathered (RFC 8838). HPD accepts trickled remote candidates through `AddRemoteCandidateAsync` or `PATCH /offer`, but never trickles its own: its descriptions already carry every local candidate.
 
 **TURN**: Traversal Using Relays around NAT (RFC 8656), a server that relays traffic when the peers cannot reach each other directly. HPD's TURN client uses long-term credentials over UDP; `turns:` and TURN over TCP or TLS are not supported. See [TURN And Relay](/guides/turn-and-relay).
+
+**TwiML**: Twilio's XML for telling a call what to do. `TwilioCarrier` answers a webhook with TwiML that connects the call to a media stream, or rejects it. See [TwilioCarrier](/reference/twilio-carrier#connect-and-reject).
+
+**Webhook**: An HTTP request a service sends to your server when something happens. A carrier posts one when a call comes in, signed so your server can check it came from the carrier. See [Carrier Security](/guides/carrier-security#webhook-signatures).
 
 **WebRtcAudioCall**: One WebRTC audio call in HPD-RealtimeMedia: ICE, offer and answer, DTLS-SRTP, RTP, RTCP, and the codecs, with PCM frames on `InboundAudio` and `OutboundAudio`. Create it with `AnswerAsync` or `OfferAsync`, or let `WebRtcAudioCallEndpoint` create it and admit it to an `AudioCallHost`. See [How A Call Works](/concepts/how-a-call-works).
 

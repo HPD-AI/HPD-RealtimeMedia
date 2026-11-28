@@ -1,10 +1,11 @@
 # Compatibility
 
-What HPD-RealtimeMedia has been verified against: browsers, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
+What HPD-RealtimeMedia has been verified against: browsers, carriers, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
 
 | Area | Verified | Not verified |
 | --- | --- | --- |
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
+| Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -43,6 +44,29 @@ Not verified in Chrome:
 - A `Ports` range. It was tested with loopback calls between two servers.
 
 No other browser has been run against HPD-RealtimeMedia.
+
+## Carriers
+
+`HPD-Audio.Carriers.Twilio` is built from Twilio's documented wire formats and the request-validation tests of Twilio's own SDK. The test suite runs it against a fake Twilio: an in-process peer that speaks Media Streams over a loopback WebSocket, plays out what it receives in real time, echoes marks, drops its buffer on a clear, and records REST requests. The package's tests also run 63 Twilio conformance fixtures: media-stream messages in each direction, webhook and media-socket signatures, and TwiML answers.
+
+| Area | What ran against the fake | Result |
+| --- | --- | --- |
+| Webhook signatures | Twilio's SDK test vectors for HMAC-SHA1, port variants, and HMAC-SHA256, plus a `wss` upgrade with no parameters | Passed |
+| Webhooks through `MapCarrierCalls` | TwiML with a `wss` stream URL; 403 with an empty body for a missing or bad signature; `PublicBaseUrl`, and forwarded headers with `UseForwardedHeaders`; the busy reject at `MaxCalls` | Passed |
+| Stream tokens | Expired, reused, tampered, and other-carrier tokens refused with 403 and no upgrade; a stream for another call closed with 1008 and nothing admitted | Passed |
+| Audio | A tone each way at level, outbound as 160-byte µ-law frames 20 ms apart, a 16 kHz `SampleRate`, stalls and bursts with and without paced playout, timestamp gaps concealed | Passed |
+| Control | Every DTMF key received as `Carrier` digits, clear reaching the fake before any more media, flush completing on a mark echo | Passed |
+| Hanging up | Twilio's stop ends the call as `RemoteHungUp` with no REST request; a dropped socket and a local hang-up each make one REST hang-up | Passed |
+| REST | Hang-up and dialing requests, with authentication, retries, and errors, against a fake HTTP handler | Passed |
+| Bridging | A 48 kHz stereo and an 8 kHz mono leg in both directions, the latency guard, DTMF, and hang-up together, with fake calls | Passed |
+
+A real Twilio call is not verified. The test suite has tests that place real calls through a Twilio account; they are skipped unless the account's credentials, numbers, and a tunnel are configured. Three details in particular rest on Twilio's documentation, not on a real call:
+
+- whether Twilio signs the media socket's upgrade, which `MediaSocketSignature = Required` expects;
+- whether Twilio echoes marks after a clear;
+- what Twilio's media timestamps count, which timestamp-gap concealment relies on.
+
+No other carrier has a provider package.
 
 ## TURN Servers
 
@@ -109,4 +133,4 @@ On any other platform the defaults offer PCMU alone. See [Native libopus](/refer
 - [Native AOT](/guides/native-aot): publishing, and the AOT results in detail.
 - [TURN And Relay](/guides/turn-and-relay): running coturn and relay-only calls.
 - [Native libopus](/reference/native-libopus): the bundled builds and how they are found.
-- [Packages](/reference/): target frameworks and dependencies.
+- [Carrier Security](/guides/carrier-security#media-socket-signatures): what to change if Twilio does not sign the upgrade.

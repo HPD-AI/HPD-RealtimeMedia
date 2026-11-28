@@ -66,7 +66,7 @@ These are absent from the code, though a reader might expect them:
 | Video | No video codecs or packetization. A call rejects `video` sections. |
 | Simulcast | No `rid` or simulcast support. |
 | RTCP BYE and APP | No reader or writer. The call sends no BYE when it ends. |
-| DTMF (`telephone-event`, RFC 4733) | Not implemented on the wire. `AudioCall` has the DTMF model (`ReadDtmfAsync`, `SendDtmfAsync`, `DtmfDigit`), but no call kind in these packages receives or sends digits: `WebRtcAudioCall.CanSendDtmf` is false. |
+| DTMF (`telephone-event`, RFC 4733) | Not implemented on the wire. `AudioCall` has the DTMF model (`ReadDtmfAsync`, `SendDtmfAsync`, `DtmfDigit`). Only `CarrierAudioCall` receives digits, from the carrier's media-stream events; no call kind sends them, and `CanSendDtmf` is false on `WebRtcAudioCall` and `CarrierAudioCall`. |
 | DTLS 1.3 | DTLS 1.2 only. |
 | AES-256 SRTP profiles | Only the three profiles in the table above. |
 | STUN SHA-256 message integrity | HMAC-SHA1 only. |

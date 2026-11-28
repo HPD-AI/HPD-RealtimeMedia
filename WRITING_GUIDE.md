@@ -139,15 +139,37 @@ One sentence on what is listed.
   the unpaced case. A raw `RtpAudioSession` is unpaced unless `Pacing` is set.
 - Say the inbound sink runs on "the call's media loop" (the receive loop, or the playout loop with
   `JitterBuffer`), not "the receive loop" alone.
-- Do not promise DTMF on any call kind. No call kind in these packages publishes or sends digits;
-  `WebRtcAudioCall.CanSendDtmf` is false. No roadmap wording.
+- DTMF: only `CarrierAudioCall` receives digits (from the carrier's media stream, `DtmfSource.Carrier`,
+  `StartedAt` at receipt, no `Duration`). No call kind sends digits: `CanSendDtmf` is false on
+  `WebRtcAudioCall` and `CarrierAudioCall`. Never promise sending. No roadmap wording.
 - `ResamplingAudioSink` needs the target's channel count; the resampler changes rate, not
   channels. A sample that resamples into an Opus call's `OutboundAudio` (2 channels) must make
   stereo input. Use `outputFrameDuration: TimeSpan.FromMilliseconds(20)` when input chunks are not
   20 ms. Never call its `CompleteAsync` on a call's `OutboundAudio` mid-call: it completes the call's
   sink.
-- `HPD-Audio.Resampling` is not referenced by `HPD-RealtimeMedia`; samples that use it say
-  `dotnet add package HPD-Audio.Resampling`.
+- `HPD-Audio.Resampling` arrives through `HPD-RealtimeMedia` (via `HPD-Audio.Bridging`) and through
+  `HPD-Audio.Carriers` (so through `HPD-RealtimeMedia.AspNetCore`). Never write that nothing references
+  it. Only a project with neither adds it with `dotnet add package HPD-Audio.Resampling`.
+- Phone calls: host them in the same `AudioCallHost` (`calls`). In ASP.NET Core, call
+  `app.UseWebSockets()` before `app.MapCarrierCalls(calls, "/phone", carriers => { carriers.PublicBaseUrl
+  = ...; carriers.AddTwilio(new() { AccountSid = ..., AuthToken = ... }); })`. `AddTwilio` is in the
+  namespace `HPD.Audio.Carriers`; `TwilioCarrierOptions` and the other Twilio types are in
+  `HPD.Audio.Carriers.Twilio`. Phone samples need `HPD-RealtimeMedia.AspNetCore` and
+  `HPD-Audio.Carriers.Twilio`, not `HPD-RealtimeMedia`.
+- `MapCarrierCalls` maps per carrier `POST {pattern}/{carrier}`, `GET {pattern}/{carrier}/media/{token}`,
+  and `POST {pattern}/{carrier}/{path}` per `ExtraWebhookPaths` (Twilio: `status`). The routes are
+  tagged `CarrierCalls` and excluded from the OpenAPI document. Never put `RequireAuthorization` on them.
+- A `CarrierAudioCall` is `Connected` when created; its `Id` is the carrier's call id (Twilio's
+  `CallSid`). Frames are PCM16 mono at 8000 Hz unless `CarrierAudioCallOptions.SampleRate` is set.
+  Cast the handler's call to `CarrierAudioCall` only for `Info` or `CarrierStatistics`.
+- `PublicBaseUrl` replaces only the scheme and host (a base path is prepended); the received path and
+  query stay. Signature and token failures are 403 with an empty body; non-form webhooks and
+  non-upgrade media requests are 400 `invalid_request` problems in ASP.NET Core.
+- Do not claim a real Twilio call was made. Say "a real Twilio call is not verified"; everything was
+  run against a fake Twilio in the test suite. Do not name the examples folder.
+- `AudioBridge` needs `InboundAudio` on both legs (no `InboundAudioSink`). A handler that runs a
+  bridge awaits `RunAsync` or `Completion`; returning hangs up its own leg. `StopAsync` hangs up
+  nobody.
 
 ## Verified facts
 
@@ -254,6 +276,33 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   empty or bad character (`ArgumentException`), tone outside 40 ms to 5 s, default 100 ms
   (`ArgumentOutOfRangeException`), `CanSendDtmf` false (`NotSupportedException`), not `Connected`
   (`AudioCallException` with `InvalidState`). `ReadDtmfAsync` readers hold 64 digits, drop oldest.
+- **Carrier calls** (code, tests, and a fake-Twilio smoke run of the `HttpListener` and ASP.NET Core
+  samples). Webhook: 404 unknown carrier, 400 not a valid form (a repeated key included), 403 empty
+  for a bad signature, busy reject at `MaxCalls`, then `Answer` (default connects, query fields become
+  stream parameters). The stream URL is `wss://{public host}{webhook path}/media/{token}` (`ws` for an
+  `http` base). Tokens: single use per process, `TokenLifetime` 60 s, bound to the call id, per-carrier
+  HMAC-SHA256 key from `TokenKey` (random 32 bytes per endpoint when empty; at least 32 bytes when set).
+  Start checks: same call id, `Matches` (account), else close 1008 (`CallMismatch`); no start in
+  `StartTimeout` (10 s) close 1008 (`NoStart`); host full at the socket close 1013 plus a REST hang-up.
+  `Rejected` reports `InvalidSignature`, `InvalidToken`, `InvalidMediaSignature`, `CallMismatch`,
+  `NoStart`, `Busy`, `Rejected`; 404 and 400 are not reported. `MapCarrierCalls` with a builder
+  disposes the endpoint, then disposable carriers, on `ApplicationStopping`. Twilio signatures:
+  HMAC-SHA1 with `AuthToken`, or with `X-Twilio-Webhooks-Signature-Settings` the header's algorithm
+  (`HMAC_SHA256` or `HMAC_SHA1`) keyed with `WebhookSharedKeySecret` (refused when unset); one port
+  variant tried; media upgrade signed over the `wss` URL with no parameters, `MediaSocketSignature`
+  `Required` by default. Twilio's stop ends a call as `RemoteHungUp` with no REST request; a dropped
+  socket or a local hang-up makes one REST hang-up (`Status=completed`, `canceled` for an unanswered
+  dialed call; 20404 counts as ended; one retry after 500 ms on 5xx or network failure). Defaults:
+  `FrameDuration` 20 ms, `PlayoutLead` 100 ms, `MaxQueuedDuration` 2 s, `MaxConcealedGap` 1 s,
+  `MaxMessageBytes` 65536, `InboundPlayout` null (playout defaults 60 / 20 / 300 ms). Marks every
+  second during output. Not verified with a real Twilio call: the upgrade signature, mark echoes
+  after a clear, and timestamp semantics.
+- **AudioBridge** (code and tests). `Start` validates, returns, then waits for both legs to connect,
+  clears both outbound queues, and forwards. Defaults: `Quality` `LowLatency`, `MaxQueuedLatency`
+  200 ms (above a carrier's 100 ms playout lead plus a frame), `Dtmf` `ForwardWhenSupported`, `HangUpTogether` true. Stereo to mono averages; mono to
+  stereo copies; output regrouped into 20 ms. The guard drops when the receiving leg's
+  `IClearableAudioSink.QueuedDuration` exceeds the limit; a carrier call's queue includes its estimate
+  of the carrier's buffer. Either leg ending sets `EndedBy` and hangs up the other with `HungUp`.
 - **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
   (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
   it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
@@ -264,11 +313,14 @@ from the code and tests. Use them as stated, and keep pages consistent with them
 Link to these and stay consistent with them. Read the ones your pages build on before writing.
 
 - Start Here: `getting-started/index`, `answer-a-browser-call` (the 25-line echo server with a
-  plain RTCPeerConnection page), `call-from-the-browser`, `work-with-audio`, `troubleshooting`.
+  plain RTCPeerConnection page), `call-from-the-browser`, `work-with-audio`, `answer-a-phone-call`
+  (the Twilio echo server with DTMF), `troubleshooting`.
 - Concepts: `how-a-call-works`, `signaling`, `connecting`, `securing`, `realtime-networking`,
   `audio-frames`, `glossary`.
 - Guides: `call-options` (the three option levels, and pacing), `place-a-call`, `restart-and-recovery`,
-  `failures-and-errors`, `multiple-endpoints` (one host, several front ends),
+  `failures-and-errors`, `multiple-endpoints` (one host, several front ends), `bridge-calls`
+  (phone to browser with `AudioBridge`), `outbound-phone-calls` (`DialAsync` and the status callback),
+  `carrier-security` (signatures, `PublicBaseUrl`, stream tokens, `TokenKey`),
   `network-scenarios`, `firewalls-and-ports`, `turn-and-relay`, `containers`, `native-aot`,
   `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout),
   `resample-audio` (voice agent and barge-in), `allocation-free-audio`, `aspnet-core`, `other-web-frameworks`,
@@ -277,10 +329,11 @@ Link to these and stay consistent with them. Read the ones your pages build on b
 - Clients: `clients/index`, `clients/typescript/index`, `clients/generate-a-client`,
   `clients/pipecat`.
 - Reference: `index` (packages), `audio-call` (including DTMF), `audio-call-host`, `webrtc-audio-call`,
-  `webrtc-audio-call-endpoint`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
+  `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
+  `ICarrierProtocol`, and `MapCarrierCalls`), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 
@@ -294,7 +347,14 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 npm install @hpd/realtime-media-client
 ```
 
-Resampling is a separate package that nothing else references:
+Phone calls through Twilio add the provider package, which nothing else references:
+
+```bash
+dotnet add package HPD-Audio.Carriers.Twilio
+```
+
+Resampling arrives through `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore`; a project with
+neither adds it:
 
 ```bash
 dotnet add package HPD-Audio.Resampling
@@ -302,10 +362,12 @@ dotnet add package HPD-Audio.Resampling
 
 Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Calls`,
 `HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
-`HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
+`HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Audio.Carriers`, `HPD.Audio.Carriers.Twilio`,
+`HPD.Audio.Bridging`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
 `HPD.Media.Transport`, `HPD.Media.Sdp`.
 
-Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome).
+Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome). For phone
+calls, a carrier account (Twilio) and a public HTTPS address.
 
 Opus: libopus 1.5.2 is bundled by `HPD-Audio.Codecs.Opus.Native` for `osx-arm64`, `osx-x64`,
 `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform calls with the defaults offer
@@ -332,6 +394,13 @@ Paths below are absolute. `FW` is
 | DTLS for calls | `RM/src/HPD-Media.Dtls.BouncyCastle/BouncyCastleDtlsSrtpHandshake.cs` (`ForCalls`) |
 | ASP.NET Core mapping, problem JSON, OpenAPI | `RM/src/HPD-RealtimeMedia.AspNetCore/*.cs` |
 | The signaling contract | `RM/contracts/hpd-realtime-media-v2.json` |
+| Carrier calls, the endpoint, tokens, the `Carrier` base | `RM/src/HPD-Audio.Carriers/` (`CarrierAudioCall.cs`, `CarrierCallEndpoint.cs`, `Carrier.cs`, `CarrierProtocol.cs`, `CarrierAudioCallOptions.cs`, `CarrierStreamToken.cs`) |
+| Twilio | `RM/src/HPD-Audio.Carriers.Twilio/` (`TwilioCarrier.cs`, `TwilioCarrierOptions.cs`, `TwilioProtocol.cs`, `TwilioSignature.cs`) |
+| Bridging | `RM/src/HPD-Audio.Bridging/AudioBridge.cs` |
+| Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierCallEndpointRouteBuilderExtensions.cs` |
+| Twilio conformance fixtures | `RM/contracts/conformance/carriers/twilio.json` |
+| Carrier and bridge behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Carriers.Tests/`, `.../HPD.Audio.Carriers.Twilio.Tests/`, `.../HPD.Audio.Bridging.Tests/`, `.../HPD.RealtimeMedia.AspNetCore.Tests/CarrierCallHttpTests.cs` |
+| Carrier design and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - telephony/T-S3-carrier-calls-design.md` |
 | Signaling examples (bodies, refusals) | `RM/contracts/conformance/signaling.json` |
 | Audio frames and formats | `RM/src/HPD-Audio.Primitives/` (grep `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`, `AudioReadResult`) |
 | Opus and libopus | `RM/src/HPD-Audio.Codecs.Opus/`, `RM/src/HPD-Audio.Codecs.Opus.Native/README.md`, `.../pack/prepare-libopus.cs` |

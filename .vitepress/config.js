@@ -11,6 +11,7 @@ const plan = [
     ['Answer A Browser Call', 'getting-started/answer-a-browser-call'],
     ['Call From The Browser', 'getting-started/call-from-the-browser'],
     ['Work With Audio', 'getting-started/work-with-audio'],
+    ['Answer A Phone Call', 'getting-started/answer-a-phone-call'],
     ['Troubleshooting', 'getting-started/troubleshooting']
   ]],
   ['Concepts', [
@@ -28,6 +29,11 @@ const plan = [
     ['Restart And Recovery', 'guides/restart-and-recovery'],
     ['Failures And Errors', 'guides/failures-and-errors'],
     ['Multiple Endpoints', 'guides/multiple-endpoints']
+  ]],
+  ['Phone Calls', [
+    ['Bridge Calls', 'guides/bridge-calls'],
+    ['Outbound Phone Calls', 'guides/outbound-phone-calls'],
+    ['Carrier Security', 'guides/carrier-security']
   ]],
   ['Networks And Deployment', [
     ['Network Scenarios', 'guides/network-scenarios'],
@@ -67,6 +73,10 @@ const plan = [
     ['AudioCallHost', 'reference/audio-call-host'],
     ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
     ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
+    ['CarrierAudioCall', 'reference/carrier-audio-call'],
+    ['CarrierCallEndpoint', 'reference/carrier-call-endpoint'],
+    ['TwilioCarrier', 'reference/twilio-carrier'],
+    ['AudioBridge', 'reference/audio-bridge'],
     ['Audio Resampling', 'reference/audio-resampling'],
     ['Failure Reasons', 'reference/failure-reasons'],
     ['Signaling API', 'reference/signaling-api'],
@@ -77,6 +87,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Carrier Calls', 'changelog/2026-11-28-carrier-calls'],
     ['Media Foundations', 'changelog/2026-11-28-media-foundations'],
     ['Hang-Up And Network Fixes', 'changelog/2026-11-28-hang-up-and-network-fixes'],
     ['One Call Model', 'changelog/2026-11-27-call-model']

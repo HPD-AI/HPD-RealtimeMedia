@@ -8,7 +8,7 @@ Every public member of `AudioCallHost`, the `AudioCallHandler` it runs, and `Aud
 | `AudioCallHandler` | delegate | `HPD.Audio.Calls` | Handles one call. |
 | `AudioCallHostOptions` | class | `HPD.Audio.Calls` | The call limit and the handler failure report. |
 
-All three are in the `HPD-Audio.Calls` package. A signaling front end, such as [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint), creates calls and admits them into a host. Several front ends can share one host; see [Multiple Endpoints](/guides/multiple-endpoints).
+All three are in the `HPD-Audio.Calls` package. A signaling front end, such as [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) or [`CarrierCallEndpoint`](/reference/carrier-call-endpoint), creates calls and admits them into a host. Several front ends can share one host; see [Multiple Endpoints](/guides/multiple-endpoints).
 
 ```csharp
 using HPD.Audio.Calls;
@@ -43,7 +43,7 @@ app.Run();
 public delegate Task AudioCallHandler(AudioCall call, CancellationToken cancellationToken);
 ```
 
-Handles one call. The host starts it on the thread pool right after the call is admitted, before the call connects, so a handler usually begins with `WaitForConnectedAsync`. `call` is typed [`AudioCall`](/reference/audio-call); cast it to `WebRtcAudioCall` or `RtpAudioCall` only for members of that kind.
+Handles one call. The host starts it on the thread pool right after the call is admitted, before the call connects, so a handler usually begins with `WaitForConnectedAsync`. `call` is typed [`AudioCall`](/reference/audio-call); cast it to `WebRtcAudioCall`, `RtpAudioCall`, or `CarrierAudioCall` only for members of that kind. A `CarrierAudioCall` is connected before its handler starts, so `WaitForConnectedAsync` completes at once.
 
 The call ends when the handler returns or throws. `cancellationToken` is canceled when the call ends first: it failed, the peer hung up, or the host or endpoint stopped. Pass it to waits such as `WaitForConnectedAsync(ct)` and `WaitForEndAsync(ct)`. Do not pass it to `InboundAudio.ReadAsync` in a loop that relies on `HasFrame` being false at the end: the token is canceled before the inbound audio completes, so the read throws `OperationCanceledException` instead.
 
@@ -59,7 +59,7 @@ public sealed class AudioCallHostOptions
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `MaxCalls` | `int?` | null (no limit) | How many calls may run at once. A call beyond it is refused with `busy` before it is created. Must be positive. `1` runs one call at a time. |
+| `MaxCalls` | `int?` | null (no limit) | How many calls may run at once. A call beyond it is refused with `busy` before it is created; a phone call gets the carrier's busy reject. Must be positive. `1` runs one call at a time. |
 | `HandlerFailed` | `Action<AudioCall, Exception>?` | null: `Trace.TraceError` | Called when a handler throws before its call ended. The call then ends with `HandlerFaulted`. |
 
 ### Handler Exceptions
@@ -78,6 +78,7 @@ public sealed class AudioCallHost : IAsyncDisposable
 | --- | --- | --- |
 | `AudioCallHost(handler, options)` | constructor | Creates a host that runs `handler` for each call. |
 | `ActiveCalls` | property | The number of calls in progress. |
+| `MaxCalls` | property | How many calls may run at once, or null for no limit. |
 | `TryGetCall` | method | Gets a running call by id. |
 | `AdmitAsync` | method | Creates a call and runs the handler for it. |
 | `EndAsync` | method | Ends a call and waits until the host has removed it. |
@@ -103,6 +104,14 @@ public int ActiveCalls { get; }
 
 The number of calls in progress, across every front end that admits into this host.
 
+### MaxCalls
+
+```csharp
+public int? MaxCalls { get; }
+```
+
+How many calls may run at once: `AudioCallHostOptions.MaxCalls`, or null for no limit. A front end compares it with `ActiveCalls` to refuse a call before it sets anything up. `CarrierCallEndpoint` does this when a webhook arrives: at the limit, it answers with the carrier's busy reject, so the caller hears a busy signal and no media socket is opened. `AdmitAsync` still checks the limit itself. A call that passes the webhook check and finds the host full when its media stream starts is refused there: the endpoint closes the socket with 1013 and ends the call through the carrier.
+
 ### TryGetCall
 
 ```csharp
@@ -123,7 +132,7 @@ public async Task<TCall> AdmitAsync<TCall>(
 
 Creates a call with `create` and starts the handler for it. Admissions run one at a time. The host checks capacity before `create` runs, so a refused call never binds a socket or gathers candidates. `create` must create a call whose `Id` is `id`.
 
-This is the method a signaling front end calls. `WebRtcAudioCallEndpoint` admits each new offer with `WebRtcAudioCall.AnswerAsync(sdp, options, id, ct)`. A front end of your own, for signaling the endpoint does not speak, does the same:
+This is the method a signaling front end calls. `WebRtcAudioCallEndpoint` admits each new offer with `WebRtcAudioCall.AnswerAsync(sdp, options, id, ct)`, and `CarrierCallEndpoint` admits each media stream with `CarrierAudioCall.Start`, using the carrier's call id. A front end of your own, for signaling the endpoint does not speak, does the same:
 
 ```csharp
 string id = WebRtcAudioCall.NewId();
@@ -165,6 +174,6 @@ Stops admitting calls, then ends every running call with `HostStopped` and waits
 ## Related
 
 - [AudioCall](/reference/audio-call): the call every handler receives.
-- [WebRtcAudioCallEndpoint](/reference/webrtc-audio-call-endpoint): the WebRTC signaling front end.
+- [WebRtcAudioCallEndpoint](/reference/webrtc-audio-call-endpoint) and [CarrierCallEndpoint](/reference/carrier-call-endpoint): the WebRTC and phone front ends.
 - [Multiple Endpoints](/guides/multiple-endpoints): one host behind several front ends.
 - [Failures And Errors](/guides/failures-and-errors): handling failures inside a handler.

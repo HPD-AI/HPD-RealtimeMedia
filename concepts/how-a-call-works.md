@@ -1,6 +1,6 @@
 # How A Call Works
 
-This page follows one call from the browser's offer to the first audio frame, and names the layer and package behind each step. It is for anyone who wants the whole picture before reading the chapters on each layer.
+This page follows one call from the browser's offer to the first audio frame, names the layer and package behind each step, and shows how a phone call from a carrier reaches the same handler. It is for anyone who wants the whole picture before reading the chapters on each layer.
 
 ## What Needs Solving
 
@@ -62,6 +62,33 @@ On the selected path, the two sides run a DTLS handshake. The roles follow `a=se
 
 With keys in place, the call is `Connected`. Encoded audio travels in RTP packets protected by SRTP. The call decodes them into 16-bit PCM frames on `InboundAudio`, and encodes the frames you write to `OutboundAudio`. RTCP shares the same path and sends a report every `RtcpInterval` on average (5 seconds), which gives `Statistics.RoundTripTime`. See [Realtime Networking](/concepts/realtime-networking) and [Audio Frames](/concepts/audio-frames).
 
+## Phone Calls
+
+A phone call is a second kind of call that reaches the same `AudioCallHost`. A carrier, such as Twilio, has already answered the call on the phone network and carries its audio over a WebSocket, so there is no SDP, ICE, DTLS, or RTP on your server's side. `CarrierCallEndpoint` turns the carrier's requests into a `CarrierAudioCall`:
+
+```text:no-line-numbers
+Carrier (Twilio)                            Server (HPD)
+----------------                            ------------
+caller dials your number
+POST /phone/twilio (signed form) -------->  check the signature, ask Answer,
+                                            mint a token for the CallSid
+                    <-------------------- 200 TwiML: stream to
+                                            wss://.../media/{token}
+GET .../media/{token} (WebSocket) ------->  check the token and signature
+start {callSid, accountSid} ------------->  check the call, admit a
+                                            CarrierAudioCall      [Connected]
+media (G.711, base64) both ways
+<========================================================================>
+                     decoded PCM frames -> InboundAudio
+                     OutboundAudio -> encoded, paced media
+dtmf ------------------------------------>  ReadDtmfAsync
+stop (caller hung up) ------------------->  call ends: RemoteHungUp [Closed]
+```
+
+The call is `Connected` from the start and never `Connecting` or `Disconnected`. It ends `Closed`: `RemoteHungUp` when the carrier stops the stream or the socket drops, `HungUp` when your handler returns or hangs up, which also ends the call through the carrier's REST API. Its frames are 16-bit PCM, mono, at 8000 Hz unless its options set another rate.
+
+Because both kinds are `AudioCall`s in one host, one handler can serve both, and `AudioBridge` can connect a phone call to a browser call. See [Answer A Phone Call](/getting-started/answer-a-phone-call) and [Bridge Calls](/guides/bridge-calls).
+
 ## The Call States
 
 `AudioCall.State` is an `AudioCallState`, named as the browser's `RTCPeerConnectionState` names its states.
@@ -97,7 +124,7 @@ These are the moves between them:
 | `End` | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or your code called `HangUpAsync` or disposed the call. |
-| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or replaced the call with `restart_pc: true`. |
+| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or replaced the call with `restart_pc: true`; or a carrier stopped a phone call's stream or its socket closed. |
 | `Failed` | The call failed; `Failure` says why. |
 | `HandlerFaulted` | The handler threw before the call ended. The host reports the exception through `AudioCallHostOptions.HandlerFailed`, which by default writes it with `Trace.TraceError`. |
 | `HostStopped` | The host or the endpoint that admitted the call was disposed. |
@@ -106,12 +133,15 @@ These are the moves between them:
 
 ## The Layers And Their Packages
 
-Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring the rest.
+Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring the rest, except a carrier's provider package, such as `HPD-Audio.Carriers.Twilio`.
 
 | Layer | Package | What it holds |
 | --- | --- | --- |
-| HTTP signaling | `HPD-RealtimeMedia.AspNetCore` | `MapWebRtcAudioCalls`, problem JSON, the OpenAPI contract |
-| Defaults | `HPD-RealtimeMedia` | `RealtimeMediaDefaults`; references BouncyCastle DTLS and Opus |
+| HTTP signaling | `HPD-RealtimeMedia.AspNetCore` | `MapWebRtcAudioCalls`, `MapCarrierCalls`, problem JSON, the OpenAPI contract |
+| Defaults | `HPD-RealtimeMedia` | `RealtimeMediaDefaults`; references BouncyCastle DTLS, Opus, and `HPD-Audio.Bridging` |
+| Phone calls | `HPD-Audio.Carriers` | `CarrierAudioCall`, `CarrierCallEndpoint`, the `Carrier` base for providers |
+| Twilio | `HPD-Audio.Carriers.Twilio` | `TwilioCarrier`, `TwilioProtocol` |
+| Bridging | `HPD-Audio.Bridging` | `AudioBridge`, which connects two calls of any kind |
 | WebRTC call and endpoint | `HPD-Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `DtlsSrtpKeying` |
 | RTP call and media session | `HPD-Audio.Rtp` | `RtpAudioCall`, `RtpAudioSession`, `RtpAudioCodec` |
 | Call model and host | `HPD-Audio.Calls` | `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure` |
@@ -124,6 +154,7 @@ Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.Asp
 | Datagrams | `HPD-Media.Transport` | Datagram paths and path states, DTLS and SRTP contracts |
 | Codecs | `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native` | Codec contracts, G.711, Opus, the bundled libopus |
 | Frames | `HPD-Audio.Primitives` | `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink` |
+| Resampling | `HPD-Audio.Resampling` | `AudioResampler` and its adapters |
 
 `HPD-Audio.WebRTC` does not reference a DTLS implementation. Reference it without `HPD-RealtimeMedia` to supply your own through `WebRtcAudioCallOptions.Dtls`. `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, and `HPD-Media.Rtp.Repair` are separate packages a call does not use. `HPD-Buffers` and `HPD-Media.Diagnostics` support the others. The [package map](/reference/) shows the whole graph.
 

@@ -10,7 +10,7 @@ Every public type and member of `HPD-Audio.Resampling`: the streaming resampler 
 | `ResamplingAudioSink` | sealed class | An `IClearableAudioSink` that resamples frames to its target's preferred rate. |
 | `ResamplingFrameViewSink` | sealed class | An `IAudioFrameViewSink` that resamples frame views and passes them to another view sink. |
 
-Everything is in the namespace `HPD.Audio.Resampling`. The package depends only on `HPD-Audio.Primitives`, sets the Native AOT and trim analyzers, and targets `net10.0` and `net11.0`. No other package references it:
+Everything is in the namespace `HPD.Audio.Resampling`. The package depends only on `HPD-Audio.Primitives`, sets the Native AOT and trim analyzers, and targets `net10.0` and `net11.0`. `HPD-Audio.Bridging` and `HPD-Audio.Carriers` reference it, so `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring it. A project with neither adds it:
 
 ```bash
 dotnet add package HPD-Audio.Resampling

@@ -4,9 +4,9 @@ This guide converts call audio between sample rates with `HPD-Audio.Resampling`:
 
 ## When To Use This
 
-A call's frames carry the negotiated codec's rate: 48000 Hz, 2 channels for Opus, and 8000 Hz, 1 channel for PCMU and PCMA (see [Audio Frames](/concepts/audio-frames)). Speech models rarely match. A recognizer may take 16 kHz and a synthesizer may produce 24 kHz. Resample at the boundary, and keep the rest of your code at the rate each side wants.
+A call's frames carry the negotiated codec's rate: 48000 Hz, 2 channels for Opus, and 8000 Hz, 1 channel for PCMU and PCMA (see [Audio Frames](/concepts/audio-frames)). Speech models rarely match. A recognizer may take 16 kHz and a synthesizer may produce 24 kHz. Resample at the boundary, and keep the rest of your code at the rate each side wants. To connect two calls to each other, use `AudioBridge`, which resamples and mixes channels for you; see [Bridge Calls](/guides/bridge-calls). A phone call can also resample at its own edge, through `CarrierAudioCallOptions.SampleRate`.
 
-The package is separate; nothing else references it:
+`HPD-RealtimeMedia` brings the package, through `HPD-Audio.Bridging`, and so does `HPD-Audio.Carriers`. A project with neither adds it:
 
 ```bash
 dotnet add package HPD-Audio.Resampling

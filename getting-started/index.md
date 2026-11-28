@@ -1,6 +1,6 @@
 # Getting Started
 
-This section is for .NET developers who want browser voice calls in their app. It says what HPD-RealtimeMedia is, what it needs, and the order to read the Start Here pages.
+This section is for .NET developers who want browser or phone voice calls in their app. It says what HPD-RealtimeMedia is, what it needs, and the order to read the Start Here pages.
 
 ## What HPD-RealtimeMedia Is
 
@@ -10,7 +10,9 @@ It has no native WebRTC library and needs no media server. Your ASP.NET Core app
 
 The stack covers what a browser call needs: SDP offer and answer, ICE with STUN and TURN, ICE restart, DTLS-SRTP, RTP and RTCP, and the Opus and G.711 codecs. Each layer below the call is a separate package you can use on its own. Everything is Native AOT-compatible.
 
-Your code sees one object per call, an `AudioCall`, passed to the handler you give an `AudioCallHost`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`.
+It also answers and places phone calls through a carrier such as Twilio, which carries the call's audio to your server over a WebSocket, and it connects any two calls with `AudioBridge`.
+
+Your code sees one object per call, an `AudioCall`, passed to the handler you give an `AudioCallHost`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`. Browser calls and phone calls reach the same handler.
 
 ## What You Need
 
@@ -19,8 +21,7 @@ Your code sees one object per call, an `AudioCall`, passed to the handler you gi
 
 ## What You Do Not Need
 
-- No account.
-- No API key.
+- No account or API key for browser calls. Phone calls need an account with a carrier, such as Twilio.
 - No media server or hosted WebRTC service.
 - No native WebRTC library. Opus comes from a libopus 1.5.2 build that the packages bundle for `osx-arm64`, `osx-x64`, `linux-x64`, `linux-arm64`, and `win-x64`. On any other platform the defaults fall back to PCMU.
 
@@ -29,7 +30,8 @@ Your code sees one object per call, an `AudioCall`, passed to the handler you gi
 | Package | Install | What it is for |
 | --- | --- | --- |
 | `HPD-RealtimeMedia` | `dotnet add package HPD-RealtimeMedia` | The call API with DTLS, Opus (bundled libopus), and G.711 wired in. `RealtimeMediaDefaults.WebRtc` gives ready-made call settings. |
-| `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST`, `PATCH`, and `DELETE /offer`, refusals as `application/problem+json` with a `reason`, and the OpenAPI document clients are generated from. |
+| `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST`, `PATCH`, and `DELETE /offer`, refusals as `application/problem+json` with a `reason`, the OpenAPI document clients are generated from, and carrier webhooks and media sockets for phone calls. |
+| `HPD-Audio.Carriers.Twilio` | `dotnet add package HPD-Audio.Carriers.Twilio` | Phone calls through Twilio. Only for phone calls. |
 | `@hpd/realtime-media-client` | `npm install @hpd/realtime-media-client` | The browser client. It keeps the call id, trickles late candidates, restarts ICE, hangs up on the server, opens the microphone, plays the remote audio, reads stats, and reports refusals as typed errors. |
 
 The server packages are all you need to answer a call. The browser client is optional: any page that speaks the signaling JSON can call the server, including one built on plain `RTCPeerConnection`.
@@ -39,9 +41,11 @@ The server packages are all you need to answer a call. The browser client is opt
 1. [Answer A Browser Call](/getting-started/answer-a-browser-call): a server of about 25 lines that answers a call from Chrome and echoes your voice back. Ten minutes.
 2. [Call From The Browser](/getting-started/call-from-the-browser): the same call from the browser client, with call states, the microphone, playback, and hanging up.
 3. [Work With Audio](/getting-started/work-with-audio): the PCM frames your code reads and writes, their format and timing, and sending your own audio.
-4. [Troubleshooting](/getting-started/troubleshooting): what to check when the browser asks for the microphone and nothing else happens, the call never connects, or it connects and stays silent.
+4. [Answer A Phone Call](/getting-started/answer-a-phone-call): a server of about 30 lines that answers calls to a Twilio number, echoes the caller, and reads the keys they press.
+5. [Troubleshooting](/getting-started/troubleshooting): what to check when the browser asks for the microphone and nothing else happens, the call never connects, it connects and stays silent, or a phone webhook gets 403.
 
 ## Next
 
 - [Answer A Browser Call](/getting-started/answer-a-browser-call): start here and have a working call in ten minutes.
+- [Answer A Phone Call](/getting-started/answer-a-phone-call): if your calls come from phones.
 - [How A Call Works](/concepts/how-a-call-works): the layers, packages, and call states on one page, if you want the picture first.

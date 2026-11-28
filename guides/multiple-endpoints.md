@@ -4,7 +4,7 @@ This guide shows how to run one `AudioCallHost` behind several signaling front e
 
 ## When To Use This
 
-An [`AudioCallHost`](/reference/audio-call-host) runs your handler for every call, whatever admitted it. A `WebRtcAudioCallEndpoint` is one front end: it answers offers with one `WebRtcAudioCallOptions` and admits each call into its host. Use several endpoints on one host when calls need different options, such as an SRTP policy, a codec list, or a relay-only network policy, but the same handler, the same call limit, and one count of running calls. Set `MaxCalls` on the host when only a fixed number of calls may run, such as one on a device with one speaker.
+An [`AudioCallHost`](/reference/audio-call-host) runs your handler for every call, whatever admitted it. A `WebRtcAudioCallEndpoint` is one front end: it answers offers with one `WebRtcAudioCallOptions` and admits each call into its host. Use several endpoints on one host when calls need different options, such as an SRTP policy, a codec list, or a relay-only network policy, but the same handler, the same call limit, and one count of running calls. Set `MaxCalls` on the host when only a fixed number of calls may run, such as one on a device with one speaker. A [`CarrierCallEndpoint`](/reference/carrier-call-endpoint), mapped with `MapCarrierCalls`, is another front end: phone calls admitted through it share the same handler, limit, and count; see [Bridge Calls](/guides/bridge-calls).
 
 ```text:no-line-numbers
 POST /offer       --> WebRtcAudioCallEndpoint (all SRTP profiles) --+
@@ -108,7 +108,7 @@ await using var desk = new AudioCallHost(
 await using var webrtc = new WebRtcAudioCallEndpoint(desk, RealtimeMediaDefaults.WebRtc);
 ```
 
-While a call is in progress, `HandleOfferAsync` refuses a new call with `busy`, before the call is created, and `MapWebRtcAudioCalls` returns 409. A call is in progress until its handler returns, until the client hangs up with `DELETE`, or until it fails or closes, whichever comes first. A connected call whose handler is still running holds the line. The limit counts the calls of every front end on the host.
+While a call is in progress, `HandleOfferAsync` refuses a new call with `busy`, before the call is created, and `MapWebRtcAudioCalls` returns 409. A call is in progress until its handler returns, until the client hangs up with `DELETE`, or until it fails or closes, whichever comes first. A connected call whose handler is still running holds the line. The limit counts the calls of every front end on the host. A phone call that arrives while the host is full gets the carrier's busy reject, and the caller hears a busy signal.
 
 Two offers are never `busy`:
 
