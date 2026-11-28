@@ -18,7 +18,8 @@ RTP carries the media and RTCP the reports, protected by SRTP and SRTCP.
 
 `WebRtcAudioCall` runs RTP and RTCP for one audio stream in each direction. Inside it, an
 [`RtpAudioSession`](/guides/rtp-audio-session) owns the path: one receive loop reads every
-datagram, and one send loop writes every packet. RTP and RTCP share the path (`a=rtcp-mux`,
+datagram, and one send loop writes every packet. A pacer spaces outbound packets, and an optional
+jitter buffer with its playout loop smooths inbound ones. RTP and RTCP share the path (`a=rtcp-mux`,
 RFC 5761); a received datagram whose payload type byte falls in 64 to 95 is RTCP, anything else is
 RTP.
 
@@ -28,9 +29,12 @@ Send path                                Receive path
 OutboundAudio.TryWrite(frame)            UDP datagram from the path
   | encode (Opus or G.711)                 | receive loop: RTP or RTCP?
   v                                        v
-RTP header: PT, seq+1, ts+frame,         SRTP unprotect (auth, replay)
-            SSRC                           | parse RTP header
-  | SRTP protect                           | map PT to codec, decode
+pacing queue: one frame duration apart   SRTP unprotect (auth, replay)
+  | (a frame on time goes at once)         | parse RTP header, map PT
+  v                                        v
+RTP header: PT, seq+1, ts+frame,         jitter buffer, when set; its
+            SSRC, marker                   | playout loop runs every 10 ms
+  | SRTP protect                           | decode
   v                                        v
 send queue (128 packets)                 PCM frame -> InboundAudio buffer
   | send loop                              |         or InboundAudioSink
@@ -54,7 +58,8 @@ Each RTP packet carries a header and one encoded frame. The header fields the ca
 | --- | --- |
 | Payload type | Names the codec, from the negotiated payload map. The call sends the first payload type in the answer. |
 | Sequence number | Starts at a random value and goes up by one per packet. |
-| Timestamp | Starts at a random value and goes up by each frame's duration in clock units: 48000 per second for Opus, 8000 for PCMU and PCMA. |
+| Timestamp | Starts at a random value and goes up by each frame's duration in clock units: 48000 per second for Opus, 8000 for PCMU and PCMA. After a pause in what you write, it skips the length of the pause. |
+| Marker | Set on the first packet after a pause of more than 30 ms, which starts a talkspurt (RFC 3551 section 4.1). |
 | SSRC | Identifies the stream. The call picks a random SSRC for what it sends. |
 
 The payload map comes from the audio section of the answer, so it holds the payload type numbers
@@ -63,13 +68,16 @@ extensions.
 
 ### Packetization
 
-Each frame you write to `OutboundAudio` becomes one RTP packet. `TryWrite` encodes the frame,
-writes the RTP header, protects the packet with SRTP, and queues it, all before it returns. Write
-20 ms frames (`SampleRate / 50` samples per channel), one per 20 ms; nothing paces the output for
-you. See [Audio Frames](/concepts/audio-frames).
+Each frame you write to `OutboundAudio` becomes one RTP packet; an L16 frame larger than
+1200 bytes becomes several (see [Codecs](/guides/codecs#l16)). `TryWrite` encodes the frame on your
+thread. The call then paces the packets: a frame written on time is stamped, protected with SRTP,
+and queued for sending before `TryWrite` returns, and frames written ahead of time wait in the
+pacing queue and leave one frame duration apart. A pacer that falls more than 60 ms behind moves
+its schedule up instead of sending a burst. Write 20 ms frames (`SampleRate / 50` samples per
+channel). See [Audio Frames](/concepts/audio-frames#outbound-audio).
 
 The send queue holds 128 packets. When it is full, the oldest queued packet is dropped to make
-room. `TryWrite` returning true means the packet was queued, not that it reached the peer.
+room. `TryWrite` returning true means the frame was accepted, not that it reached the peer.
 
 ### RTCP Reports
 
@@ -115,8 +123,9 @@ block about the audio the call sends, or null before one arrives:
 
 ### Packet Counts
 
-`Statistics.ReceivedPackets` counts RTP packets that decoded and were delivered as frames; the
-session calls it `ReceivedRtpPackets`. `Statistics.DroppedPackets` (the session's
+`Statistics.ReceivedPackets` counts RTP packets that decoded and were delivered as frames, or,
+with a jitter buffer, that passed their checks and were buffered on arrival; the session calls it
+`ReceivedRtpPackets`. `Statistics.DroppedPackets` (the session's
 `DroppedRtpPackets`) counts RTP packets the call threw away:
 
 - SRTP rejected them: authentication failed, or the packet was a duplicate or fell behind the
@@ -126,6 +135,8 @@ session calls it `ReceivedRtpPackets`. `Statistics.DroppedPackets` (the session'
   from the call's inbound format.
 - The decoder failed.
 - The inbound buffer was full, or `InboundAudioSink` returned false.
+- With a jitter buffer: the packet duplicated one already buffered, or arrived after its playout
+  time.
 
 The reception statistics the call reports to the peer count only packets in `Statistics.ReceivedPackets`.
 A packet dropped for a full buffer shows up as lost in the call's own reports.
@@ -197,8 +208,9 @@ static async Task LogNetworkAsync(AudioCall call, CancellationToken cancellation
 
 ## Loss, Reordering, And Jitter
 
-The call has no jitter buffer. Each packet is decoded the moment it arrives, and its frame goes to
-`InboundAudio` or `InboundAudioSink` at once:
+By default a call has no jitter buffer. Each packet is decoded the moment it arrives, and its frame
+goes to `InboundAudio` or `InboundAudioSink` at once. That gives the lowest latency, which suits a
+consumer such as speech recognition:
 
 - **Lost packets** leave a gap. The next packet decodes as usual; no frame stands in for the
   missing one.
@@ -208,9 +220,15 @@ The call has no jitter buffer. Each packet is decoded the moment it arrives, and
 - **Jitter** passes through: frames reach you with their packets' arrival timing.
   `AudioFrame.ObservedAt` records when each frame entered the `InboundAudio` buffer.
 
-The receive path does not run Opus packet loss concealment or in-band FEC recovery, so
-`RecoveryKind` on inbound frames is `AudioRecoveryKind.None`. If you need a steady playout clock,
-buffer the frames yourself.
+Without a jitter buffer, `RecoveryKind` on inbound frames is `AudioRecoveryKind.None`.
+
+With `JitterBuffer` set on the call options, packets are checked and buffered on arrival and a
+playout loop decodes them every 10 ms after an adaptive delay (60 ms at first, then between 20 and
+200 ms by default). Reordered packets play in order, and a lost packet is recovered from the next
+packet's Opus in-band FEC, or concealed by the decoder; those frames carry `RecoveryKind`
+`ForwardErrorCorrection` or `PacketLossConcealment`. Turn it on when the server plays the audio out
+in real time, such as a bridge to another call. See
+[Call Quality](/guides/call-quality#smooth-playout).
 
 On the send side, the Opus encoder adds in-band FEC data when the answer's `fmtp` for Opus carries
 `useinbandfec=1`, which `RtpAudioCodec.Opus` does. It plans for

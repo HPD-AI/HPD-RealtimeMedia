@@ -19,7 +19,7 @@ rule for what happens when the other falls behind.
 An `AudioCall` gives you two ends, both in `HPD.Audio.Primitives` types:
 
 - `InboundAudio`, an `IAudioSource` of decoded frames from the peer.
-- `OutboundAudio`, an `IAudioSink` that encodes and sends the frames you write.
+- `OutboundAudio`, an `IAudioSink` that encodes, paces, and sends the frames you write.
 
 Between them and the network sit the codec and RTP. See
 [Realtime Networking](/concepts/realtime-networking) for the packet side.
@@ -30,16 +30,19 @@ Between them and the network sit the codec and RTP. See
    RTP packet (SRTP)                      your code: TryWrite(frame)
         |                                      |
         v                                      v
-   decoder for the packet's codec         OutboundAudio
-        |  PCM16 view                          |  dropped before Connected
+   jitter buffer (when set)               OutboundAudio
+        |                                      |  dropped before Connected
         v                                      v
-   copy into a new frame  --or-->         encoder for the sending codec
-        |                  InboundAudioSink    |
+   decoder for the packet's codec         encoder for the sending codec
+        |  PCM16 view                          |
+        v                                      v
+   copy into a new frame  --or-->         pacing queue (when set):
+        |                  InboundAudioSink    |  one frame duration apart
         v                  (view, no copy)     v
-   InboundAudio buffer                    one RTP packet per frame
-   (InboundFrameCapacity)                      |
-        |                                      v
-        v                                 send queue -> UDP
+   InboundAudio buffer                    RTP packets -> send queue -> UDP
+   (InboundFrameCapacity)
+        |
+        v
    your code: ReadAsync()
 ```
 
@@ -54,7 +57,8 @@ An `AudioFrame` holds interleaved samples and their `AudioFormat`:
 | `SamplesPerChannel` | `int` | Samples per channel in this frame. |
 | `Duration` | `TimeSpan` | `SamplesPerChannel / SampleRate`. |
 | `ObservedAt` | `DateTimeOffset?` | On inbound frames, when the frame was copied into the buffer. |
-| `RecoveryKind` | `AudioRecoveryKind` | `None` on inbound frames: every packet is decoded as received. |
+| `RecoveryKind` | `AudioRecoveryKind` | `None` for a decoded packet. With a jitter buffer, `PacketLossConcealment` or `ForwardErrorCorrection` for audio made up for a lost packet. |
+| `Flags` | `AudioFrameFlags` | With a jitter buffer, `Discontinuity` on the first frame after the remote stream changed or restarted. |
 
 `SampleFormat` is always `AudioSampleFormat.Pcm16`: signed 16-bit little-endian PCM. The sample
 rate and channel count come from the first codec in the answer:
@@ -100,10 +104,15 @@ The receive loop decodes each packet into a view over the decoder's scratch buff
 copies the view into a new `AudioFrame` and adds it to a buffer of `InboundFrameCapacity` frames
 (default 50). The copy lets you keep the frame as long as you like.
 
+With a jitter buffer (`JitterBuffer` on the call options, off by default), the receive loop only
+checks and buffers each packet, and a playout loop decodes them every 10 ms, in order and on a
+steady clock. A lost packet becomes audio the decoder makes up instead of a gap. See
+[Call Quality](/guides/call-quality#smooth-playout).
+
 When the buffer is full, the newest frame is dropped and counted in `Statistics.DroppedPackets`. The call
 does not wait for you, so read without long pauses.
 
-`ReadAsync` resumes on a thread-pool thread, not on the receive loop. The buffer exists from the
+`ReadAsync` resumes on a thread-pool thread, not on the call's media loop. The buffer exists from the
 moment the call is created, and frames arrive once it connects.
 
 The call decodes one remote stream at a time. Packets from a codec whose sample rate or channel
@@ -115,21 +124,33 @@ count differs from the inbound format are dropped.
 call connects. Before then, `TryWrite` drops each frame and returns true. Await
 `WaitForConnectedAsync` before you start writing.
 
-Once connected, `TryWrite` encodes the frame, builds one RTP packet, protects it, and queues it
-before it returns. It never waits on the network:
+Once connected, `TryWrite` encodes the frame on your thread before it returns. A call paces what
+it sends (`RtpAudioCallOptions.Pacing`, on by default):
+
+- A frame written on time, with nothing queued ahead of it, is protected and sent at once.
+- Frames written ahead of time wait in a pacing queue and go out one frame duration apart. The
+  queue holds up to `MaxQueuedDuration` (2 s by default).
+- When the queue has been empty for more than 30 ms, the next frame starts a new talkspurt: its RTP
+  timestamp skips the pause and its marker bit is set.
 
 | `TryWrite` returns | When |
 | --- | --- |
-| `true` | The packet was queued, or the frame was dropped before `Connected`. |
-| `false` | The frame's format differs from `PreferredFormat`, its size is wrong for the codec, encoding failed, or the call is closed. |
+| `true` | The frame was sent or queued, or dropped before `Connected`. |
+| `false` | The pacing queue is full, the frame's format differs from `PreferredFormat`, its size is wrong for the codec, encoding failed, or the call is closed. |
 
-The send queue holds 128 packets and drops the oldest when full, so `TryWrite` does not report
-backpressure from the network. Pace your own writes: one 20 ms frame (`SampleRate / 50` samples
-per channel) every 20 ms. `WriteAsync` completes at once, and throws `InvalidOperationException`
-where `TryWrite` would return false.
+`WriteAsync` waits while the pacing queue is full and completes once the frame is queued, so a
+producer faster than real time, such as speech synthesis, can write with it in a loop. It throws
+`InvalidOperationException` for a frame the encoder refuses and once the call has ended.
+`FlushAsync` waits until the queue is sent. `AudioCall.ClearOutboundAudioAsync` drops what is still
+queued, for example when the listener interrupts. `OutboundAudio` is typed `IAudioSink` and also
+implements `IClearableAudioSink`, whose `QueuedDuration` reports how much audio is waiting.
 
-`TryWrite` takes a lock and encodes on your thread. The frame's buffer is free to reuse as soon as
-it returns.
+A call whose `Pacing` option is null sends each frame as it is written; then pace your own writes,
+one 20 ms frame (`SampleRate / 50` samples per channel) every 20 ms.
+
+Sent packets go through a send queue of 128 packets shared with RTCP, which drops the oldest when
+full; `TryWrite` does not report backpressure from the network. The frame's buffer is free to
+reuse as soon as `TryWrite` returns.
 
 ## The Direct Sink
 
@@ -137,7 +158,8 @@ it returns.
 skips the copy and the buffer: the sink's `TryWrite` receives each decoded frame as an
 `AudioFrameView`, and `InboundAudio` is null.
 
-- `TryWrite` runs on the receive loop. A slow sink holds up every packet behind it, RTCP included.
+- `TryWrite` runs on the call's media loop: the receive loop, or the playout loop with a jitter
+  buffer. A slow sink holds up every packet behind it, RTCP included.
 - `AudioFrameView` is a `ref struct` over the decoder's scratch buffer. It is valid only during
   `TryWrite`; copy anything you keep.
 - Returning false drops the frame and counts the packet in `Statistics.DroppedPackets`.

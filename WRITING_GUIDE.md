@@ -131,6 +131,23 @@ One sentence on what is listed.
 - A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
   the call does.
 - The signaling contract version is `2.1.0`, with 18 conformance fixtures.
+- Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
+  `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.
+  (`AudioSampleFormat.Pcm16`, the frame sample format, is a different, current name.)
+- Never write that `OutboundAudio.WriteAsync` throws on a full queue, that it completes at once,
+  or that a call sends each frame as written. Calls pace by default; say "with `Pacing` null" for
+  the unpaced case. A raw `RtpAudioSession` is unpaced unless `Pacing` is set.
+- Say the inbound sink runs on "the call's media loop" (the receive loop, or the playout loop with
+  `JitterBuffer`), not "the receive loop" alone.
+- Do not promise DTMF on any call kind. No call kind in these packages publishes or sends digits;
+  `WebRtcAudioCall.CanSendDtmf` is false. No roadmap wording.
+- `ResamplingAudioSink` needs the target's channel count; the resampler changes rate, not
+  channels. A sample that resamples into an Opus call's `OutboundAudio` (2 channels) must make
+  stereo input. Use `outputFrameDuration: TimeSpan.FromMilliseconds(20)` when input chunks are not
+  20 ms. Never call its `CompleteAsync` on a call's `OutboundAudio` mid-call: it completes the call's
+  sink.
+- `HPD-Audio.Resampling` is not referenced by `HPD-RealtimeMedia`; samples that use it say
+  `dotnet add package HPD-Audio.Resampling`.
 
 ## Verified facts
 
@@ -201,6 +218,42 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   it ends. `MaxCalls = 1` refuses a further new call with `busy` (409). Disposing an endpoint ends
   the calls it admitted with `HostStopped`; the host keeps running. Disposing the host ends every
   call with `HostStopped`.
+- **Pacing** (code and tests). `RtpAudioCallOptions.Pacing` is `new RtpPacingOptions()` (on), so
+  WebRTC calls are paced; `RtpAudioSessionOptions.Pacing` is null (off). A frame written on time
+  with nothing queued goes out at once; frames written ahead wait and go out one frame duration
+  apart; more than 60 ms behind, the schedule moves up instead of bursting. `MaxQueuedDuration`
+  (default 2 s, must be positive): beyond it `TryWrite` returns false and `WriteAsync` waits; one
+  frame always fits an empty queue. A queue empty for more than 30 ms makes the next packet a
+  talkspurt start (marker bit, timestamp skips the pause). `FlushAsync` waits until the queue is
+  sent; `ClearAsync` drops it and the next frame starts a talkspurt. `WriteAsync` throws
+  `InvalidOperationException` only for a frame the encoder refuses or after the call ended.
+  `AudioCall.OutboundAudio` is typed `IAudioSink` and implements `IClearableAudioSink`;
+  `RtpAudioSession.OutboundAudio` is typed `IClearableAudioSink`. A loopback burst of 50 frames
+  printed 980 ms queued and was sent after about 980 ms. Not verified in Chrome by these docs.
+- **Jitter buffer** (code and tests). `JitterBuffer` (`RtpJitterBufferOptions?`, in
+  `HPD.Media.Rtp`) is null (off) on both call and session options. Defaults: `MinDelay` 20 ms,
+  `MaxDelay` 200 ms, `InitialDelay` 60 ms, `Adaptive` true, `IdleTimeout` 500 ms; valid when
+  0 < Min <= Initial <= Max <= 1 s and IdleTimeout > 0. Validation runs in
+  `RtpAudioSession.StartAsync` (`ArgumentOutOfRangeException`); a `WebRtcAudioCall` turns that into
+  a connect failure with `DtlsFailed`. Playout loop every 10 ms. Lost packet: Opus FEC from the
+  next buffered packet when `useinbandfec=1` was negotiated, else decoder concealment, else silence;
+  gap (`Silence` step): decoder concealment (fades to silence), else silence. Frames carry
+  `RecoveryKind` `PacketLossConcealment`/`ForwardErrorCorrection`, and `AudioFrameFlags.Discontinuity`
+  after the remote stream changes or restarts (only with the jitter buffer). `ReceivedRtpPackets`
+  counts on arrival; duplicates and late packets add to `DroppedRtpPackets`.
+  `RtpAudioSession.JitterBufferStatistics` is null without a buffer.
+- **Resampler** (code, tests, and a probe run). Rates 8, 16, 24, 32, 44.1, 48 kHz; 1 or 2 channels;
+  20 ms in gives 20 ms out. `Latency` depends on quality and the lower rate: Standard 10.8 / 5.4 /
+  3.6 / 2.7 / 2.0 ms and LowLatency 2.3 / 1.1 / 0.8 / 0.6 / 0.4 ms for a lower rate of 8 / 16 / 24
+  / 32 / 44.1 kHz. A `Discontinuity` frame restarts the filter in every adapter.
+- **L16** (code and tests). `RtpAudioCodec.L16(sampleRate = 16000, channelCount = 1,
+  payloadType = null)`: PT 96, or static 10 (44.1 kHz stereo) / 11 (44.1 kHz mono). Frames over
+  1200 bytes split into equal packets (48 kHz 20 ms: 2 packets mono, 4 stereo). Not in
+  `RealtimeMediaDefaults.Codecs`. Static PTs 0, 8, 9, 10, 11 resolve without an rtpmap.
+- **DTMF** (code and tests). `SendDtmfAsync` checks, in order: null (`ArgumentNullException`),
+  empty or bad character (`ArgumentException`), tone outside 40 ms to 5 s, default 100 ms
+  (`ArgumentOutOfRangeException`), `CanSendDtmf` false (`NotSupportedException`), not `Connected`
+  (`AudioCallException` with `InvalidState`). `ReadDtmfAsync` readers hold 64 digits, drop oldest.
 - **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
   (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
   it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
@@ -214,20 +267,22 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   plain RTCPeerConnection page), `call-from-the-browser`, `work-with-audio`, `troubleshooting`.
 - Concepts: `how-a-call-works`, `signaling`, `connecting`, `securing`, `realtime-networking`,
   `audio-frames`, `glossary`.
-- Guides: `call-options` (the three option levels), `place-a-call`, `restart-and-recovery`,
+- Guides: `call-options` (the three option levels, and pacing), `place-a-call`, `restart-and-recovery`,
   `failures-and-errors`, `multiple-endpoints` (one host, several front ends),
   `network-scenarios`, `firewalls-and-ports`, `turn-and-relay`, `containers`, `native-aot`,
-  `codecs`, `call-quality`, `allocation-free-audio`, `aspnet-core`, `other-web-frameworks`,
+  `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout),
+  `resample-audio` (voice agent and barge-in), `allocation-free-audio`, `aspnet-core`, `other-web-frameworks`,
   `debugging-a-call`, `rtp-audio-session`, `ice-agent`, `sdp-negotiation`, `srtp`,
   `rtp-and-rtcp`.
 - Clients: `clients/index`, `clients/typescript/index`, `clients/generate-a-client`,
   `clients/pipecat`.
-- Reference: `index` (packages), `audio-call`, `audio-call-host`, `webrtc-audio-call`,
-  `webrtc-audio-call-endpoint`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
+- Reference: `index` (packages), `audio-call` (including DTMF), `audio-call-host`, `webrtc-audio-call`,
+  `webrtc-audio-call-endpoint`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-28-hang-up-and-network-fixes`,
-  `changelog/2026-11-27-call-model`. Only these pages describe change.
+- Changelog: `changelog/index`, `changelog/2026-11-28-media-foundations`,
+  `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
+  pages describe change.
 
 ## Install commands and package names
 
@@ -239,9 +294,16 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 npm install @hpd/realtime-media-client
 ```
 
+Resampling is a separate package that nothing else references:
+
+```bash
+dotnet add package HPD-Audio.Resampling
+```
+
 Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Calls`,
-`HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs.Opus`,
-`HPD.Media.WebRTC`, `HPD.Media.Transport`, `HPD.Media.Sdp`.
+`HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
+`HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
+`HPD.Media.Transport`, `HPD.Media.Sdp`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome).
 
@@ -274,8 +336,13 @@ Paths below are absolute. `FW` is
 | Audio frames and formats | `RM/src/HPD-Audio.Primitives/` (grep `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`, `AudioReadResult`) |
 | Opus and libopus | `RM/src/HPD-Audio.Codecs.Opus/`, `RM/src/HPD-Audio.Codecs.Opus.Native/README.md`, `.../pack/prepare-libopus.cs` |
 | G.711 | `RM/src/HPD-Audio.Codecs.G711/` |
+| L16, decoder capabilities, loss concealment | `RM/src/HPD-Audio.Codecs/L16Codec.cs`, `RM/src/HPD-Audio.Codecs/PcmLossConcealer.cs`, `RM/src/HPD-Audio.Codecs/AudioCodecs.cs` |
+| Resampling | `RM/src/HPD-Audio.Resampling/` |
+| The jitter buffer core | `RM/src/HPD-Media.Rtp/RtpJitterBuffer.cs` |
+| Pacing, the jitter buffer in a session | `RM/src/HPD-Audio.Rtp/RtpAudioSession.cs` (`RtpPacingOptions`, `OutboundAudioSink`, `PlayOutLocked`), `RM/src/HPD-Audio.Rtp/RtpAudioInboundPump.cs` (`Conceal`, `PlayGap`) |
+| DTMF and `ClearOutboundAudioAsync` | `RM/src/HPD-Audio.Calls/Dtmf.cs`, `RM/src/HPD-Audio.Calls/AudioCall.cs` |
 | ICE, STUN, TURN options | `RM/src/HPD-Media.WebRTC/WebRtcContracts.cs` (large; grep `IceServerOptions`, `IceGatheringPolicy`, `IceDatagramPathOptions`) |
-| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcAudioCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcAudioCallHttpTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Calls.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/RtpAudioSessionTests.cs` |
+| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcAudioCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcAudioCallHttpTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Calls.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/RtpAudioSessionTests.cs`, `.../RtpAudioSessionPacingTests.cs`, `.../RtpAudioSessionJitterBufferTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Rtp.Tests.Vectors/RtpJitterBufferTests.cs` |
 | A complete server and page used against Chrome | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.WebRTC.BrowserHarness/Program.cs` and `index.html` |
 | The TypeScript client | `FW/typescript/hpd-realtime-media-client/src/call.ts`, `src/http.ts`, `src/generated/models.ts`, `src/generated/services.ts`, `README.md`, `test/call.test.mjs` |
 | Design reasons and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - webrtc/L4-remaining-implementation-proposal.md` |

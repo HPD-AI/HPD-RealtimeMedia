@@ -184,7 +184,7 @@ public static class DtlsRoles
 
 `StartAsync` starts reading the path at once, so the peer's ICE checks keep being answered and media that arrives early is kept, then runs the keying. It returns the running session once the keying has produced packet protection. It never returns null.
 
-When the keying fails, the session disposes itself and `StartAsync` throws what the keying threw; the path is not disposed. `DtlsSrtpKeying` throws `AudioCallException` with `DtlsFailed` when the handshake fails, the peer's certificate does not match `ExpectedPeerIdentity`, or the SRTP keys cannot be derived. `StartAsync` also throws `ArgumentNullException` when `Path`, `Keying`, `MediaMap`, or `Codecs` is null, `ArgumentOutOfRangeException` when `InboundFrameCapacity` or `RtcpInterval` is not positive, and `OperationCanceledException` when the token is canceled.
+When the keying fails, the session disposes itself and `StartAsync` throws what the keying threw; the path is not disposed. `DtlsSrtpKeying` throws `AudioCallException` with `DtlsFailed` when the handshake fails, the peer's certificate does not match `ExpectedPeerIdentity`, or the SRTP keys cannot be derived. `StartAsync` also throws `ArgumentNullException` when `Path`, `Keying`, `MediaMap`, or `Codecs` is null, `ArgumentOutOfRangeException` when `InboundFrameCapacity`, `RtcpInterval`, or `Pacing.MaxQueuedDuration` is not positive or `JitterBuffer` is out of range, and `OperationCanceledException` when the token is canceled.
 
 ## Use The Session
 
@@ -225,8 +225,9 @@ public static class SessionAudio
 | Property | What it holds |
 | --- | --- |
 | `InboundAudio` | Decoded 16-bit PCM frames. Null when the map does not receive, or when `InboundAudioSink` is set. |
-| `OutboundAudio` | The sink for frames to send. Null when the map does not send, or the codec factory has no encoder for the sending payload type. |
-| `ReceivedRtpPackets`, `DroppedRtpPackets` | RTP packets accepted by the inbound pump, and dropped for protection, format, or backpressure. |
+| `OutboundAudio` | The `IClearableAudioSink` for frames to send. Null when the map does not send, or the codec factory has no encoder for the sending payload type. |
+| `ReceivedRtpPackets`, `DroppedRtpPackets` | RTP packets accepted by the inbound pump, counted on arrival, and dropped for protection, format, or backpressure, plus, with a jitter buffer, duplicates and packets that arrived after their playout time. |
+| `JitterBufferStatistics` | The jitter buffer's delay and counters, or null without `JitterBuffer`. Counters start afresh when the remote stream's RTP clock rate changes. |
 | `ReceivedRtcpPackets`, `RejectedRtcpPackets`, `SentRtcpPackets` | RTCP packets accepted, failed protection or parsing, and sent. |
 | `RoundTripTime`, `RemoteReceptionReport` | From the peer's reports about the local stream; null until one arrives, which needs the session to have sent RTP. |
 | `Keying` | The `IRtpKeying` the session was started with. With DTLS, cast it to `DtlsSrtpKeying`: its `Result` is the `SecureHandshakeResult`, whose `NegotiatedSrtpProfile` and `LocalRole` say what the handshake negotiated. |
@@ -236,6 +237,96 @@ public static class SessionAudio
 From a call handler, the same keying is one cast away: `((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result`.
 
 The session decodes one remote SSRC at a time and recreates its decoder when the SSRC or payload type changes. Outbound frames must match `OutboundAudio.PreferredFormat`; [RTP And RTCP](/guides/rtp-and-rtcp) covers the reports the session sends every `RtcpInterval`, and [Realtime Networking](/concepts/realtime-networking) the figures they produce.
+
+## Pace Sending And Smooth Playout
+
+A session has two options that a call sets for you but a session leaves off:
+
+- `Pacing` (`RtpPacingOptions`) queues frames written ahead of real time and sends them one frame duration apart. Without it, each frame goes out as it is written, so a burst leaves as a burst.
+- `JitterBuffer` (`RtpJitterBufferOptions`, from `HPD.Media.Rtp`) buffers inbound packets and decodes them on a 10 ms playout loop, in order, concealing lost ones. Without it, each packet decodes on arrival.
+
+This program sends one second of a 440 Hz tone over L16 at 16 kHz in a single burst. The sender paces it; the receiver plays it out through a jitter buffer:
+
+```csharp
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using HPD.Audio.Primitives;
+using HPD.Audio.Rtp;
+using HPD.Media.Rtp;
+using HPD.Media.Sdp;
+using HPD.Media.Transport;
+
+RtpAudioCodec codec = RtpAudioCodec.L16(16000);
+var left = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+var right = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+left.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+right.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+await using var leftPath = new UdpDatagramPath(left, (IPEndPoint)right.LocalEndPoint!);
+await using var rightPath = new UdpDatagramPath(right, (IPEndPoint)left.LocalEndPoint!);
+
+SdpMediaSection section = SdpAudioNegotiation.CreateOffer(
+    new SdpAudioOfferOptions { PayloadTypes = new[] { codec.RtpMap.PayloadType }, RtpMaps = new[] { codec.RtpMap } },
+    "RTP/AVP");
+if (RtpAudioMediaMap.TryCreate(section, SdpMediaDirection.SendRecv, section.Mid, mediaGeneration: 1, previous: null, out RtpAudioMediaMap? map)
+    != RtpAudioMediaMapStatus.Success)
+{
+    throw new InvalidOperationException("The section is not an RTP audio map.");
+}
+
+await using RtpAudioSession sender = await RtpAudioSession.StartAsync(new RtpAudioSessionOptions
+{
+    Path = leftPath,
+    Keying = RtpKeying.None,
+    MediaMap = map!,
+    Codecs = codec.Factory,
+    Pacing = new RtpPacingOptions()
+});
+await using RtpAudioSession receiver = await RtpAudioSession.StartAsync(new RtpAudioSessionOptions
+{
+    Path = rightPath,
+    Keying = RtpKeying.None,
+    MediaMap = map!,
+    Codecs = codec.Factory,
+    JitterBuffer = new RtpJitterBufferOptions()
+});
+
+AudioFormat format = sender.OutboundAudio!.PreferredFormat!.Value;
+int samples = format.SampleRate / 50; // 20 ms
+var clock = Stopwatch.StartNew();
+for (int frame = 0; frame < 50; frame++)
+{
+    byte[] pcm = new byte[samples * 2];
+    for (int i = 0; i < samples; i++)
+    {
+        double t = (double)((frame * samples) + i) / format.SampleRate;
+        BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2), (short)(Math.Sin(2 * Math.PI * 440 * t) * 8000));
+    }
+
+    await sender.OutboundAudio.WriteAsync(new AudioFrame { Data = pcm, Format = format, SamplesPerChannel = samples });
+}
+
+Console.WriteLine($"written after {clock.ElapsedMilliseconds} ms, {sender.OutboundAudio.QueuedDuration.TotalMilliseconds:F0} ms queued");
+await sender.OutboundAudio.FlushAsync();
+Console.WriteLine($"sent after {clock.ElapsedMilliseconds} ms");
+await Task.Delay(200);
+
+RtpJitterBufferStatistics playout = receiver.JitterBufferStatistics!.Value;
+Console.WriteLine($"received {receiver.ReceivedRtpPackets}, played {playout.PlayedPackets}, concealed {playout.ConcealedFrames}, delay {playout.CurrentDelay.TotalMilliseconds:F0} ms");
+```
+
+On loopback it prints lines like these; your numbers differ:
+
+```text:no-line-numbers
+written after 1 ms, 980 ms queued
+sent after 981 ms
+received 50, played 50, concealed 0, delay 60 ms
+```
+
+`WriteAsync` returns as soon as each frame is queued, so all fifty are written at once and the queue holds the audio not yet sent. `FlushAsync` waits until the pacer has sent the last one. With `RtpPacingOptions.MaxQueuedDuration` lower than the burst, `TryWrite` would return false and `WriteAsync` would wait for room. `OutboundAudio.ClearAsync` drops the queue, and the next frame starts a new talkspurt with the marker bit set.
+
+With `JitterBuffer`, the inbound sink, whether `InboundAudio`'s copy or your `InboundAudioSink`, runs on the playout loop. A frame the decoder made up for a lost packet carries `RecoveryKind` `PacketLossConcealment` or `ForwardErrorCorrection`, and the first frame after the remote stream changes or restarts carries `AudioFrameFlags.Discontinuity`. [Call Quality](/guides/call-quality#smooth-playout) lists the buffer's options and statistics.
 
 ## Move To A New Path
 
@@ -340,9 +431,11 @@ public static class SessionShutdown
 | `SendPayloadType` | `byte?` | null | The payload type to send; null sends the first negotiated one. |
 | `LocalSsrc` | `uint?` | null | The local RTP SSRC; null picks a random one. |
 | `InboundFrameCapacity` | `int` | 50 | Frames `InboundAudio` buffers before dropping. |
-| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded frames directly on the receive loop; `InboundAudio` is then null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
+| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded frames directly on the session's media loop: the receive loop, or the playout loop with `JitterBuffer`. `InboundAudio` is then null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
 | `EarlyMediaCapacity` | `int` | 64 | RTP and RTCP datagrams kept and replayed when they arrive before keying completes. |
 | `RtcpInterval` | `TimeSpan` | 5 s | The mean report interval, randomized between 0.5 and 1.5 times; the first report comes after half of one (RFC 3550 section 6.3). |
+| `JitterBuffer` | `RtpJitterBufferOptions?` | null | Buffers inbound packets and decodes them on a 10 ms playout loop. Null decodes each packet as it arrives. |
+| `Pacing` | `RtpPacingOptions?` | null | Queues outbound frames written ahead of real time and sends them one frame duration apart. Null sends each frame as it is written. A call sets it by default; a session does not. |
 
 ## Pitfalls
 

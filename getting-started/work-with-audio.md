@@ -57,10 +57,17 @@ length follows the packets the browser sends.
 `OutboundAudio` is an `IAudioSink`. Its `PreferredFormat` is the format to send, the same
 negotiated format as above. Write frames of 20 ms, which is `SampleRate / 50` samples per channel,
 the size browsers send and the one used throughout these docs. `TryWrite` returns false when a
-frame does not match the format or a size the codec accepts, or once the call is closed.
+frame does not match the format or a size the codec accepts, when the call's send queue is full,
+or once the call is closed.
 
 Frames written before the call connects are dropped, not queued. Await
-`WaitForConnectedAsync` first, then pace your writes in real time with a `PeriodicTimer`.
+`WaitForConnectedAsync` first.
+
+A call paces what you write. A frame written on time goes out at once; frames written ahead of
+time wait in a queue of up to 2 s and go out one frame duration apart, and `WriteAsync` waits
+while that queue is full. A source that produces audio in real time, like the tone below, writes on
+a `PeriodicTimer`. A source that produces audio faster, such as speech synthesis, can write with
+`WriteAsync` as fast as it produces. See [Call Options](/guides/call-options#pacing).
 
 ## Replace The Echo
 
@@ -204,7 +211,7 @@ The handler's `finally` stops the tone when the call ends. When the handler retu
 `AudioCallHost` ends the call.
 
 For hot paths, `WebRtcAudioCallOptions.InboundAudioSink` takes an `IAudioFrameViewSink` that
-receives each decoded frame on the receive loop, with no copy and no queue; `InboundAudio` is then
+receives each decoded frame on the call's media loop, with no copy and no queue; `InboundAudio` is then
 null. See [Allocation-Free Audio](/guides/allocation-free-audio).
 
 ## Troubleshooting
@@ -219,10 +226,11 @@ start writing, as the sample does.
 `TryWrite` returned false. Build each frame from `OutboundAudio.PreferredFormat` and make it
 20 ms: `SampleRate / 50` samples per channel, `ChannelCount` channels, 2 bytes per sample.
 
-### Choppy Or Fast Audio
+### Choppy Audio
 
-`TryWrite` encodes each frame and queues its packet to send at once; nothing paces the output for
-you. Write one 20 ms frame per 20 ms tick.
+The call sends what you write one frame duration apart, so audio written slower than real time
+plays with gaps. Write one 20 ms frame at least every 20 ms. A call whose `Pacing` option is null
+sends each frame as it is written, so frames written faster than real time play fast.
 
 ### Gaps In Inbound Audio
 

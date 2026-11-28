@@ -1,6 +1,6 @@
 # Call Quality
 
-This guide shows how to measure a running call's round-trip time, loss, and jitter, on the server and in the browser. It is for developers who want to log or display call quality.
+This guide shows how to measure a running call's round-trip time, loss, and jitter, on the server and in the browser, and how to smooth inbound playout with a jitter buffer. It is for developers who want to log or display call quality, or play received audio out in real time.
 
 ## When To Use This
 
@@ -13,8 +13,8 @@ Every call has `Statistics`, an `AudioCallStatistics` snapshot. Read the propert
 | Member | Type | What it measures |
 | --- | --- | --- |
 | `Statistics.RoundTripTime` | `TimeSpan?` | Server to browser and back, from the browser's RTCP reports. Null before the first one. |
-| `Statistics.ReceivedPackets` | `long` | RTP packets from the browser that were received and decoded. |
-| `Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure. |
+| `Statistics.ReceivedPackets` | `long` | RTP packets from the browser that were received and decoded (with a jitter buffer, accepted on arrival). |
+| `Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure; with a jitter buffer also duplicates and packets that arrived after their playout time. |
 | `Session?.RemoteReceptionReport` | `RtcpReceptionReportBlock?` | The browser's latest report about the audio the server sends. Null before the first one. |
 
 `Session` is on `RtpAudioCall`, the base of `WebRtcAudioCall`. A handler receives an `AudioCall`, so match it first: `if (call is RtpAudioCall { Session: { } session })`.
@@ -55,6 +55,7 @@ Opus uses a 48000 Hz RTP clock, so 48 units are 1 ms. PCMU and PCMA use 8000 Hz,
 | `Path.RemoteEndPoint` | `IPEndPoint` | The browser address media flows to. |
 | `MediaMap` | `RtpAudioMediaMap` | The negotiated media in force, including its `Version`. |
 | `Keying` | `IRtpKeying` | The call's `DtlsSrtpKeying`. Its `Result` is the completed handshake: `NegotiatedSrtpProfile` and `LocalRole`. |
+| `JitterBufferStatistics` | `RtpJitterBufferStatistics?` | The jitter buffer's delay and counters; null when the call has no jitter buffer. See [Smooth Playout](#smooth-playout). |
 
 ## Log Quality While Echoing
 
@@ -164,6 +165,87 @@ rtt 0.6 ms; to browser: lost 0.0% (0 total), jitter 0.4 ms; from browser: 500 re
 
 `RtcpInterval` is 5 seconds by default, so expect `Statistics.RoundTripTime` to stay null for several seconds. The sample sets 2 seconds, as the repository's browser harness does, to get numbers sooner. A shorter interval sends more RTCP. A handler that only receives never gets `Statistics.RoundTripTime` or `Session.RemoteReceptionReport`.
 
+## Smooth Playout
+
+By default a call decodes each packet the moment it arrives, so frames reach you with the network's
+jitter, in arrival order, with a gap where a packet was lost. That is the lowest latency, and it
+suits a consumer such as speech recognition, which does not play the audio. Turn on the jitter
+buffer when the server plays received audio out in real time, such as a bridge to another call.
+
+Set `JitterBuffer` on the call options to an `RtpJitterBufferOptions` from `HPD.Media.Rtp`. It is
+declared on `RtpAudioCallOptions`, so `WebRtcAudioCallOptions` has it, and it is off (null) by
+default:
+
+```csharp
+using HPD.Audio.Calls;
+using HPD.Audio.Rtp;
+using HPD.Audio.WebRTC;
+using HPD.Media.Rtp;
+using HPD.RealtimeMedia;
+
+WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+{
+    JitterBuffer = new RtpJitterBufferOptions { MaxDelay = TimeSpan.FromMilliseconds(150) }
+};
+
+static void LogPlayout(AudioCall call)
+{
+    if (call is RtpAudioCall { Session.JitterBufferStatistics: { } playout })
+    {
+        Console.WriteLine(
+            $"delay {playout.CurrentDelay.TotalMilliseconds:F0} ms (target {playout.TargetDelay.TotalMilliseconds:F0} ms), " +
+            $"played {playout.PlayedPackets}, concealed {playout.ConcealedFrames}, " +
+            $"fec {playout.FecRecoveredFrames}, late {playout.LatePackets}");
+    }
+}
+```
+
+With the buffer on, the call checks each packet on arrival (SRTP, RTP, payload type) and copies it
+into the buffer. A playout loop runs every 10 ms and decodes each packet when its time comes, after
+a delay that follows the measured jitter: the 95th percentile of the delay variation plus one packet
+duration, kept between `MinDelay` and `MaxDelay`. Reordered packets play in order.
+
+| Option | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `MinDelay` | `TimeSpan` | 20 ms | The smallest delay the adaptive target can reach. |
+| `MaxDelay` | `TimeSpan` | 200 ms | The largest delay. At most 1 s (`RtpJitterBufferOptions.MaxSupportedDelay`). |
+| `InitialDelay` | `TimeSpan` | 60 ms | The delay when a stream starts, before any measurement. |
+| `Adaptive` | `bool` | true | Whether the target follows the measured jitter; false keeps it at `InitialDelay`. |
+| `IdleTimeout` | `TimeSpan` | 500 ms | How long playout continues after the last packet; the next packet then starts buffering afresh. |
+
+The delays must satisfy 0 < `MinDelay` <= `InitialDelay` <= `MaxDelay` <= 1 s, and `IdleTimeout`
+must be positive. Out-of-range options make `RtpAudioSession.StartAsync` throw
+`ArgumentOutOfRangeException`; a `WebRtcAudioCall` reports that as a failure to connect with
+`DtlsFailed`, whose message carries the exception's message.
+
+### What Plays Instead Of A Missing Packet
+
+| Codec | A lost packet | A gap in the stream (a pause or discontinuous transmission) |
+| --- | --- | --- |
+| Opus | Recovered from the next packet's in-band FEC when that packet is already buffered and `useinbandfec=1` was negotiated; otherwise Opus packet loss concealment. | Opus concealment, which fades to silence. |
+| PCMU, PCMA | Concealment that repeats the last pitch periods and fades to silence by 60 ms (`PcmLossConcealer`). The first good frame after a loss crossfades in. | The same concealment, so a pause ends silent. |
+| L16 | As for G.711. | As for G.711. |
+
+A frame made up for a lost packet carries `RecoveryKind` `PacketLossConcealment` or
+`ForwardErrorCorrection`. The first frame after the remote stream changes or restarts, for example
+after an idle pause, carries `AudioFrameFlags.Discontinuity` in `Flags`. With the buffer on,
+`InboundAudioSink` runs on the playout loop instead of the receive loop.
+
+`JitterBufferStatistics` on the session reports the delay and counters:
+
+| Member | Meaning |
+| --- | --- |
+| `TargetDelay`, `CurrentDelay` | The delay the buffer aims for, and the delay now (zero with no active stream). |
+| `BufferedPackets` | Packets held now. |
+| `PlayedPackets` | Packets decoded and played. |
+| `LatePackets` | Packets that arrived after their playout time and were dropped. |
+| `ConcealedFrames` | Frames made up for a missing packet, including `Underruns`. |
+| `FecRecoveredFrames` | Of those, frames recovered from in-band FEC. |
+| `SilenceFrames` | Frames played inside a gap in the stream. |
+| `DiscardedPackets` | Packets dropped to bring the delay down to the target. |
+| `Underruns` | Frames that stretched playout because a packet had not arrived yet. |
+| `Restarts` | Times a new SSRC or a large sequence jump restarted the buffer. |
+
 ## Read Quality In The Browser
 
 The browser client's `stats()` reads Chrome's `getStats()` and returns a `RealtimeAudioCallStats`:
@@ -207,6 +289,7 @@ Open `chrome://webrtc-internals` in another tab before you call. Each peer conne
 - **Jitter looks huge on the server.** It is in RTP timestamp units, not milliseconds. Divide by the clock rate.
 - **Loss over 100 percent.** `FractionLost` is out of 256, not 100.
 - **`DroppedPackets` rises.** Packets arrive but fail authentication, carry an unexpected payload type, or arrive while the inbound buffer is full. Keep slow work out of the read loop.
+- **Received audio sounds late with the jitter buffer on.** The buffer adds `CurrentDelay` to every frame. Lower `MaxDelay`, or leave the buffer off for a consumer that does not play the audio.
 - **`RejectedRtcpPackets` rises.** RTCP arrives that fails SRTCP authentication or parsing. The server ignores those reports, so its quality numbers stop updating.
 - **The read loop throws at the end of the call.** Passing the handler's `ct` to `ReadAsync` makes the read throw `OperationCanceledException` when the call ends. Read without it, end on `HasFrame` false, then check `call.End` and `call.Failure`.
 
@@ -214,4 +297,5 @@ Open `chrome://webrtc-internals` in another tab before you call. Each peer conne
 
 - [Debugging A Call](/guides/debugging-a-call): use these numbers to find where a call breaks.
 - [Realtime Networking](/concepts/realtime-networking): what RTP and RTCP measure, and why.
+- [Call Options](/guides/call-options): where `JitterBuffer` and `Pacing` sit among the other options.
 - [TypeScript Client API](/reference/typescript-client-api): `stats()` and the rest of `RealtimeAudioCall`.

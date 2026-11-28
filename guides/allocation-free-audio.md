@@ -27,9 +27,9 @@ The rules follow from that path:
 | Rule | Why |
 | --- | --- |
 | Do not store the `AudioFrameView` or its `Data` span. | The view is a `ref struct` over the decoder's scratch buffer, valid only during `TryWrite`. The next packet overwrites it. Copy anything you keep into memory you own. |
-| Return quickly. | `TryWrite` runs on the call's receive loop. A slow sink holds up every packet behind it, RTCP and ICE consent checks included. |
+| Return quickly. | `TryWrite` runs on the call's media loop: the receive loop, or the playout loop when `JitterBuffer` is set. A slow sink on the receive loop holds up every packet behind it, RTCP and ICE consent checks included; on the playout loop it holds up playout. |
 | Do not block or await. | `TryWrite` is synchronous. Hand slow work to another thread through a preallocated buffer of your own. |
-| Make a shared sink thread-safe. | One sink instance can receive frames from several calls at once, each on its own receive loop. |
+| Make a shared sink thread-safe. | One sink instance can receive frames from several calls at once, each on its own media loop. |
 
 Returning false drops the frame. The packet counts in `call.Statistics.DroppedPackets`, and it is not counted in `Statistics.ReceivedPackets` or in the reception statistics the call reports back over RTCP.
 
@@ -161,20 +161,23 @@ The steady state of a connected call, in both directions:
 | --- | --- |
 | Inbound with `InboundAudioSink` | The packet is received into a reused buffer, unprotected and parsed in place, and decoded into the decoder's scratch buffer. The sink sees a view of it. |
 | Inbound with `InboundAudio` | As above, then copied into a new `AudioFrame` for the buffer. This allocates per frame. |
-| Outbound `TryWrite` | The frame is encoded into a reused scratch buffer, protected, and copied into a preallocated packet slot for the send queue. Reuse your own frame buffer too. |
+| Outbound `TryWrite` | The frame is encoded into a reused scratch buffer. With pacing, the encoded audio waits in reused queue slots; the pacer protects each packet and copies it into a preallocated packet slot for the send queue. Reuse your own frame buffer too. |
+| Inbound with `JitterBuffer` | Each packet is copied into a preallocated slot on arrival and decoded on the playout loop, whose timer is reused. |
 | RTCP reports | Built straight into a packet slot. |
 
 Setting up a call allocates: gathering, the DTLS handshake, and the first packet of an inbound stream, which creates its decoder pipeline. So does background work such as RTCP and ICE consent timers.
 
 The framework's allocation test measures this. Two media sessions, each with a direct sink, stream 20 ms PCMU frames both ways over loopback, 500 frames each way after a 50-frame warm-up, writing from one reused buffer. The test asserts fewer than 160 bytes allocated per frame across the whole process, background work included, and no dropped packets. It runs in Release builds only, because Debug builds compile async state machines as classes and allocate where Release does not.
 
-The test covers PCMU on `RtpAudioSession`, the session each `WebRtcAudioCall` runs once connected. Opus calls, relayed calls, and a full `WebRtcAudioCall` are not measured by it.
+A second test runs the same measurement with the jitter buffer and pacing on, on both sessions, with the same bound and no dropped packets.
+
+The tests cover PCMU on `RtpAudioSession`, the session each `WebRtcAudioCall` runs once connected. Opus calls, relayed calls, and a full `WebRtcAudioCall` are not measured by it.
 
 ## Options
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `InboundAudioSink` | `IAudioFrameViewSink?` | `null` | Receives each decoded frame as a view on the receive loop. When set, `InboundAudio` is null. |
+| `InboundAudioSink` | `IAudioFrameViewSink?` | `null` | Receives each decoded frame as a view on the call's media loop. When set, `InboundAudio` is null. |
 | `InboundFrameCapacity` | `int` | 50 | The `InboundAudio` buffer size. Unused with `InboundAudioSink`. |
 
 ## Pitfalls

@@ -153,7 +153,7 @@ Packets flow both ways, but the audio sounds wrong or silent.
 - **Format.** Opus calls carry 48000 Hz, 2 channels; PCMU and PCMA carry 8000 Hz, 1 channel; samples are 16-bit little-endian PCM. Read the format from the frame, as the handler above does. In Chrome, the `inbound-rtp` report names the codec.
 - **Size.** `TryWrite` returns false for a frame that does not match `OutboundAudio.PreferredFormat` or is not 20 ms (`SampleRate / 50` samples per channel).
 - **Level.** Measure the inbound level as [Work With Audio](/getting-started/work-with-audio) does. Near silence while you speak points to the microphone or Chrome's input device.
-- **Pacing.** `TryWrite` sends at once. Write one 20 ms frame per 20 ms, or the audio plays choppy or fast.
+- **Pacing.** The call sends what you write one frame duration apart, so audio written slower than real time has gaps; write one 20 ms frame at least every 20 ms. `TryWrite` also returns false while the pacing queue is full (2 s by default); `WriteAsync` waits instead. With `Pacing` null, frames go out as written, and writing faster than real time plays fast.
 
 ## Use The Browser Harness As A Reference
 

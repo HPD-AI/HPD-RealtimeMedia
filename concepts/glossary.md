@@ -18,6 +18,8 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **DTLS role**: Which side of the DTLS handshake is the client and which the server, chosen by `a=setup` in the SDP. When HPD answers a browser's `actpass` it answers `active` and is the client; when HPD offers and the peer answers `active`, HPD is the server.
 
+**DTMF**: The telephone keypad tones, sent in RTP as RFC 4733 telephone events or by a carrier's own signaling. Every `AudioCall` has `ReadDtmfAsync`, `CanSendDtmf`, and `SendDtmfAsync`; no call kind in these packages receives or sends digits, and `WebRtcAudioCall.CanSendDtmf` is false. See [AudioCall](/reference/audio-call#readdtmfasync).
+
 **End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string. Once the peer's candidates have ended and every candidate pair has failed, a call fails with `ice_failed` at once instead of after 16 seconds.
 
 **Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers, candidates, and hang-ups by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
@@ -36,6 +38,12 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 
 **ICE restart**: Starting ICE again with new credentials to find a new path for a running call, for example after a network change. HPD restarts when a later offer carries a new `a=ice-ufrag`, keeps audio on the old path until the new one is selected, and keeps its DTLS keys. HPD cannot start a restart itself. See [Restart And Recovery](/guides/restart-and-recovery).
 
+**Jitter buffer**: A buffer that holds received packets briefly and releases them in order on a steady clock, so variable network delay and reordering do not reach playout. A call has one only when `JitterBuffer` is set on its options; it is off by default. See [Call Quality](/guides/call-quality#smooth-playout).
+
+**L16**: Uncompressed 16-bit linear PCM over RTP, in network byte order (RFC 3551). `RtpAudioCodec.L16` adds it to a call or session; it is not in the defaults. See [Codecs](/guides/codecs#l16).
+
+**Loss concealment**: Audio a decoder makes up for a lost packet so the listener hears no gap. With a jitter buffer, Opus uses its own concealment or in-band FEC, and G.711 and L16 use `PcmLossConcealer`. Concealed frames carry `RecoveryKind` `PacketLossConcealment`. See [Codecs](/guides/codecs#loss-recovery-in-the-decoders).
+
 **mDNS candidate**: A host candidate whose address is hidden behind a random `.local` name, as Chrome signals its host candidates. HPD does not resolve these names and ignores such candidates; it learns the browser's address from its connectivity checks instead.
 
 **NAT**: Network address translation, which lets devices with private addresses share a public one and blocks unsolicited inbound traffic. It is why a call may need `AdvertisedAddress`, a `stun:` entry, or TURN. See [Network Scenarios](/guides/network-scenarios).
@@ -43,6 +51,8 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 **Offer**: The session description that proposes a call: its media, codecs, ICE credentials, fingerprint, and candidates. A browser usually writes it; `WebRtcAudioCall.OfferAsync` writes one when HPD places the call. See [Place A Call](/guides/place-a-call).
 
 **Opus**: The speech and music codec WebRTC browsers offer, carried at 48000 Hz on two channels. HPD-RealtimeMedia negotiates it on payload type 111 with in-band FEC, using the libopus 1.5.2 that `HPD-Audio.Codecs.Opus.Native` bundles. See [Codecs](/guides/codecs).
+
+**Pacing**: Sending audio one frame duration apart, at the rate it plays, whatever rate it is written at. Calls pace by default (`RtpAudioCallOptions.Pacing`), with a queue of up to 2 s that `WriteAsync` waits on and `ClearOutboundAudioAsync` drops. See [Call Options](/guides/call-options#pacing).
 
 **pc_id**: The id `WebRtcAudioCallEndpoint` gives each call, from `WebRtcAudioCall.NewId()`: `pc_` followed by 16 lowercase hex digits. Clients send it with later offers and candidates for the same call. See [Signaling API](/reference/signaling-api#the-pc-id-format).
 
@@ -53,6 +63,8 @@ Every term these docs use, defined once: what it means in WebRTC generally, then
 **Relay candidate**: A candidate on a TURN server, through which traffic is relayed. A call gathers one when `IceServers` has a `turn:` entry that allocates; with `IceGatheringPolicy.RelayOnly` it is the only candidate. See [TURN And Relay](/guides/turn-and-relay).
 
 **Renegotiation**: A new offer and answer for a call that is already running. A later offer goes to `RenegotiateAsync`, which applies most changes, restarts ICE on new credentials, and refuses a change of the sending codec with `renegotiation_rejected`. See [Signaling](/concepts/signaling#renegotiation-and-ice-restart).
+
+**Resampling**: Converting audio from one sample rate to another, such as a call's 48 kHz to a recognizer's 16 kHz. `HPD-Audio.Resampling` does it for sources, sinks, and buffers. See [Resample Audio](/guides/resample-audio).
 
 **RTCP**: The RTP Control Protocol (RFC 3550), which carries sender and receiver reports about loss, jitter, and timing. Each call sends a report every 5 seconds on average (`RtcpInterval`) on the same path as its audio, and reads `Statistics.RoundTripTime` from the peer's reports. See [Realtime Networking](/concepts/realtime-networking).
 

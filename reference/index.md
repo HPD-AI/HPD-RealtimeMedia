@@ -10,6 +10,7 @@ Every HPD-RealtimeMedia package, what it is for, and what it depends on. This pa
 | A call with your own DTLS implementation | `HPD-Audio.WebRTC` |
 | An RTP audio session with your own keying or transport | `HPD-Audio.Rtp` |
 | Code that runs or handles calls of any kind, such as a custom signaling front end | `HPD-Audio.Calls` |
+| Audio at one sample rate connected to a call, model, or device at another | `HPD-Audio.Resampling` |
 
 Most apps need the first three:
 
@@ -19,7 +20,11 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 npm install @hpd/realtime-media-client
 ```
 
-`HPD-RealtimeMedia` brings the call API, BouncyCastle DTLS, G.711, Opus, and the bundled libopus. `HPD-RealtimeMedia.AspNetCore` maps a `WebRtcAudioCallEndpoint` to HTTP. The other .NET packages arrive through these two; reference one directly only when you work with that layer.
+`HPD-RealtimeMedia` brings the call API, BouncyCastle DTLS, G.711, L16, Opus, and the bundled libopus. `HPD-RealtimeMedia.AspNetCore` maps a `WebRtcAudioCallEndpoint` to HTTP. The other .NET packages arrive through these two; reference one directly only when you work with that layer. `HPD-Audio.Resampling` is the exception: nothing references it, so add it when you resample:
+
+```bash
+dotnet add package HPD-Audio.Resampling
+```
 
 ## The Main Path
 
@@ -54,8 +59,8 @@ Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` refe
 | --- | --- | --- | --- |
 | `HPD-RealtimeMedia` | `HPD.RealtimeMedia` | One install for WebRTC audio calls: `RealtimeMediaDefaults`, with BouncyCastle DTLS, Opus with the bundled libopus, and G.711 wired in. | `HPD-Audio.WebRTC`, `HPD-Media.Dtls.BouncyCastle`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native`; `HPD-Audio.Calls` and `HPD-Audio.Rtp` arrive through `HPD-Audio.WebRTC` |
 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` | Maps a `WebRtcAudioCallEndpoint` into ASP.NET Core: `POST`, `PATCH`, and `DELETE /offer`, `AudioCallProblem` bodies with the failure reason, and the OpenAPI document clients are generated from. | `HPD-Audio.Calls`, `HPD-Audio.WebRTC`; the `Microsoft.AspNetCore.App` framework; `Microsoft.AspNetCore.OpenApi` (10.0.15 on `net10.0`, 11.0.0 on `net11.0`) |
-| `HPD-Audio.Calls` | `HPD.Audio.Calls` | The call model every call kind shares: `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure`, `AudioCallException`, `AudioCallEnd`, and `AudioCallStatistics`. See [AudioCall](/reference/audio-call) and [AudioCallHost](/reference/audio-call-host). | `HPD-Audio.Primitives` |
-| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying`), `RtpAudioMediaMap`, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Transport` |
+| `HPD-Audio.Calls` | `HPD.Audio.Calls` | The call model every call kind shares: `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure`, `AudioCallException`, `AudioCallEnd`, `AudioCallStatistics`, and the DTMF types (`DtmfDigit`, `DtmfSource`, `DtmfEvent`, `DtmfDigits`). See [AudioCall](/reference/audio-call) and [AudioCallHost](/reference/audio-call-host). | `HPD-Audio.Primitives` |
+| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying`), `RtpAudioMediaMap`, `RtpPacingOptions`, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Transport` |
 | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, and `DtlsSrtpKeying`: an RTP audio call over ICE and DTLS-SRTP, and the signaling JSON types. | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport`, `HPD-Media.WebRTC` |
 
 `@hpd/realtime-media-client` is the browser client, an npm package. It is described in [TypeScript Client API](/reference/typescript-client-api).
@@ -69,7 +74,7 @@ Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` refe
 | `HPD-Media.Srtp` | `HPD.Media.Srtp` | SRTP packet protection. | `HPD-Media.Diagnostics`, `HPD-Media.Transport` |
 | `HPD-Media.Transport` | `HPD.Media.Transport` | Datagram paths and their states, the DTLS and SRTP contracts, and `UdpPortRange` for binding media sockets inside a port range. | `HPD-Buffers` |
 | `HPD-Media.Sdp` | `HPD.Media.Sdp` | SDP parsing and writing, and `SdpAudioNegotiation`, the audio offer and answer every profile shares. | None |
-| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP packet parsing and writing. | `HPD-Buffers`, `HPD-Media.Diagnostics` |
+| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP packet parsing and writing, and `RtpJitterBuffer` with its options, statistics, and playout steps. | `HPD-Buffers`, `HPD-Media.Diagnostics` |
 | `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | RTP audio packetization and depacketization. | `HPD-Audio.Codecs`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtp.Audio.Sdp` | `HPD.Media.Rtp.Audio.Sdp` | Maps SDP payload descriptions to RTP audio formats. | `HPD-Audio.Codecs`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp` |
 | `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | RTCP packet parsing and writing, including sender and receiver reports. | `HPD-Media.Diagnostics`, `HPD-Media.Rtp` |
@@ -81,10 +86,11 @@ Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` refe
 
 | Package | Namespace | What it is for | Direct dependencies |
 | --- | --- | --- | --- |
-| `HPD-Audio.Primitives` | `HPD.Audio.Primitives` | Decoded audio: `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`. | `HPD-Buffers` |
-| `HPD-Audio.Codecs` | `HPD.Audio.Codecs` | Codec contracts, such as `IAudioCodecFactory`. | `HPD-Audio.Primitives`, `HPD-Buffers` |
-| `HPD-Audio.Codecs.G711` | `HPD.Audio.Codecs.G711` | Managed G.711 PCMU and PCMA codecs. | `HPD-Audio.Codecs`, `HPD-Audio.Primitives`, `HPD-Media.Diagnostics` |
+| `HPD-Audio.Primitives` | `HPD.Audio.Primitives` | Decoded audio: `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`, and `IClearableAudioSink`, a sink whose queue can be reported and dropped. | `HPD-Buffers` |
+| `HPD-Audio.Codecs` | `HPD.Audio.Codecs` | Codec contracts, such as `IAudioCodecFactory` and `AudioDecoderCapabilities`; the L16 codec (`L16Codec`, `L16Decoder`, `L16Encoder`, `L16CodecFactory`); and `PcmLossConcealer`, the loss concealment G.711 and L16 share. | `HPD-Audio.Primitives`, `HPD-Buffers` |
+| `HPD-Audio.Codecs.G711` | `HPD.Audio.Codecs.G711` | Managed G.711 PCMU and PCMA codecs, with loss concealment. | `HPD-Audio.Codecs`, `HPD-Audio.Primitives`, `HPD-Media.Diagnostics` |
 | `HPD-Audio.Codecs.Opus` | `HPD.Audio.Codecs.Opus` | Opus through a libopus loaded at run time: `LibOpusCodecProviderFactory` and `OpusCodecFactory`. | `HPD-Audio.Codecs`, `HPD-Audio.Primitives` |
+| `HPD-Audio.Resampling` | `HPD.Audio.Resampling` | Streaming PCM16 resampling between 8, 16, 24, 32, 44.1, and 48 kHz: `AudioResampler` and the `ResamplingAudioSource`, `ResamplingAudioSink`, and `ResamplingFrameViewSink` adapters. Not referenced by any other package. See [Audio Resampling](/reference/audio-resampling). | `HPD-Audio.Primitives` |
 | `HPD-Audio.Codecs.Opus.Native` | none | libopus 1.5.2 built from the pinned upstream source, one shared library per runtime identifier. It carries native files only, no assembly. See [Native libopus](/reference/native-libopus). | None |
 
 ## Infrastructure

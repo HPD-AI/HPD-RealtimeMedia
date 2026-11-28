@@ -25,7 +25,7 @@ much of it is implemented, and the notable parts that are not.
 | [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711) | The Secure Real-time Transport Protocol (SRTP) | `HPD-Media.Srtp` | SRTP and SRTCP with `AES_CM_128_HMAC_SHA1_80` and `AES_CM_128_HMAC_SHA1_32`, key derivation, rollover counter, a replay window of up to 64 packets, and optional MKI. |
 | [RFC 7714](https://www.rfc-editor.org/rfc/rfc7714) | AES-GCM Authenticated Encryption in SRTP | `HPD-Media.Srtp` | `AEAD_AES_128_GCM` for SRTP and SRTCP. No `AEAD_AES_256_GCM`. |
 | [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) | RTP: A Transport Protocol for Real-Time Applications | `HPD-Media.Rtp`, `HPD-Media.Rtcp`, `HPD-Audio.Rtp` | RTP headers with CSRCs, padding, and extensions; RTCP SR, RR, and SDES; compound packets; reception statistics and jitter; randomized report intervals; round-trip time from LSR and DLSR. No BYE or APP packets. |
-| [RFC 3551](https://www.rfc-editor.org/rfc/rfc3551) | RTP Profile for Audio and Video Conferences with Minimal Control | `HPD-Media.Sdp`, `HPD-Audio.Rtp` | Static payload types 0 (PCMU) and 8 (PCMA) when no `rtpmap` is given; a 20 ms default packet time. |
+| [RFC 3551](https://www.rfc-editor.org/rfc/rfc3551) | RTP Profile for Audio and Video Conferences with Minimal Control | `HPD-Media.Sdp`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Audio.Rtp`, `HPD-Audio.Codecs` | Static payload types 0 (PCMU), 8 (PCMA), 9 (G.722), and 10 and 11 (L16 at 44.1 kHz, stereo and mono) when no `rtpmap` is given; a 20 ms default packet time; the L16 payload format (section 4.5.11) at any rate of 8 kHz or more, one or two channels; with pacing, the marker bit and timestamp jump at the start of a talkspurt (section 4.1). |
 | [RFC 5761](https://www.rfc-editor.org/rfc/rfc5761) | Multiplexing RTP Data and Control Packets on a Single Port | `HPD-Audio.Rtp` | `a=rtcp-mux`; payload type bytes 64 to 95 are RTCP. |
 | [RFC 5506](https://www.rfc-editor.org/rfc/rfc5506) | Support for Reduced-Size RTCP | `HPD-Media.Sdp`, `HPD-Media.WebRTC` | Descriptions carry `a=rtcp-rsize`, and the RTCP reader accepts a single packet. The call's own reports are always compound. |
 | [RFC 7022](https://www.rfc-editor.org/rfc/rfc7022) | Guidelines for Choosing RTCP Canonical Names (CNAMEs) | `HPD-Audio.Rtp` | A random CNAME per call. |
@@ -35,6 +35,7 @@ much of it is implemented, and the notable parts that are not.
 | [RFC 7587](https://www.rfc-editor.org/rfc/rfc7587) | RTP Payload Format for the Opus Speech and Audio Codec | `HPD-Audio.Rtp` | `opus/48000/2` on payload type 111 with `minptime=10;useinbandfec=1`. |
 | [RFC 6716](https://www.rfc-editor.org/rfc/rfc6716) | Definition of the Opus Audio Codec | `HPD-Audio.Codecs.Opus` | Encode and decode through libopus 1.5.2, including in-band FEC on the send side. |
 | ITU-T G.711 | Pulse code modulation (PCM) of voice frequencies | `HPD-Audio.Codecs.G711` | Managed PCMU (mu-law) and PCMA (A-law) encode and decode. |
+| ITU-T G.711 Appendix I | A high quality low-complexity algorithm for packet loss concealment with G.711 | `HPD-Audio.Codecs` | `PcmLossConcealer`, used by the G.711 and L16 decoders: pitch-period repetition with attenuation to silence at 60 ms and a recovery crossfade, without the appendix's 3.75 ms output delay. |
 | [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) | Problem Details for HTTP APIs | `HPD-RealtimeMedia.AspNetCore` | `application/problem+json` bodies for refused signaling requests. |
 
 ## Verification Vectors
@@ -65,7 +66,7 @@ These are absent from the code, though a reader might expect them:
 | Video | No video codecs or packetization. A call rejects `video` sections. |
 | Simulcast | No `rid` or simulcast support. |
 | RTCP BYE and APP | No reader or writer. The call sends no BYE when it ends. |
-| DTMF (`telephone-event`) | Not implemented. |
+| DTMF (`telephone-event`, RFC 4733) | Not implemented on the wire. `AudioCall` has the DTMF model (`ReadDtmfAsync`, `SendDtmfAsync`, `DtmfDigit`), but no call kind in these packages receives or sends digits: `WebRtcAudioCall.CanSendDtmf` is false. |
 | DTLS 1.3 | DTLS 1.2 only. |
 | AES-256 SRTP profiles | Only the three profiles in the table above. |
 | STUN SHA-256 message integrity | HMAC-SHA1 only. |

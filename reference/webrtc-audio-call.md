@@ -8,7 +8,8 @@ Every public member of `WebRtcAudioCall` and the RTP types it builds on: its opt
 | `WebRtcAudioCallOptions` | record | `HPD.Audio.WebRTC` | Configures a WebRTC call. |
 | `RtpAudioCall` | abstract class | `HPD.Audio.Rtp` | A call whose audio runs on an `RtpAudioSession`. |
 | `RtpAudioCallOptions` | abstract record | `HPD.Audio.Rtp` | Options every RTP call kind shares. |
-| `RtpAudioCodec` | record | `HPD.Audio.Rtp` | A codec an RTP call may negotiate, with the Opus, PCMU, and PCMA presets. |
+| `RtpAudioCodec` | record | `HPD.Audio.Rtp` | A codec an RTP call may negotiate, with the Opus, PCMU, PCMA, and L16 presets. |
+| `RtpPacingOptions` | record | `HPD.Audio.Rtp` | How outbound audio is paced. |
 | `RealtimeMediaDefaults` | static class | `HPD.RealtimeMedia` | Ready-made options with DTLS and codecs. |
 
 `WebRtcAudioCall` and its options are in the `HPD-Audio.WebRTC` package, the RTP types in `HPD-Audio.Rtp`, and `RealtimeMediaDefaults` in `HPD-RealtimeMedia`. The members every call has, such as `State`, `InboundAudio`, `Statistics`, and `HangUpAsync`, and the state, failure, and end types, are on [AudioCall](/reference/audio-call).
@@ -37,7 +38,9 @@ Local candidates are gathered before the description is written, so `LocalDescri
 | `Session` | property | The running media session once connected, from `RtpAudioCall`. |
 | `Statistics` | property | Packet counts and round-trip time from the session, from `RtpAudioCall`. |
 
-Inherited from [`AudioCall`](/reference/audio-call): `Id`, `State`, `Failure`, `End`, `InboundAudio`, `OutboundAudio`, `ReadStateChangesAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
+Inherited from [`AudioCall`](/reference/audio-call): `Id`, `State`, `Failure`, `End`, `InboundAudio`, `OutboundAudio`, `CanSendDtmf`, `ReadStateChangesAsync`, `ReadDtmfAsync`, `SendDtmfAsync`, `ClearOutboundAudioAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
+
+A WebRTC call carries no DTMF: it publishes no received digits, so `ReadDtmfAsync` yields nothing, and `CanSendDtmf` is false, so `SendDtmfAsync` throws `NotSupportedException`.
 
 For a WebRTC call, `Failure` is `IceFailed` when ICE finds no working pair or consent expires, and `DtlsFailed` when the DTLS-SRTP handshake or the fingerprint check fails. `State` follows ICE consent on the current path: a connected call shows `Disconnected` about 8 seconds after consent stops and fails with `ice_failed` about 16 seconds after. These timings are not configurable.
 
@@ -209,7 +212,7 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
 
-Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`.
+Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`.
 
 `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`.
 
@@ -246,6 +249,8 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
     public UdpPortRange? Ports { get; init; }
     public IPAddress? AdvertisedAddress { get; init; }
     public TimeSpan RtcpInterval { get; init; } = TimeSpan.FromSeconds(5);
+    public RtpJitterBufferOptions? JitterBuffer { get; init; }
+    public RtpPacingOptions? Pacing { get; init; } = new();
 }
 ```
 
@@ -256,6 +261,21 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 | `Ports` | `UdpPortRange?` | null | The UDP ports the call's socket may use. The call binds the first free port in the range; when every port is in use, creating the call fails with `IceFailed` and a message naming the range. Null lets the operating system pick an ephemeral port. `UdpPortRange` is in `HPD.Media.Transport`; see [Firewalls And Ports](/guides/firewalls-and-ports#limit-calls-to-a-port-range). |
 | `AdvertisedAddress` | `IPAddress?` | null | The address to advertise when `BindAddress` is a wildcard. For a WebRTC call with the default `BindAddress` and no `AdvertisedAddress`, the host candidate is `127.0.0.1`. |
 | `RtcpInterval` | `TimeSpan` | 5 seconds | The mean RTCP report interval. |
+| `JitterBuffer` | `RtpJitterBufferOptions?` | null | The jitter buffer for inbound audio, or null to decode each packet as it arrives. Off by default. Turn it on when the call plays received audio out in real time, such as a bridge to another call; a consumer such as speech recognition gets the lowest latency without it. `RtpJitterBufferOptions` is in `HPD.Media.Rtp`; see [Call Quality](/guides/call-quality#smooth-playout). |
+| `Pacing` | `RtpPacingOptions?` | `new()` | How outbound audio is paced, or null to send each frame as it is written. On by default: audio written faster than real time goes out one frame duration apart, and `ClearOutboundAudioAsync` drops what is still queued. See [Call Options](/guides/call-options#pacing). |
+
+## RtpPacingOptions
+
+```csharp
+public sealed record RtpPacingOptions
+{
+    public TimeSpan MaxQueuedDuration { get; init; } = TimeSpan.FromSeconds(2);
+}
+```
+
+| Option | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `MaxQueuedDuration` | `TimeSpan` | 2 seconds | How much encoded audio the pacing queue holds. Beyond it `TryWrite` returns false and `WriteAsync` waits for room. Must be positive. |
 
 ## RtpAudioCodec
 
@@ -270,6 +290,7 @@ public sealed record RtpAudioCodec
     public static RtpAudioCodec Opus(IAudioCodecFactory opus);
     public static RtpAudioCodec Pcmu();
     public static RtpAudioCodec Pcma();
+    public static RtpAudioCodec L16(int sampleRate = 16000, int channelCount = 1, byte? payloadType = null);
     public static IAudioCodecFactory Combine(IReadOnlyList<RtpAudioCodec> codecs);
 }
 ```
@@ -291,8 +312,13 @@ The presets:
 | `Opus(opus)` | 111 | `opus/48000/2` | `minptime=10;useinbandfec=1` | The factory you pass, usually `new OpusCodecFactory(libOpusFactory)` |
 | `Pcmu()` | 0 | `PCMU/8000` | none | `G711CodecFactory` |
 | `Pcma()` | 8 | `PCMA/8000` | none | `G711CodecFactory` |
+| `L16()` | 96 | `L16/16000` | none | `L16CodecFactory` |
+| `L16(44100, 2)` | 10 | `L16/44100/2` | none | `L16CodecFactory` |
+| `L16(44100)` | 11 | `L16/44100` | none | `L16CodecFactory` |
 
-`Opus` matches the way browsers offer Opus, with in-band FEC. PCMU and PCMA use their static payload types. See [Codecs](/guides/codecs).
+`Opus` matches the way browsers offer Opus, with in-band FEC. PCMU and PCMA use their static payload types.
+
+`L16(sampleRate, channelCount, payloadType)` is linear 16-bit PCM in network byte order (RFC 3551 section 4.5.11). `sampleRate` is 8000 or more and is also the RTP clock rate; `channelCount` is 1 or 2. Without `payloadType`, 44.1 kHz uses its static payload type (10 for stereo, 11 for mono) and every other rate the dynamic payload type 96. An explicit `payloadType` must be dynamic (96 to 127) or the matching static one; anything else throws `ArgumentOutOfRangeException`. An answer takes the offer's payload type. Frames larger than 1200 bytes go out as several packets, so every datagram fits in 1500 bytes. See [Codecs](/guides/codecs#l16).
 
 ## RealtimeMediaDefaults
 

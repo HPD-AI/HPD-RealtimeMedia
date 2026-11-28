@@ -63,7 +63,7 @@ Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets 
 
 ### When The Check Fails
 
-If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, `call.End` is `AudioCallEnd.Failed`, and `WaitForConnectedAsync` throws an `AudioCallException`. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls_failed) covers where the reason surfaces.
+If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, `call.End` is `AudioCallEnd.Failed`, and `WaitForConnectedAsync` throws an `AudioCallException`. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls-failed) covers where the reason surfaces.
 
 ## What Is Not Protected
 

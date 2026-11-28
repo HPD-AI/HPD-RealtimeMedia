@@ -28,6 +28,7 @@ Chrome was run against a server on the same Mac, with the Chrome 156 engine, bot
 | RTCP | Round-trip time on both sides; Chrome built `remote-inbound-rtp` from the server's reports |
 | Trickled candidates through the client | `PATCH` answered 204 |
 | Refusals through the client | `unknown_call` (404) and `offer_rejected` (400) raised as `RealtimeMediaError` |
+| Paced outbound audio (the WebRTC default) | Opus and both SRTP profiles, ICE restart, and both offer directions with 0 packets lost |
 | Hang-up through the client | `close()` sent `DELETE /offer`; the server's call was `Closed` with `RemoteHungUp` about 0.1 s later |
 | Descriptions with `c=IN IP4 0.0.0.0` in each media section | Chrome applied the server's offers and answers |
 
@@ -38,6 +39,7 @@ Not verified in Chrome:
 - Replacing a lost call with `restart_pc`. It was tested only against a fake peer connection and server.
 - PCMU and PCMA. Their 8 kHz mono frame format is confirmed from the code and loopback tests between two servers, not in Chrome.
 - Server-reflexive candidates from a `stun:` entry, behind a real NAT. They were tested against a STUN server in the test suite.
+- The jitter buffer. It is tested between two sessions on loopback, including with added delay and loss.
 - A `Ports` range. It was tested with loopback calls between two servers.
 
 No other browser has been run against HPD-RealtimeMedia.

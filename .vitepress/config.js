@@ -39,6 +39,7 @@ const plan = [
   ['Media', [
     ['Codecs', 'guides/codecs'],
     ['Call Quality', 'guides/call-quality'],
+    ['Resample Audio', 'guides/resample-audio'],
     ['Allocation-Free Audio', 'guides/allocation-free-audio']
   ]],
   ['Hosting', [
@@ -66,6 +67,7 @@ const plan = [
     ['AudioCallHost', 'reference/audio-call-host'],
     ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
     ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
+    ['Audio Resampling', 'reference/audio-resampling'],
     ['Failure Reasons', 'reference/failure-reasons'],
     ['Signaling API', 'reference/signaling-api'],
     ['TypeScript Client API', 'reference/typescript-client-api'],
@@ -75,6 +77,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Media Foundations', 'changelog/2026-11-28-media-foundations'],
     ['Hang-Up And Network Fixes', 'changelog/2026-11-28-hang-up-and-network-fixes'],
     ['One Call Model', 'changelog/2026-11-27-call-model']
   ]]

@@ -1,6 +1,6 @@
 # AudioCall
 
-Every public member of `AudioCall`, the base class of every call, and the types it uses: states, failures, the exception, how a call ends, its statistics, and the options every call kind shares. This page is for developers who write call handlers or need the exact behavior behind them.
+Every public member of `AudioCall`, the base class of every call, and the types it uses: states, failures, the exception, how a call ends, its statistics, DTMF, and the options every call kind shares. This page is for developers who write call handlers or need the exact behavior behind them.
 
 | Type | Kind | Namespace | Summary |
 | --- | --- | --- | --- |
@@ -11,6 +11,10 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | `AudioCallException` | class | `HPD.Audio.Calls` | A failed call operation, with the reason. |
 | `AudioCallEnd` | enum | `HPD.Audio.Calls` | Why a call ended. |
 | `AudioCallStatistics` | record struct | `HPD.Audio.Calls` | A snapshot of a call's media counters. |
+| `DtmfDigit` | enum | `HPD.Audio.Calls` | A DTMF key, valued by its RFC 4733 event code. |
+| `DtmfSource` | enum | `HPD.Audio.Calls` | Where a received DTMF digit came from. |
+| `DtmfEvent` | record struct | `HPD.Audio.Calls` | A DTMF digit received on a call. |
+| `DtmfDigits` | static class | `HPD.Audio.Calls` | Converts between `DtmfDigit` values and keypad characters. |
 
 All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call) is an `AudioCall`, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
 
@@ -33,7 +37,11 @@ Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescript
 | `InboundAudio` | property | Decoded audio from the peer. |
 | `OutboundAudio` | property | The sink for audio to send. |
 | `Statistics` | property | A snapshot of the media counters. |
+| `CanSendDtmf` | property | Whether `SendDtmfAsync` can send digits on this call. |
 | `ReadStateChangesAsync` | method | Reads the current state and every later change until the call closes. |
+| `ReadDtmfAsync` | method | Reads the DTMF digits received from the peer until the call closes. |
+| `SendDtmfAsync` | method | Sends DTMF digits, when the call kind can. |
+| `ClearOutboundAudioAsync` | method | Drops outbound audio written but not yet sent. |
 | `WaitForConnectedAsync` | method | Waits until the call connects, or throws why it could not. |
 | `WaitForEndAsync` | method | Waits until the call has failed or closed. |
 | `HangUpAsync` | method | Ends the call with a reason. |
@@ -87,7 +95,17 @@ Null when `AudioCallOptions.InboundAudioSink` is set, or when the call does not 
 public IAudioSink? OutboundAudio { get; }
 ```
 
-The sink for audio to send, in the same PCM format as `InboundAudio`; `PreferredFormat` gives it. Frames written before the call connects are dropped and `TryWrite` returns true. Once the call closes, `TryWrite` returns false. `WriteAsync` throws `InvalidOperationException` when a frame cannot be encoded and sent; check its format and frame size, and that the call is still running.
+The sink for audio to send, in the same PCM format as `InboundAudio`; `PreferredFormat` gives it. Frames written before the call connects are dropped and `TryWrite` returns true. Once the call closes, `TryWrite` returns false.
+
+Once connected, the call kind's outbound path decides queuing. An RTP call paces by default (`RtpAudioCallOptions.Pacing`): frames written ahead of real time wait in a queue and go out one frame duration apart. Then:
+
+| Member | Behavior |
+| --- | --- |
+| `TryWrite` | Returns false when the queue is full, or the frame's format or size is wrong. |
+| `WriteAsync` | Waits while the queue is full, then queues the frame. Throws `InvalidOperationException` when the frame cannot be encoded, or once the call has ended. |
+| `FlushAsync` | Waits until everything queued has been sent. |
+
+The sink also implements `IClearableAudioSink` (from `HPD.Audio.Primitives`): `QueuedDuration` is the audio waiting to be sent, and `ClearAsync` drops it, as `ClearOutboundAudioAsync` does. Without a queue, `QueuedDuration` is zero and clearing does nothing.
 
 Null when the call does not send.
 
@@ -114,6 +132,64 @@ await foreach (AudioCallState state in call.ReadStateChangesAsync(ct))
 {
     Console.WriteLine($"{call.Id}: {state}");
 }
+```
+
+### CanSendDtmf
+
+```csharp
+public virtual bool CanSendDtmf { get; }
+```
+
+Whether `SendDtmfAsync` can send digits on this call. False unless the call kind overrides it. `WebRtcAudioCall` does not, so it is false for every call in these packages.
+
+### ReadDtmfAsync
+
+```csharp
+public IAsyncEnumerable<DtmfEvent> ReadDtmfAsync(CancellationToken cancellationToken = default)
+```
+
+Reads the DTMF digits received from the peer, from the moment the reader starts until the call closes. Any number of readers can read at once, and each sees every digit received while it reads; earlier digits are not replayed. Each reader holds up to 64 unread digits and drops its oldest beyond that. A reader that starts after the call closed ends at once. Canceling `cancellationToken` stops only that reader.
+
+A call kind delivers digits through the protected `PublishDtmf` method. `WebRtcAudioCall` publishes none, so on a WebRTC call the sequence yields nothing and ends when the call closes.
+
+```csharp
+await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
+{
+    Console.WriteLine($"{call.Id}: pressed {DtmfDigits.ToChar(dtmf.Digit)} ({dtmf.Source})");
+}
+```
+
+### SendDtmfAsync
+
+```csharp
+public ValueTask SendDtmfAsync(string digits, TimeSpan? toneDuration = null, CancellationToken cancellationToken = default)
+```
+
+Sends `digits` to the peer, one tone per digit, in order. Each character is a keypad character: `0` to `9`, `*`, `#`, or `A` to `D` in either case. `toneDuration` is the length of each tone, from 40 ms to 5 s; null means 100 ms. Canceling `cancellationToken` stops sending the remaining digits.
+
+The checks run in this order, and the first that fails throws:
+
+| Exception | When |
+| --- | --- |
+| `ArgumentNullException` | `digits` is null. |
+| `ArgumentException` | `digits` is empty, or holds a character that is not a keypad character; the message names it and its index. |
+| `ArgumentOutOfRangeException` | `toneDuration` is shorter than 40 ms or longer than 5 s. |
+| `NotSupportedException` | `CanSendDtmf` is false. |
+| `AudioCallException` with `InvalidState` | The call is not `Connected`. |
+
+A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. On a `WebRtcAudioCall`, valid arguments throw `NotSupportedException`.
+
+### ClearOutboundAudioAsync
+
+```csharp
+public ValueTask ClearOutboundAudioAsync(CancellationToken cancellationToken = default)
+```
+
+Drops the outbound audio written but not yet sent, such as speech the listener interrupted. `OutboundAudio` stays open and accepts new frames, and the next frame starts a new talkspurt. It completes at once when the call does not send, has not connected, or keeps no queue (an RTP call with `Pacing` null).
+
+```csharp
+// The caller started speaking over the reply: stop it now.
+await call.ClearOutboundAudioAsync();
 ```
 
 ### WaitForConnectedAsync
@@ -170,7 +246,7 @@ The options every call kind shares. Each kind derives its own record: `RtpAudioC
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded inbound frames directly on the receive loop, with no copy and no queue. Frames are valid only during the call. When set, `InboundAudio` is null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
+| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded inbound frames directly on the call's media loop, with no copy and no queue. Frames are valid only during the call. When set, `InboundAudio` is null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
 | `InboundFrameCapacity` | `int` | 50 | How many decoded frames `InboundAudio` buffers before dropping. Must be positive. |
 
 ## AudioCallState
@@ -273,10 +349,63 @@ public readonly record struct AudioCallStatistics(long ReceivedPackets, long Dro
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `ReceivedPackets` | `long` | Packets received and decoded. |
-| `DroppedPackets` | `long` | Packets dropped: protection, format, or backpressure. |
+| `DroppedPackets` | `long` | Packets dropped: protection, format, or backpressure; with a jitter buffer also duplicates and late packets. |
 | `RoundTripTime` | `TimeSpan?` | The round-trip time to the peer, or null before it is known. |
 
 For an RTP call the counters come from its [`RtpAudioSession`](/guides/rtp-audio-session): RTP packets, and the round-trip time from the peer's RTCP reports. `RoundTripTime` stays null until the call has sent RTP, because the peer reports only about a stream it receives. The peer's full reception report is on the session: `(call as RtpAudioCall)?.Session?.RemoteReceptionReport`.
+
+## DtmfDigit
+
+```csharp
+public enum DtmfDigit
+{
+    Zero = 0, One = 1, Two = 2, Three = 3, Four = 4,
+    Five = 5, Six = 6, Seven = 7, Eight = 8, Nine = 9,
+    Star = 10, Pound = 11, A = 12, B = 13, C = 14, D = 15
+}
+```
+
+A DTMF key. Each value is the key's event code in RFC 4733.
+
+## DtmfSource
+
+```csharp
+public enum DtmfSource
+{
+    Rfc4733,
+    Carrier
+}
+```
+
+| Value | Meaning |
+| --- | --- |
+| `Rfc4733` | RFC 4733 telephone-event packets in the media stream. |
+| `Carrier` | The carrier's own signaling, such as a media-stream event from a telephony provider. |
+
+## DtmfEvent
+
+```csharp
+public readonly record struct DtmfEvent(DtmfDigit Digit, DtmfSource Source, DateTimeOffset StartedAt, TimeSpan? Duration);
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `Digit` | `DtmfDigit` | The key. |
+| `Source` | `DtmfSource` | Where the digit came from. |
+| `StartedAt` | `DateTimeOffset` | When the tone started, as the receiver observed it. |
+| `Duration` | `TimeSpan?` | How long the tone lasted, or null when the source does not say. |
+
+## DtmfDigits
+
+```csharp
+public static class DtmfDigits
+{
+    public static bool TryParse(char c, out DtmfDigit digit);
+    public static char ToChar(DtmfDigit digit);
+}
+```
+
+`TryParse` accepts `0` to `9`, `*`, `#`, and `A` to `D` in either case, and returns false for anything else. `ToChar` returns the keypad character, with letters in upper case, and throws `ArgumentOutOfRangeException` for a value that is not a defined digit.
 
 ## Related
 

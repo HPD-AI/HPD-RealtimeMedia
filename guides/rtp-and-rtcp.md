@@ -12,7 +12,7 @@ directly when you run your own media path, inspect captured packets, or test ano
 
 | Package | Namespace | What it provides | Used by `WebRtcAudioCall` |
 | --- | --- | --- | --- |
-| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP reader and writer, header extensions, CSRCs, a reorderer | Reader and writer |
+| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP reader and writer, header extensions, CSRCs, a reorderer, a jitter buffer | Reader and writer; the jitter buffer when `JitterBuffer` is set |
 | `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | SR, RR, and SDES reader and writer; compound packets; `RtcpReceptionReporter` | Writers, SR and RR readers, compound reader, reporter |
 | `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | Payload type maps, an audio packetizer and depacketizer | `RtpAudioFormatMap` only |
 | `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | Generic NACK, PLI, FIR, REMB, and raw feedback packets | No |
@@ -115,6 +115,73 @@ up to `capacity` packets (64 by default) and declares a missing packet lost once
 is more than `maxReorderDistance` (8 by default) past it. `TryPush` adds a packet; `TryReadAvailable` drains ordered
 `RtpPacketEvent` values, each of kind `Packet` or `Loss`, to an `IRtpPacketEventSink`, and
 `ReadAsync` reads them one at a time. `WebRtcAudioCall` does not use it.
+
+### Buffer Packets For Playout
+
+`RtpJitterBuffer` is the codec-free jitter buffer a session runs when `JitterBuffer` is set. Use it
+directly to drive your own playout. `Insert` copies a packet into a preallocated slot, and
+`TryDequeue`, called periodically, returns each playout step that is due as an `RtpPlayoutItem`.
+Times are `Stopwatch` ticks you supply. The instance is not thread-safe, and after the first packets
+fix the packet duration, neither call allocates.
+
+```csharp
+using System.Diagnostics;
+using HPD.Media.Rtp;
+
+var buffer = new RtpJitterBuffer(new RtpJitterBufferOptions(), clockRate: 8000);
+long start = Stopwatch.GetTimestamp();
+long At(int ms) => start + (ms * Stopwatch.Frequency / 1000);
+byte[] payload = new byte[160]; // 20 ms of PCMU
+
+for (int ms = 0; ms <= 300; ms += 10)
+{
+    int index = ms / 20;
+    if (ms % 20 == 0 && index < 10 && index != 4) // packet 4 is lost
+    {
+        var header = new RtpHeader { PayloadType = 0, SequenceNumber = (ushort)(1000 + index), Timestamp = (uint)(index * 160), Ssrc = 0x1234 };
+        buffer.Insert(header, payload, At(ms));
+    }
+
+    while (buffer.TryDequeue(At(ms), out RtpPlayoutItem item))
+    {
+        Console.WriteLine($"{ms,3} ms  {item.Kind,-7} seq {item.Header.SequenceNumber}  next payload {(item.NextPayload.IsEmpty ? "no" : "yes")}");
+    }
+}
+
+Console.WriteLine(buffer.Statistics);
+```
+
+The first packet plays after the 60 ms initial delay, the lost one comes out as a `Loss` step whose
+`NextPayload` holds packet 5, and once the packets stop the buffer produces `Silence` steps:
+
+```text:no-line-numbers
+ 60 ms  Packet  seq 1000  next payload no
+...
+140 ms  Loss    seq 1004  next payload yes
+160 ms  Packet  seq 1005  next payload no
+...
+260 ms  Silence seq 1010  next payload no
+```
+
+Each step is one of four `RtpPlayoutKind` values:
+
+| Kind | Meaning | What to do |
+| --- | --- | --- |
+| `Packet` | A received packet is due. | Decode `Payload` and play it. |
+| `Loss` | No packet to play: one was lost, or playout is stretched because a packet has not arrived yet. | Conceal, or recover from `NextPayload` (the following packet, when buffered) with a codec that has in-band FEC. |
+| `Silence` | A gap in transmission (discontinuous transmission or a sender pause) with no loss. | Play silence or comfort noise. |
+| `Discard` | A packet dropped to bring the delay down to the target. | Decode it into a sink that keeps nothing, so a stateful decoder stays in step, and play nothing. It takes no playout time. |
+
+`Header` is the received header for `Packet` and `Discard`, and a synthesized one for `Loss` and
+`Silence`. `DurationUnits` is the step's length in RTP clock units, and `IsDiscontinuity` marks the
+first step after a reset, restart, or idle pause. `Payload` and `NextPayload` point into the
+buffer's storage and are valid only until the next call on it.
+
+`Insert` returns an `RtpJitterBufferInsertResult`: `Buffered`; `Late`, after its playout step;
+`Duplicate`; or `Restarted`, for a new SSRC or a sequence jump beyond the buffer, which resets it
+first. Call `ReportFecRecovered` after recovering a `Loss` step from FEC so `Statistics` counts it,
+and `Reset` to start a new stream. [Call Quality](/guides/call-quality#smooth-playout) lists the
+options and statistics.
 
 ## Read And Write RTCP
 
@@ -398,6 +465,8 @@ pass them in. `WebRtcAudioCall` declares no `a=rtcp-fb` and references none of t
   `0xBEDE`, such as two-byte extensions. Read `ExtensionData` yourself.
 - **Views that outlive the buffer.** `RtpPacketView`, `RtcpPacketView`, and the enumerators point
   into your bytes. Copy what you keep before reusing the buffer.
+- **Holding an `RtpPlayoutItem`.** Its spans point into the jitter buffer and change on the next
+  `Insert`, `TryDequeue`, or `Reset`. Decode or copy within the loop.
 - **Jitter in the wrong units.** `arrivalTimestampInRtpClock` must tick at the stream's clock rate,
   48000 for Opus and 8000 for G.711.
 

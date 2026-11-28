@@ -1,10 +1,10 @@
 # Codecs
 
-This guide chooses the audio codecs a call negotiates: Opus from the bundled libopus, G.711, or both, in your order of preference. It is for server developers who need to change the defaults or load their own libopus.
+This guide chooses the audio codecs a call negotiates: Opus from the bundled libopus, G.711, L16, or several, in your order of preference, and explains how each decoder recovers lost packets. It is for server developers who need to change the defaults or load their own libopus.
 
 ## When To Use This
 
-The defaults suit most browser calls, so read this when you need G.711 only, want different Opus encoder settings, run on a platform without the bundled libopus, or want to load a libopus build of your own.
+The defaults suit most browser calls, so read this when you need G.711 only, want different Opus encoder settings, run on a platform without the bundled libopus, want to load a libopus build of your own, or talk to a plain RTP peer that sends linear PCM (L16).
 
 ## The Presets
 
@@ -18,7 +18,7 @@ Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Audio.Rtp` na
 
 Frames are always 16-bit little-endian PCM, and outbound frames are 20 ms. See [Audio Frames](/concepts/audio-frames).
 
-`Opus` takes an `IAudioCodecFactory`, usually `new OpusCodecFactory(libOpusFactory)`. `Pcmu` and `Pcma` use the managed `G711CodecFactory` and need nothing native.
+`Opus` takes an `IAudioCodecFactory`, usually `new OpusCodecFactory(libOpusFactory)`. `Pcmu` and `Pcma` use the managed `G711CodecFactory` and need nothing native. A fourth preset, `RtpAudioCodec.L16`, carries uncompressed PCM for plain RTP peers; see [L16](#l16).
 
 `RtpAudioCodec` is a record, so you adjust a preset with `with { ... }`. `IsAvailable` is a `Func<bool>`, true by default, that a call checks when it writes its description. A codec that returns false is left out of the offer or answer, as if it were not in the list. A codec backed by a native library uses it to load the library on first use instead of when the options are built.
 
@@ -141,16 +141,69 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 };
 ```
 
+## L16
+
+`RtpAudioCodec.L16(sampleRate, channelCount, payloadType)` is linear 16-bit PCM in network byte order, as RFC 3551 section 4.5.11 defines it. It uses the managed `L16CodecFactory` and needs nothing native. `sampleRate` is 8000 or more and doubles as the RTP clock rate; `channelCount` is 1 or 2:
+
+| Call | rtpmap | Payload type |
+| --- | --- | --- |
+| `RtpAudioCodec.L16()` | `L16/16000` | 96 |
+| `RtpAudioCodec.L16(44100, 2)` | `L16/44100/2` | 10 (static) |
+| `RtpAudioCodec.L16(44100)` | `L16/44100` | 11 (static) |
+| `RtpAudioCodec.L16(48000, 1, 97)` | `L16/48000` | 97 |
+
+Without `payloadType`, 44.1 kHz uses its static payload type and every other rate 96. An explicit payload type must be dynamic (96 to 127) or the matching static one; anything else throws `ArgumentOutOfRangeException`. As with every codec, an answer takes the offer's payload type. L16 is not in `RealtimeMediaDefaults.Codecs`; list it yourself, for example in the `Codecs` of an [`RtpAudioSession`](/guides/rtp-audio-session) that talks to a plain RTP peer.
+
+Uncompressed PCM is large: 20 ms at 48 kHz mono is 1920 bytes. The encoder splits a frame larger than 1200 bytes into several equal packets, each with its own duration, so every datagram fits in 1500 bytes with room for the RTP header, an SRTP tag, and TURN overhead. A 20 ms frame at 48 kHz goes out as two packets in mono and four in stereo; at 16 kHz mono it is one 640-byte packet. `new L16CodecFactory(maxPayloadBytes)` changes the 1200-byte limit.
+
+Byte order is part of the encoding. `AudioEncoding.L16` is network (big-endian) order, the RTP format; `AudioEncoding.L16LittleEndian` is little-endian, as some carrier media WebSockets send it. Frames are always little-endian PCM16. `L16Codec`, in `HPD.Audio.Codecs`, converts a buffer either way:
+
+```csharp
+using HPD.Audio.Codecs;
+using HPD.Audio.Rtp;
+
+RtpAudioCodec wideband = RtpAudioCodec.L16();
+RtpAudioCodec stereo = RtpAudioCodec.L16(44100, 2);
+Console.WriteLine($"{wideband.RtpMap.EncodingName}/{wideband.RtpMap.ClockRate} on {wideband.RtpMap.PayloadType}");
+Console.WriteLine($"{stereo.RtpMap.EncodingName}/{stereo.RtpMap.ClockRate}/{stereo.RtpMap.ChannelCount} on {stereo.RtpMap.PayloadType}");
+
+byte[] pcm = [0x02, 0x01, 0xFE, 0xFF]; // 0x0102 and -2, little-endian
+byte[] payload = new byte[pcm.Length];
+if (L16Codec.Encode(pcm, AudioEncoding.L16, payload, out int written) == AudioCodecStatus.Success)
+{
+    Console.WriteLine(Convert.ToHexString(payload, 0, written)); // 0102FFFE
+}
+```
+
+This prints `L16/16000 on 96`, `L16/44100/2 on 10`, and `0102FFFE`. `Encode` and `Decode` return `InvalidInput` for an odd byte count.
+
+A remote description may list a static payload type without an `a=rtpmap` line. The media map then resolves it through its RFC 3551 assignment: 0 is PCMU, 8 is PCMA, 9 is G.722 (for which no codec ships), and 10 and 11 are L16 at 44.1 kHz, stereo and mono.
+
+## Loss Recovery In The Decoders
+
+Each decoder declares what it can do for a lost packet through `Capabilities`, an `AudioDecoderCapabilities` flags value on `IRealtimeAudioDecoder`:
+
+| Decoder | `Capabilities` | What it does for a lost packet |
+| --- | --- | --- |
+| Opus | `ConcealLoss`, `ForwardErrorCorrection` | Rebuilds the packet from the next packet's in-band FEC data when `useinbandfec=1` was negotiated and the next packet is at hand, or runs Opus packet loss concealment. |
+| G.711 (PCMU, PCMA) | `ConcealLoss` | Repeats the last pitch periods with `PcmLossConcealer`, in the style of ITU-T G.711 Appendix I without its 3.75 ms delay, and crossfades the first good frame after the loss. |
+| L16 | `ConcealLoss` | The same `PcmLossConcealer`. |
+
+`PcmLossConcealer`, in `HPD.Audio.Codecs`, finds the pitch of the last good audio, loops the last period (two periods after 10 ms, three after 20 ms), and fades by 20% per 10 ms after the first 10 ms, reaching silence at 60 ms. The crossfade into the next good frame lasts 4 ms per 10 ms lost, at most 10 ms. It needs a sample rate of 8 kHz or more and one or two channels; a G.711 decoder for any other format reports `None`.
+
+A call uses these only with a jitter buffer, which knows a packet is missing when its playout time comes. Without one, packets decode as they arrive and a lost packet leaves a gap. See [Call Quality](/guides/call-quality#smooth-playout).
+
 ## Choosing Between Them
 
-| | Opus | G.711 (PCMU, PCMA) |
-| --- | --- | --- |
-| Frames your code handles | 48000 Hz, 2 channels | 8000 Hz, 1 channel |
-| Native dependency | libopus | None |
-| In-band FEC | Yes, when negotiated | No |
-| Encoder settings | `LibOpusOptions` | None |
+| | Opus | G.711 (PCMU, PCMA) | L16 |
+| --- | --- | --- | --- |
+| Frames your code handles | 48000 Hz, 2 channels | 8000 Hz, 1 channel | The rate and channels you choose |
+| Native dependency | libopus | None | None |
+| In-band FEC | Yes, when negotiated | No | No |
+| Loss concealment (with a jitter buffer) | Opus concealment | `PcmLossConcealer` | `PcmLossConcealer` |
+| Encoder settings | `LibOpusOptions` | None | `L16CodecFactory(maxPayloadBytes)` |
 
-Opus carries 48 kHz stereo and can repair some loss with FEC. G.711 carries 8 kHz mono, needs no native library, and is offered by browsers, which makes PCMU the fallback in the defaults.
+Opus carries 48 kHz stereo and can repair some loss with FEC. G.711 carries 8 kHz mono, needs no native library, and is offered by browsers, which makes PCMU the fallback in the defaults. L16 carries any rate uncompressed, at the cost of bandwidth: 256 kbit/s of payload at 16 kHz mono.
 
 ## Options
 
@@ -181,5 +234,5 @@ A `Codecs` list the browser does not share, such as PCMA alone when the browser 
 
 - [Native libopus](/reference/native-libopus): the bundled RIDs, the build script, and licensing.
 - [Audio Frames](/concepts/audio-frames): the PCM format each codec produces.
+- [Resample Audio](/guides/resample-audio): convert a codec's rate to the rate your model needs.
 - [Call Options](/guides/call-options): every other call option.
-- [Native AOT](/guides/native-aot): publishing with the bundled libopus beside the binary.
