@@ -35,6 +35,10 @@ const plan = [
     ['Bridge Calls', 'guides/bridge-calls'],
     ['Outbound Phone Calls', 'guides/outbound-phone-calls'],
     ['Carrier Security', 'guides/carrier-security'],
+    ['Answer SIP Calls', 'guides/sip-calls'],
+    ['Place SIP Calls', 'guides/sip-outbound-calls'],
+    ['SIP Transfer And Hold', 'guides/sip-transfer-and-hold'],
+    ['SIP Trunk Providers', 'guides/sip-trunk-providers'],
     ['SIP Media', 'guides/sip-media'],
     ['SRTP With SDES', 'guides/srtp-sdes']
   ]],
@@ -79,6 +83,9 @@ const plan = [
     ['CarrierAudioCall', 'reference/carrier-audio-call'],
     ['CarrierCallEndpoint', 'reference/carrier-call-endpoint'],
     ['TwilioCarrier', 'reference/twilio-carrier'],
+    ['SipAudioCall', 'reference/sip-audio-call'],
+    ['SipEndpoint', 'reference/sip-endpoint'],
+    ['SIP Trunks', 'reference/sip-trunks'],
     ['SipSdpNegotiator', 'reference/sip-sdp-negotiator'],
     ['SipStack', 'reference/sip-stack'],
     ['SipInviteSession', 'reference/sip-invite-session'],
@@ -97,6 +104,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['SIP Calls', 'changelog/2026-11-29-sip-calls'],
     ['SIP Signaling And STUN', 'changelog/2026-11-29-sip-signaling'],
     ['DTMF, SIP Media, And SDES', 'changelog/2026-11-28-dtmf-sip-media-and-sdes'],
     ['Carrier Calls', 'changelog/2026-11-28-carrier-calls'],

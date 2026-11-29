@@ -31,7 +31,7 @@ TypeScript sources.
 | `AudioCallFailureValues` | constant | generated | Every `AudioCallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.2.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.3.0`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeAudioCall
@@ -432,7 +432,14 @@ export type AudioCallFailure =
   | 'unknown_call'
   | 'busy'
   | 'invalid_request'
-  | 'media_timeout';
+  | 'media_timeout'
+  | 'remote_busy'
+  | 'no_answer'
+  | 'declined'
+  | 'not_found'
+  | 'unreachable'
+  | 'authentication_failed'
+  | 'not_acceptable';
 ```
 
 Why a call operation failed. Each value is described in [Failure Reasons](/reference/failure-reasons).
@@ -452,6 +459,13 @@ export const AudioCallFailureValues = [
   'busy',
   'invalid_request',
   'media_timeout',
+  'remote_busy',
+  'no_answer',
+  'declined',
+  'not_found',
+  'unreachable',
+  'authentication_failed',
+  'not_acceptable',
 ] as const;
 ```
 

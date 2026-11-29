@@ -6,7 +6,7 @@ What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipm
 | --- | --- | --- |
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
 | Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
-| SIP equipment | Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker, driven by `HPD-Media.Sip` over UDP, TCP, and TLS | Any SIP trunk from a carrier, SIP phone, SBC, or other PBX or proxy |
+| SIP equipment | Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker, driven by `HPD-Media.Sip` and by `SipEndpoint` with trunk configuration, over UDP, TCP, and TLS | Any SIP trunk from a carrier, SIP phone, SBC, or other PBX or proxy |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -131,6 +131,29 @@ These runs drove `HPD-Media.Sip` against the same Asterisk and FreeSWITCH images
 
 Call setup took 12 ms against Asterisk, 35 ms against FreeSWITCH (emulated), and 8 ms through Kamailio.
 
+### SIP Calls
+
+`SipEndpoint` and `SipAudioCall` are verified in the test suite, between endpoints over loopback UDP, TCP, and TLS and against a scripted SIP peer: incoming calls answered, rung, refused, redirected, and timed out; trunk matching, digest challenges, and capacity refusals; outbound calls with every failure outcome, redirects, and the 488 retry without crypto; early media with forking; hold and resume both ways; blind and attended transfer both ways; incoming REFER and Replaces; SIP INFO digits; the media timeout, rekeying, and the longest call; and a soak of 1,000 calls through two endpoints with 5% loss on the signaling links.
+
+The same calls ran against the Docker images above, configured only as trunks, with media from `SipAudioCall`:
+
+| Scenario | Asterisk 22.11.0 | FreeSWITCH 1.11.3 | Kamailio 6.1.6 |
+| --- | --- | --- | --- |
+| IP trunk: inbound and outbound calls, echo median SNR, DTMF both ways | 39.5 dB | 39.5 dB | Through Asterisk, 39.5 dB |
+| Registration trunk: inbound to the registered contact, outbound through the registrar | Yes | Yes | Yes |
+| Outcomes from the dialplan: `remote_busy` (486), `no_answer`, `declined` (603), `not_found` (404), `unreachable` (peer stopped) | Yes | Yes | Yes |
+| Ring, then answer from the handler; early media from us (183) | Yes | Yes | n/a |
+| Early media from the PBX before the answer | Yes | Yes | n/a |
+| Hold and resume both ways (music on hold from the PBX) | Yes | Yes | n/a |
+| Blind transfer and attended transfer from us; REFER from the PBX accepted | Yes | Yes | n/a |
+| SRTP `Required` over TLS; `BestEffort` retried without crypto after 488 | Yes | Yes | n/a |
+| SIP INFO digits | n/a | Yes | n/a |
+| Capacity: 503 with `Retry-After`, then a successful retry | Yes | Yes | Yes |
+
+Call setup took 45 to 62 ms against Asterisk and through Kamailio, and 80 to 85 ms against FreeSWITCH (emulated).
+
+A Chrome 156 call over WebRTC, bridged with `AudioBridge` to a SIP call into Asterisk (Opus 48 kHz to PCMU 8 kHz), carried a tone at 36.0 dB from the browser to the PBX and 36.8 dB back, and RFC 4733 digits from Chrome reached the PBX's dialplan and returned.
+
 Not verified: SIP trunks from a carrier, SBCs, SIP phones, any other PBX or proxy, and SIP over WebSocket or SCTP.
 
 ## TURN Servers
@@ -172,7 +195,7 @@ Every package is marked `IsAotCompatible`.
 
 | Target | What ran | Result |
 | --- | --- | --- |
-| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
+| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; SIP signaling over UDP, TCP, and TLS with a digest REGISTER; SIP calls between `SipEndpoint`s on loopback (an incoming and an outbound call with audio both ways, hold and resume, a blind transfer to a third endpoint, and a busy outcome); the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
 | `osx-arm64` | A minimal app with `MapWebRtcAudioCalls` and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
 | `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
 | `osx-x64`, `linux-x64`, `win-x64` | Nothing | Not verified |

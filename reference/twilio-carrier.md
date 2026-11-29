@@ -134,7 +134,7 @@ Checks `X-Twilio-Signature` on the media socket's upgrade over its `wss` URL wit
 public override CarrierIncomingCall ReadIncomingCall(CarrierHttpRequest request)
 ```
 
-Reads `CallSid`, `From`, `To`, `AccountSid`, and `Direction` from a voice webhook. A `Direction` starting with `outbound` (`outbound-api` for a call `DialAsync` placed, `outbound-dial`) gives `CarrierCallDirection.Outbound`; anything else, `Inbound`. Throws `ArgumentException` when the form has no `CallSid` of `CA` and 32 lowercase hex digits; the endpoint answers that with 400.
+Reads `CallSid`, `From`, `To`, `AccountSid`, and `Direction` from a voice webhook. A `Direction` starting with `outbound` (`outbound-api` for a call `DialAsync` placed, `outbound-dial`) gives `AudioCallDirection.Outbound`; anything else, `Inbound`. Throws `ArgumentException` when the form has no `CallSid` of `CA` and 32 lowercase hex digits; the endpoint answers that with 400.
 
 ### Connect And Reject
 

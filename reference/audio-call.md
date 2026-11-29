@@ -6,6 +6,7 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | --- | --- | --- | --- |
 | `AudioCall` | abstract class | `HPD.Audio.Calls` | One audio call of any kind: its audio, state, failure, end, and statistics. |
 | `AudioCallOptions` | abstract record | `HPD.Audio.Calls` | Options every call kind shares. |
+| `AudioCallDirection` | enum | `HPD.Audio.Calls` | Which side placed a call. |
 | `AudioCallState` | enum | `HPD.Audio.Calls` | The call's state, named as `RTCPeerConnectionState` names it. |
 | `AudioCallFailure` | enum | `HPD.Audio.Calls` | Why a call or a call operation failed. |
 | `AudioCallException` | class | `HPD.Audio.Calls` | A failed call operation, with the reason. |
@@ -19,7 +20,7 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | `DtmfToneDetector`, `DtmfDetectorOptions` | class, record | `HPD.Audio.Calls` | Finds Q.23 digits in decoded mono 16-bit PCM. |
 | `DtmfDeduplicator` | class | `HPD.Audio.Calls` | Merges in-band and out-of-band digits so a key sent both ways is delivered once. |
 
-All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call) and a [`CarrierAudioCall`](/reference/carrier-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
+All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call), a [`CarrierAudioCall`](/reference/carrier-audio-call), and a [`SipAudioCall`](/reference/sip-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
 
 ## AudioCall
 
@@ -27,13 +28,14 @@ All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Aud
 public abstract class AudioCall : IAsyncDisposable
 ```
 
-One audio call of any kind. `InboundAudio` and `OutboundAudio` carry the audio, `State` follows the connection, and `HangUpAsync` or disposal ends it. Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued.
+One audio call of any kind. `InboundAudio` and `OutboundAudio` carry the audio, `State` follows the connection, and `HangUpAsync` or disposal ends it. Both audio endpoints exist before the call connects and stay the same objects for the whole call, so a handler or an `AudioBridge` can wire them up front. Inbound audio arrives once media flows; outbound frames are dropped, not queued, until the call kind opens its outbound path: when the call connects, or earlier for early media the call kind starts on purpose.
 
 Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescription` and renegotiation, `RtpAudioCall` for `Session`, [`CarrierAudioCall`](/reference/carrier-audio-call) for `Info` and `CarrierStatistics`.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
 | `Id` | property | The call id, such as `pc_3f9a0c51d2e87b46` for a WebRTC call, or the carrier's call id for a phone call. |
+| `Direction` | property | Which side placed the call. |
 | `State` | property | The call's state. |
 | `Failure` | property | Why the call failed, or null. |
 | `End` | property | Why the call ended, or null while it runs. |
@@ -57,6 +59,14 @@ public string Id { get; }
 ```
 
 The call id, never empty. An `AudioCallHost` keys its calls by it, and the WebRTC signaling sends it as `pc_id`.
+
+### Direction
+
+```csharp
+public AudioCallDirection Direction { get; }
+```
+
+Which side placed the call, set by the call kind when it creates the call: `Inbound` when the peer called and this side answered, `Outbound` when this side placed it. A WebRTC call from `AnswerAsync` (and so every call `WebRtcAudioCallEndpoint` admits) is `Inbound`, and one from `OfferAsync` is `Outbound`. A `CarrierAudioCall` takes the carrier's direction, `CarrierCallInfo.Direction`. A `SipAudioCall` is `Inbound` for an INVITE a `SipEndpoint` accepted and `Outbound` for one it placed with `PlaceCallAsync`, including a call placed for an accepted transfer. See [AudioCallDirection](#audiocalldirection).
 
 ### State
 
@@ -98,9 +108,9 @@ Null when `AudioCallOptions.InboundAudioSink` is set, or when the call does not 
 public IAudioSink? OutboundAudio { get; }
 ```
 
-The sink for audio to send, in the same PCM format as `InboundAudio`; `PreferredFormat` gives it. Frames written before the call connects are dropped and `TryWrite` returns true. Once the call closes, `TryWrite` returns false.
+The sink for audio to send, in the same PCM format as `InboundAudio`; `PreferredFormat` gives it. The format stays the same for the whole call, even when the call kind's media changes codec underneath. Frames written before the call kind opens its outbound path (on connect for WebRTC and carrier calls; on connect, or when early media starts on an incoming call, for SIP calls) are dropped and `TryWrite` returns true. Once the call closes, `TryWrite` returns false.
 
-Once connected, the call kind's outbound path decides queuing. An RTP call paces by default (`RtpAudioCallOptions.Pacing`): frames written ahead of real time wait in a queue and go out one frame duration apart. Then:
+Once the path is open, the call kind's outbound path decides queuing. An RTP call paces by default (`RtpAudioCallOptions.Pacing`): frames written ahead of real time wait in a queue and go out one frame duration apart. Then:
 
 | Member | Behavior |
 | --- | --- |
@@ -235,6 +245,26 @@ public ValueTask DisposeAsync()
 
 The same as `HangUpAsync()`: ends the call with `HungUp`.
 
+### Members For Call Kinds
+
+A call kind derives from `AudioCall` and uses its protected members to run the audio endpoints:
+
+```csharp
+protected AudioCall(string id, AudioCallDirection direction, AudioCallOptions options);
+protected AudioFormat? AudioEndpointFormat { get; }
+protected void CreateAudioEndpoints(AudioFormat pcm, bool canReceive, bool canSend);
+protected void AttachOutbound(IAudioSink? sink);
+protected void OpenOutbound();
+```
+
+| Member | Behavior |
+| --- | --- |
+| Constructor | Sets `Id`, `Direction`, and the options. Throws `ArgumentOutOfRangeException` for an undefined direction or a non-positive `InboundFrameCapacity`. |
+| `AudioEndpointFormat` | The PCM format of both endpoints, or null before `CreateAudioEndpoints`. |
+| `CreateAudioEndpoints` | Creates `InboundAudio` (or wires `InboundAudioSink`) and `OutboundAudio` in one PCM format. A call kind may call it from its constructor, before any media is negotiated. It runs once per call; a second call throws `InvalidOperationException`. |
+| `AttachOutbound` | Sets where `OutboundAudio` frames go once the outbound path is open, or null for nowhere. A later call replaces the target, such as a replacement media session, and keeps the gate's state. |
+| `OpenOutbound` | Opens the outbound path. Before it, frames are dropped even with a sink attached, so a call kind can attach its media early (to receive early media, say) without the application being heard. Opening an open path does nothing. `WebRtcAudioCall` and `CarrierAudioCall` open it when they connect; `SipAudioCall` opens it when it connects or starts early media, so an outbound SIP call never sends audio before the 200 OK. |
+
 ## AudioCallOptions
 
 ```csharp
@@ -254,6 +284,21 @@ The options every call kind shares. Each kind derives its own record: `RtpAudioC
 | `InboundFrameCapacity` | `int` | 50 | How many decoded frames `InboundAudio` buffers before dropping. Must be positive. |
 | `DetectInBandDtmf` | `bool` | false | Runs a `DtmfToneDetector` on the decoded inbound audio and publishes the digits it finds with `DtmfSource.InBand`. An in-band digit is delivered 200 ms after its tone ends, and dropped when the same key arrives out-of-band within 200 ms. Costs CPU on every inbound frame. Call kinds without decoded inbound audio ignore it. |
 
+## AudioCallDirection
+
+```csharp
+public enum AudioCallDirection
+{
+    Inbound,
+    Outbound
+}
+```
+
+| Value | Meaning |
+| --- | --- |
+| `Inbound` | The peer placed the call and this side answered it. |
+| `Outbound` | This side placed the call. |
+
 ## AudioCallState
 
 ```csharp
@@ -270,8 +315,8 @@ public enum AudioCallState
 
 | Value | Meaning |
 | --- | --- |
-| `New` | Created; not yet connecting. A WebRTC call from `OfferAsync` stays here until `AcceptAnswerAsync`. |
-| `Connecting` | The call is setting up its connection, or a WebRTC ICE restart is moving it to a new path. |
+| `New` | Created; not yet connecting. A WebRTC call from `OfferAsync` stays here until `AcceptAnswerAsync`; an incoming SIP call stays here until it rings, starts early media, or is answered. |
+| `Connecting` | The call is setting up its connection, or a WebRTC ICE restart is moving it to a new path. A SIP call is `Connecting` while it rings or plays early media; `SipAudioCall.Progress` says which. |
 | `Connected` | Media can flow. |
 | `Disconnected` | The connection has lapsed; the call may return to `Connected` or fail. |
 | `Failed` | The call failed; `Failure` holds the reason. Only `Closed` can follow. |
@@ -293,7 +338,14 @@ public enum AudioCallFailure
     UnknownCall,
     Busy,
     InvalidRequest,
-    MediaTimeout
+    MediaTimeout,
+    RemoteBusy,
+    NoAnswer,
+    Declined,
+    NotFound,
+    Unreachable,
+    AuthenticationFailed,
+    NotAcceptable
 }
 ```
 
@@ -312,6 +364,13 @@ Each member serializes to a snake_case wire name through `JsonStringEnumMemberNa
 | `Busy` | `busy` | The host already runs as many calls as `MaxCalls` allows. |
 | `InvalidRequest` | `invalid_request` | A signaling request was not valid JSON or lacked a required member. |
 | `MediaTimeout` | `media_timeout` | No media arrived from the peer for the call's media timeout; the peer is presumably gone. |
+| `RemoteBusy` | `remote_busy` | The party called is busy. `Busy` is this host being full. |
+| `NoAnswer` | `no_answer` | Nobody answered before the ringing timeout, or the far end reported no answer. |
+| `Declined` | `declined` | The called party or its network refused the call. |
+| `NotFound` | `not_found` | The number or address called does not exist. |
+| `Unreachable` | `unreachable` | The call could not be delivered: the destination did not resolve, did not respond, or failed on its side. |
+| `AuthenticationFailed` | `authentication_failed` | The far end refused this side's credentials, or asked for credentials this side does not have. |
+| `NotAcceptable` | `not_acceptable` | The two sides share no media they both accept, including the media encryption. |
 
 Causes, HTTP statuses, and fixes for each reason are in [Failure Reasons](/reference/failure-reasons).
 
@@ -335,17 +394,21 @@ public enum AudioCallEnd
     RemoteHungUp,
     Failed,
     HandlerFaulted,
-    HostStopped
+    HostStopped,
+    Rejected,
+    Transferred
 }
 ```
 
 | Value | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or the call was hung up or disposed. |
-| `RemoteHungUp` | The peer hung up. A WebRTC client's `DELETE /offer` ends the call this way, and so does an offer with `restart_pc: true` for the call it replaces. |
+| `RemoteHungUp` | The peer hung up. A WebRTC client's `DELETE /offer` ends the call this way, and so does an offer with `restart_pc: true` for the call it replaces. A SIP call ends this way on the peer's BYE, whatever its `Reason`, or a caller's CANCEL. |
 | `Failed` | The call failed; `Failure` says why. A browser that closes its peer connection without hanging up ends the call this way, once ICE consent expires, with `ice_failed`. |
 | `HandlerFaulted` | The host's handler threw before the call ended. See [AudioCallHost](/reference/audio-call-host#handler-exceptions). |
 | `HostStopped` | The host or the endpoint that admitted the call was disposed. |
+| `Rejected` | This side refused an incoming call before answering it: `SipAudioCall.RejectAsync` or `RedirectAsync`. |
+| `Transferred` | The call left this side through a transfer: a successful `SipAudioCall.TransferAsync`, a REFER the endpoint accepted, or an INVITE with Replaces. |
 
 ## AudioCallStatistics
 
@@ -381,7 +444,8 @@ public enum DtmfSource
 {
     Rfc4733,
     Carrier,
-    InBand
+    InBand,
+    SipInfo
 }
 ```
 
@@ -390,6 +454,7 @@ public enum DtmfSource
 | `Rfc4733` | RFC 4733 telephone-event packets in the media stream. |
 | `Carrier` | The carrier's own signaling, such as a media-stream event from a telephony provider. |
 | `InBand` | Q.23 dual tones in the call's decoded audio, found by `DtmfToneDetector`. |
+| `SipInfo` | A SIP INFO request carrying the digit, as `application/dtmf-relay` or `application/dtmf`. |
 
 ## DtmfEvent
 
@@ -492,6 +557,6 @@ Merges in-band digits with out-of-band ones (`Rfc4733` or `Carrier`) of the same
 ## Related
 
 - [AudioCallHost](/reference/audio-call-host): runs a handler for every call and ends it.
-- [WebRtcAudioCall](/reference/webrtc-audio-call): the WebRTC call and its options.
+- [WebRtcAudioCall](/reference/webrtc-audio-call) and [SipAudioCall](/reference/sip-audio-call): the WebRTC and SIP calls and their options.
 - [Failure Reasons](/reference/failure-reasons): every reason, where it surfaces, and how to respond.
 - [How A Call Works](/concepts/how-a-call-works): the layers behind these members.

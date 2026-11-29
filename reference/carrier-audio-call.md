@@ -6,7 +6,6 @@ Every public member of `CarrierAudioCall`, the phone call carried over a carrier
 | --- | --- | --- |
 | `CarrierAudioCall` | sealed class | A phone call over a carrier's media WebSocket, such as Twilio Media Streams. |
 | `CarrierCallInfo` | sealed class | What the carrier said about the call when its stream started. |
-| `CarrierCallDirection` | enum | Who placed the call. |
 | `CarrierAudioCallOptions` | sealed record | The call's audio rate, framing, playout, pacing, and limits. |
 | `CarrierPlayoutOptions` | sealed record | Paced inbound playout. |
 | `CarrierAudioCallStatistics` | record struct | The carrier-specific media counters. |
@@ -191,26 +190,11 @@ public sealed class CarrierCallInfo
 | `AccountId` | `string?` | The carrier account the call belongs to, or null when the carrier does not say. |
 | `From` | `string?` | The caller's number, or null when unknown. |
 | `To` | `string?` | The called number, or null when unknown. |
-| `Direction` | `CarrierCallDirection` | `Inbound` when a caller dialed one of your numbers, `Outbound` when you dialed out. |
+| `Direction` | `AudioCallDirection` | `Inbound` when a caller dialed one of the carrier's numbers, `Outbound` when this side dialed out through the carrier, such as with `TwilioCarrier.DialAsync`. It is also the call's `AudioCall.Direction`. `AudioCallDirection` is in `HPD.Audio.Calls`; see [AudioCall](/reference/audio-call#audiocalldirection). |
 | `CustomParameters` | `IReadOnlyDictionary<string, string>` | The parameters the answer attached to the stream, without the ones the provider package adds for itself. |
 | `MediaFormat` | `EncodedAudioFormat` | The stream's audio: G.711 PCMU or PCMA, mono, at the carrier's rate (8000 for the public telephone network). |
 
 `Carrier`, `CallId`, `StreamId`, and `MediaFormat` are `required`; a provider's protocol fills them from the start message.
-
-## CarrierCallDirection
-
-```csharp
-public enum CarrierCallDirection
-{
-    Inbound,
-    Outbound
-}
-```
-
-| Value | Meaning |
-| --- | --- |
-| `Inbound` | A caller dialed one of the carrier's numbers. |
-| `Outbound` | This side dialed out through the carrier, such as with `TwilioCarrier.DialAsync`. |
 
 ## CarrierAudioCallOptions
 

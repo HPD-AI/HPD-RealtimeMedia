@@ -186,7 +186,7 @@ What `Carrier.ReadIncomingCall` reads from a webhook, and what `Answer` decides 
 | `From` | `string?` | The caller's number, or null when unknown. |
 | `To` | `string?` | The called number, or null when unknown. |
 | `AccountId` | `string?` | The carrier account, or null when the carrier does not say. |
-| `Direction` | `CarrierCallDirection` | Who placed the call. |
+| `Direction` | `AudioCallDirection` | Who placed the call: `Inbound` or `Outbound` (`HPD.Audio.Calls`). |
 | `Form` | `IReadOnlyList<KeyValuePair<string, string>>` | The webhook's form fields, in order. |
 | `Query` | `IReadOnlyList<KeyValuePair<string, string>>` | The webhook URL's query fields, in order. |
 

@@ -1,10 +1,14 @@
 # SIP Media
 
-This guide runs the media of a SIP call with `HPD-Audio.Sip`: the SDP offer and answer for one audio stream, and the RTP session that carries it. It is for developers connecting to a PBX, a SIP trunk, or a SIP phone.
+This guide runs the media of a SIP call yourself with `SipSdpNegotiator` and `SipRtpMedia`: the SDP offer and answer for one audio stream, and the RTP session that carries it. It is for developers who bring their own SIP signaling, or who need the layer beneath `SipAudioCall`.
 
 ## When To Use This
 
-`HPD-Audio.Sip` handles SDP and media. It does not send or receive SIP messages; the signaling hands the package the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP the package writes. The signaling can be `HPD-Media.Sip`, whose [`SipInviteSession`](/reference/sip-invite-session) carries session descriptions as opaque bodies through an `ISipSessionDescriptionHandler`: put a `SipSdpNegotiator` behind that handler. It can also be another SIP stack. The two packages do not reference each other.
+Most applications do not need this page. [`SipEndpoint`](/guides/sip-calls) answers and places SIP calls through trunks, and each [`SipAudioCall`](/reference/sip-audio-call) runs its media with exactly these two types: a `SipSdpNegotiator` behind its session's description handler and a `SipRtpMedia` beneath its audio endpoints. Use them directly when the call model does not fit: another SIP stack, a B2BUA of your own, or media tests.
+
+On their own, the negotiator and the media handle SDP and RTP and send no SIP messages. The signaling hands them the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP they write. With `HPD-Media.Sip`, [`SipInviteSession`](/reference/sip-invite-session) carries session descriptions as opaque bodies through an `ISipSessionDescriptionHandler`: put a `SipSdpNegotiator` behind that handler, as `SipAudioCall` does.
+
+`HPD-RealtimeMedia` brings the package; a project without it adds it:
 
 ```bash
 dotnet add package HPD-Audio.Sip
@@ -290,7 +294,7 @@ SDES is off by default. When you turn it on, remember that the keys travel in th
 
 ## Next
 
+- [Answer SIP Calls](/guides/sip-calls): SIP calls through `SipEndpoint`, which runs this media for you.
 - [SipSdpNegotiator](/reference/sip-sdp-negotiator): every member, `SipRtpMedia`, and the failures.
 - [SRTP With SDES](/guides/srtp-sdes): keying SIP media with `a=crypto`.
 - [DTMF](/guides/dtmf): digits on SIP media and every other call kind.
-- [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat): port pairs and latching.

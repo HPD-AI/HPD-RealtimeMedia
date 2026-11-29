@@ -120,7 +120,7 @@ static async Task EchoAsync(AudioCall call, CancellationToken ct)
 
 - is OpenAPI 3.1;
 - includes only operations tagged `WebRtcAudioCalls`, so your other routes stay out of it;
-- has the title `HPD Realtime Media signaling` and the version `2.2.0` (`ContractVersion`);
+- has the title `HPD Realtime Media signaling` and the version `2.3.0` (`ContractVersion`);
 - lists no servers, because each deployment serves it at its own address;
 - types integers as JSON numbers only. ASP.NET Core's web JSON defaults also read numbers from strings and say so in the schema; a schema transformer removes the string type and its pattern.
 

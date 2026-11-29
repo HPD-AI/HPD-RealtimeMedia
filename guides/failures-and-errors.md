@@ -30,6 +30,8 @@ Once a call has ended, `call.End` says why. It is an `AudioCallEnd`, and it stay
 | `Failed` | The call failed. `call.Failure` says why, such as `IceFailed`. |
 | `HandlerFaulted` | The handler threw before the call ended. |
 | `HostStopped` | The `AudioCallHost` or the `WebRtcAudioCallEndpoint` was disposed. |
+| `Rejected` | This side refused an incoming call before answering it. |
+| `Transferred` | The call left this side through a transfer. |
 
 The first reason sticks: a call that failed and is then hung up keeps `Failed`. Every ending leads to the `Closed` state, and `InboundAudio` completes.
 

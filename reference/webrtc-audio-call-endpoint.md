@@ -322,7 +322,7 @@ The OpenAPI document name the clients are generated from, on `WebRtcAudioCallSer
 ## ContractVersion
 
 ```csharp
-public const string ContractVersion = "2.2.0";
+public const string ContractVersion = "2.3.0";
 ```
 
 The signaling contract version, written to the document's `info.version`, on `WebRtcAudioCallServiceCollectionExtensions`.
@@ -357,7 +357,7 @@ The `application/problem+json` body (RFC 9457) for a refused signaling request. 
 
 | Method | Description |
 | --- | --- |
-| `StatusCodeFor(reason)` | The HTTP status for a reason: 404 for `UnknownCall`; 409 for `Busy` and `InvalidState`; 500 for `IceFailed` and `DtlsFailed`; 400 for every other reason. |
+| `StatusCodeFor(reason)` | The HTTP status for a reason: 404 for `UnknownCall` and `NotFound`; 409 for `Busy`, `InvalidState`, and `RemoteBusy`; 500 for `IceFailed` and `DtlsFailed`; 408 for `NoAnswer`; 403 for `Declined`; 502 for `Unreachable`; 401 for `AuthenticationFailed`; 400 for every other reason. |
 | `From(exception)` | Builds the body from an `AudioCallException`: `type` is `urn:hpd:realtime-media:` plus the wire name, `title` is the wire name with spaces for underscores, `status` is from `StatusCodeFor`, `detail` is the exception message, and `reason` is the exception's `Reason`. Throws `ArgumentNullException` when `exception` is null. |
 
 Outside ASP.NET Core, `From` builds the same refusal bodies. `AudioCallProblem` is in the `HPD-RealtimeMedia.AspNetCore` package.

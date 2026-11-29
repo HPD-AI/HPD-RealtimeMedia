@@ -130,8 +130,10 @@ One sentence on what is listed.
   carry `c=IN IP4 0.0.0.0` right after the `m=` line.
 - A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
   the call does.
-- The signaling contract version is `2.2.0`, with 19 conformance fixtures (13 refusals, covering the eleven
-  reasons including `media_timeout`, plus two unexpected responses).
+- The signaling contract version is `2.3.0`, with 26 conformance fixtures (6 requests and 20 refusals: one
+  for each of the eighteen reasons, from `offer_rejected` through `media_timeout` and the seven call outcomes
+  `remote_busy`, `no_answer`, `declined`, `not_found`, `unreachable`, `authentication_failed`, `not_acceptable`,
+  plus two unexpected responses). `busy` is "this host is full"; `remote_busy` is "the party called is busy".
 - Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
   `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.
   (`AudioSampleFormat.Pcm16`, the frame sample format, is a different, current name.)
@@ -172,6 +174,12 @@ One sentence on what is listed.
   non-upgrade media requests are 400 `invalid_request` problems in ASP.NET Core.
 - Do not claim a real Twilio call was made. Say "a real Twilio call is not verified"; everything was
   run against a fake Twilio in the test suite. Do not name the examples folder.
+- SIP samples: host SIP calls in the same `AudioCallHost` (`calls`) and cast to `SipAudioCall` only for SIP members
+  (`Info`, `Progress`, hold, transfer, `AnswerAsync` after a `Ring` decision). A handler waits with
+  `WaitForConnectedAsync` before relying on audio, since an answered call reaches it before the ACK. Trunk types and
+  `SipEndpoint` are in `HPD.Audio.Sip`; `SipListenerOptions`, `SipTransportProtocol`, `SipCredentials`, `SipUri`, and
+  `SipNameAddress` are in `HPD.Media.Sip`. With `AddSipEndpoint`, register the host with
+  `builder.Services.AddSingleton(new AudioCallHost(...))`.
 - `AudioBridge` needs `InboundAudio` on both legs (no `InboundAudioSink`). A handler that runs a
   bridge awaits `RunAsync` or `Completion`; returning hangs up its own leg. `StopAsync` hangs up
   nobody.
@@ -316,8 +324,8 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `SuppressAudioDuringEvents` true, `ReceiveEndTimeout` null = max(5 remote ptime, 250 ms). Generator
   -9/-7 dBm0, 2 ms ramps, 50 ms gap; detector `MinLevelDbm0` -30, twist 8/4 dB, `MinTone`/`MinPause` 40 ms.
   TypeScript `sendDtmf(tones, 100, 70)`, 40-6000 ms, gap >= 30, throws `dtmf_unavailable` synchronously.
-- **SIP media** (code, tests, and PBX interop). `HPD-Audio.Sip` handles SDP and media only; it sends no SIP
-  messages and does not reference `HPD-Media.Sip`. `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
+- **SIP media** (code, tests, and PBX interop). `SipSdpNegotiator` and `SipRtpMedia` in `HPD-Audio.Sip` handle SDP and media
+  only and send no SIP messages; `SipAudioCall` runs them behind its session (see **SIP calls**). `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
   answers, separate RTCP on RTP + 1 (mux answered, not offered), `Sdes` `SdesMode.Off`, latching `Follow`,
   inactivity 30 s / 15 s, idle fill `Silence`, pacing on. `SipRtpMedia.Bind` binds an even/odd pair.
   Interop with Asterisk 22.11.0 (`andrius/asterisk:22.11.0_debian-trixie`) and FreeSWITCH 1.11.3
@@ -325,18 +333,50 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   ways, SDES 128_80/_32 on both, FreeSWITCH also AES-256-CM and AEAD-AES-128/256-GCM, Asterisk refuses
   AES-192/256/GCM (488), FreeSWITCH AES-192 not interoperable, best-effort SDES 488 on FreeSWITCH,
   latching through Docker NAT, rtcp-mux RTT on both, separate RTCP RTT on Asterisk only, hold, rekey,
-  offer-less, early media, CN PT 13. Those PBX runs did not use `HPD-Media.Sip`. Never claim a SIP trunk was
-  tested, or that `HPD-Media.Sip` was run against a PBX, proxy, or trunk.
+  offer-less, early media, CN PT 13. Those runs used a test-only SIP peer; the `HPD-Media.Sip` and `SipEndpoint`
+  runs are listed below. Never claim a SIP trunk from a carrier was tested.
 - **SIP signaling** (code and tests). `HPD-Media.Sip` (namespace `HPD.Media.Sip`) is a SIP user agent: `SipStack`
   over UDP, TCP, and TLS, RFC 3263 DNS (`SipDnsResolver`), transactions, dialogs, `SipInviteSession` with
   offer/answer over opaque bodies through `ISipSessionDescriptionHandler` (which includes `AnswerDiscarded`),
   100rel, UPDATE, session timers, REFER, digest client and server (`SipCredentials`, `SipDigestServer`),
   `SipRegistration`, and `SipOptionsPinger`. It references `HPD-Buffers`, `HPD-Media.Diagnostics`, and
   `HPD-Media.Stun`, and no audio package. TLS, digest authentication, registration, NAPTR/SRV, and calls over
-  UDP, TCP, and TLS ran between two stacks on loopback and in the Native AOT smoke app. Nothing attaches a SIP
-  session to `AudioCallHost` as an `AudioCall`: never describe or promise a SIP call kind, a SIP endpoint, or
-  trunk configuration. To pair the stack with SIP media, the application writes a description handler over
-  `SipSdpNegotiator`. Proxy, registrar, B2BUA, WebSocket, and SCTP are not implemented.
+  UDP, TCP, and TLS ran between two stacks on loopback and in the Native AOT smoke app. `SipEndpoint` (in
+  `HPD-Audio.Sip`) attaches SIP sessions to `AudioCallHost` as `SipAudioCall`s; an application that brings its own
+  signaling writes a description handler over `SipSdpNegotiator` instead. Proxy, registrar, B2BUA, WebSocket, and
+  SCTP are not implemented.
+- **SIP calls** (code and tests). `HPD-Audio.Sip` (namespace `HPD.Audio.Sip`) holds `SipEndpoint`, `SipAudioCall`, and the
+  trunk types; `HPD-RealtimeMedia` brings it, and `HPD-RealtimeMedia.AspNetCore` adds `AddSipEndpoint` (a singleton plus a
+  hosted service; it resolves the `AudioCallHost` singleton). `new SipEndpoint(calls, new SipEndpointOptions { Listeners =
+  [...], Trunks = [...], Calls = RealtimeMediaDefaults.Sip })`, then `StartAsync`; name the endpoint `sip`. There is no
+  public `SipAudioCall` constructor. `RealtimeMediaDefaults.Sip` is PCMU then PCMA (no Opus, no G.722: the library has no
+  G.722 codec). Incoming: 503 when stopping; 32 s replay of final refusals (Call-ID and From tag); trunk match (403 unknown
+  source, 404 number not accepted, 403 caller not allowed; `AcceptCallsWithoutTrunk` admits the first two); digest 401
+  (`stale=true`), 400 malformed, 403 wrong, `AuthenticationLimits` 32 failures per 30 s per source then 403 without a
+  challenge (at most 10/s, then dropped); capacity 503 `Retry-After: 5` (host `MaxCalls`, trunk `MaxConcurrentCalls`, no
+  RTP pair); Replaces (481/400/486/603); offer check 488 with `Warning`; `IncomingCall` (default `Answer`;
+  `DecisionTimeout` 10 s, max 30 s, then 500 `Decision Failed`); admission; then `Ring` (180, refreshed every 150 s,
+  `RingingTimeout` 60 s then 480 and `no_answer`) or `Answer` (200 sent without waiting: the handler may see the call
+  before `Connected`). An incoming call is `New` until it rings, starts early media, or is answered. `RejectAsync` default
+  486, `RedirectAsync` default 302, both end `Rejected`; `HangUpAsync` on an unanswered incoming call sends 603 (503 for
+  `HostStopped`). Outbound: `PlaceCallAsync` takes the limiter slot, binds media, admits, sends the INVITE, returns the
+  call; `Progress` `Trying`/`Ringing`/`EarlyMedia`; outbound audio gated until connected; ringing timeout CANCEL and
+  `no_answer`; up to 3 `sip:`/`sips:` redirects; one 488 retry without crypto for `BestEffort`. Failure mapping: 486/600
+  or Q.850 17 `remote_busy`; 408/480 or 18/19/20/31 `no_answer`; 603/403/other 6xx or 21 `declined`; 404/410/484/485/604 or
+  1/2/3/22/28 `not_found`; 401/407 `authentication_failed`; 488/606/415/406 or 65/79/88 `not_acceptable`; everything else
+  `unreachable`; a Q.850 cause other than 16 wins; 503 and 486/403 with a Twilio or Telnyx capacity marker are
+  `unreachable`. A peer BYE (any Reason) or CANCEL ends `RemoteHungUp`. Hold: `HoldAsync`/`ResumeAsync` (re-INVITE;
+  UPDATE in an early dialog), `SipHoldStyle` `SendOnly`/`Inactive`/`LegacyZeroAddress`, refused re-INVITE throws
+  `RenegotiationRejected` and leaves the call unchanged. Transfer: `TransferAsync(string)` (REFER, `Timeout` 30 s,
+  `HangUpWait` 2 s) and `TransferAsync(SipAudioCall)` (Replaces); outcomes `Succeeded`, `Failed`, `Rejected`, `TimedOut`,
+  `NoSubscription`, `CallEnded`, `Unknown`; incoming REFER via `TransferRequested` (default 603; 500 late; 491 during a
+  transfer); incoming Replaces answered without the hook. INFO DTMF (`dtmf-relay`, `dtmf`) published as `SipInfo`,
+  deduplicated with RFC 4733 within 150 ms. `Encryption` `Off` by default; keys only over TLS unless
+  `AllowKeysOverInsecureSignaling`. Verified against Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker
+  through trunk configuration (IP and registration trunks, every failure outcome, ring and answer, early media both
+  ways, hold, blind and attended transfer, REFER from the PBX, SRTP over TLS, the 488 retry, INFO DTMF, capacity), echo
+  39.5 dB; a Chrome call bridged to Asterisk with `AudioBridge` measured 36.0 dB and 36.8 dB with RFC 4733 crossing.
+  No call through a carrier's SIP trunk is verified: never claim one.
 - **STUN codec** (code and tests). `HPD-Media.Stun` (namespace `HPD.Media.Stun`) holds `StunMessage`,
   `StunMessageWriter`, `StunBindingMessage`, `StunSaslPrep`, and `StunTransactionId`; `HPD-Media.WebRTC` and
   `HPD-Media.Sip` reference it. Outside `changelog/`, never place those types in `HPD.Media.WebRTC` or write
@@ -344,9 +384,9 @@ from the code and tests. Use them as stated, and keep pages consistent with them
 - **SDES** (code and tests). Eight suites; offered by default (when on) 128_80, 256_80, 128_32; all eight
   accepted. Keys travel in SDP: `Required` is meaningful only over SIP TLS. Lifetime absent = 2^48 SRTP /
   2^31 SRTCP; `KeyExpired` status and `RtpSessionAlert.KeyExpired`. Rekey grace 2 s.
-- **Media timeout.** No shipped call kind sets `Inactivity`: `WebRtcAudioCall` relies on ICE consent.
-  `media_timeout` arises only for an `RtpAudioCall` subclass with `Inactivity` and `SessionAlertHandler`;
-  sessions and SIP media report `RtpSessionAlert.MediaTimeout` through `Alert`.
+- **Media timeout.** `SipAudioCall` sets `Inactivity` by default (30 s, 15 s, suspended while either side holds)
+  and fails with `media_timeout` after BYE `Reason: Q.850;cause=102`. `WebRtcAudioCall` sets none and relies on ICE
+  consent. Raw sessions and `SipRtpMedia` report `RtpSessionAlert.MediaTimeout` through `Alert` without failing anything.
 - **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
   (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
   it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
@@ -361,7 +401,9 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   (the Twilio echo server with DTMF), `troubleshooting`.
 - Concepts: `how-a-call-works`, `signaling`, `connecting`, `securing`, `realtime-networking`,
   `audio-frames`, `glossary`.
-- Guides: `call-options` (the three option levels, and pacing), `place-a-call`, `restart-and-recovery`,
+- Guides: `sip-calls` (`SipEndpoint`, trunks, the decision hook, ring and answer, early media), `sip-outbound-calls`
+  (`PlaceCallAsync`, caller ID, outcomes, `AddSipEndpoint`), `sip-transfer-and-hold`, `sip-trunk-providers` (provider
+  facts with links; anything else marked unconfirmed), `call-options` (the three option levels, and pacing), `place-a-call`, `restart-and-recovery`,
   `failures-and-errors`, `multiple-endpoints` (one host, several front ends), `bridge-calls`
   (phone to browser with `AudioBridge`), `outbound-phone-calls` (`DialAsync` and the status callback),
   `carrier-security` (signatures, `PublicBaseUrl`, stream tokens, `TokenKey`),
@@ -376,9 +418,10 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
   `ICarrierProtocol`, and `MapCarrierCalls`), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`, `sip-stack`, `sip-invite-session`,
-  `sip-registration`, `sip-dns`, `sip-digest`.
+  `sip-registration`, `sip-dns`, `sip-digest`, `sip-audio-call`, `sip-endpoint` (including `AddSipEndpoint` and
+  `RealtimeMediaDefaults.Sip`), `sip-trunks`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-11-29-sip-calls`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 
@@ -398,15 +441,12 @@ Phone calls through Twilio add the provider package, which nothing else referenc
 dotnet add package HPD-Audio.Carriers.Twilio
 ```
 
-SIP media adds its package, which nothing else references (it brings `HPD-Media.Sdes`):
+SIP calls, SIP media, and SIP signaling arrive through `HPD-RealtimeMedia`: it references `HPD-Audio.Sip`, which
+brings `HPD-Media.Sip` (with `HPD-Media.Stun`) and `HPD-Media.Sdes`. A project without `HPD-RealtimeMedia` adds the
+layer it uses:
 
 ```bash
 dotnet add package HPD-Audio.Sip
-```
-
-SIP signaling adds its package, which nothing else references (it brings `HPD-Media.Stun`):
-
-```bash
 dotnet add package HPD-Media.Sip
 ```
 
@@ -458,6 +498,8 @@ Paths below are absolute. `FW` is
 | Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierCallEndpointRouteBuilderExtensions.cs` |
 | Twilio conformance fixtures | `RM/contracts/conformance/carriers/twilio.json` |
 | SIP media: negotiator, media binding, options | `RM/src/HPD-Audio.Sip/` (`SipSdpNegotiator.cs`, `SipRtpMedia.cs`, `SipMediaOptions.cs`, `SipMediaTypes.cs`, `SipMediaEnums.cs`, `README.md`) |
+| SIP calls: the call, the endpoint, trunks | `RM/src/HPD-Audio.Sip/Calls/`, `RM/src/HPD-Audio.Sip/Endpoint/`, `RM/src/HPD-Audio.Sip/Trunks/`, `RM/src/HPD-RealtimeMedia.AspNetCore/SipEndpointServiceCollectionExtensions.cs` |
+| SIP calls proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Sip.Tests/` (`Calls/`, `Endpoint/`, `Trunks/`), `.../HPD.RealtimeMedia.AspNetCore.Tests/SipEndpointHostingTests.cs` |
 | SIP signaling: stack, sessions, registration, DNS, digest | `RM/src/HPD-Media.Sip/` (`Ua/`, `Sessions/`, `Dns/`, `Auth/`, `Transport/`, `Diagnostics/`, `README.md`); SIP telemetry in `RM/src/HPD-Media.Diagnostics/SipTelemetry.cs` |
 | STUN codec | `RM/src/HPD-Media.Stun/` (`StunMessage.cs`, `StunBindingMessage.cs`, `StunSaslPrep.cs`, `README.md`) |
 | SIP signaling proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Sip.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.AotSmoke.App/SipSignalingSmoke.cs` |

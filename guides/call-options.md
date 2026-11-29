@@ -95,6 +95,7 @@ The defaults below are the records' own. `RealtimeMediaDefaults.WebRtc` changes 
 | `Pacing` | `RtpAudioCallOptions` | `RtpPacingOptions?` | `new()` (on) | Sends frames written ahead of real time one frame duration apart. Null sends each frame as it is written. | [Pacing](#pacing) |
 | `TelephoneEvents` | `RtpAudioCallOptions` | `bool` | `true` | Offers and accepts RFC 4733 telephone events, so `ReadDtmfAsync` and `SendDtmfAsync` carry digits. | [DTMF](/guides/dtmf) |
 | `Dtmf` | `RtpAudioCallOptions` | `RtpDtmfOptions` | `new()` | How digits are sent: RFC 4733 or in-band, volume, gap, end packets, audio suppression. | [DTMF](/guides/dtmf#options) |
+| `ResamplerQuality` | `RtpAudioCallOptions` | `AudioResamplerQuality` | `Standard` | The filter used when a media session runs at another rate than the call's audio endpoints. A WebRTC call never needs it. | [Audio Resampling](/reference/audio-resampling) |
 | `Dtls` | `WebRtcAudioCallOptions` | `Func<DtlsRole, ISecureHandshake>` | Required, no default | Creates the DTLS-SRTP handshake once the call knows its DTLS role. | [Securing](/concepts/securing) |
 | `IceServers` | `WebRtcAudioCallOptions` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry gives a server-reflexive candidate; the first `turn:` entry that allocates gives a relay candidate. | [Network Scenarios](/guides/network-scenarios) |
 | `IcePolicy` | `WebRtcAudioCallOptions` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. | [TURN And Relay](/guides/turn-and-relay) |
@@ -102,7 +103,7 @@ The defaults below are the records' own. `RealtimeMediaDefaults.WebRtc` changes 
 | `SrtpProfiles` | `WebRtcAudioCallOptions` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. | [Securing](/concepts/securing#srtp) |
 | `GatheringTimeout` | `WebRtcAudioCallOptions` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. | [Signaling](/concepts/signaling#what-the-answer-contains) |
 
-`RtpJitterBufferOptions` is in `HPD.Media.Rtp`, and `RtpPacingOptions` and `RtpDtmfOptions` in `HPD.Audio.Rtp`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `UdpPortRange`, `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IAudioFrameViewSink` is in `HPD.Audio.Primitives`.
+`RtpJitterBufferOptions` is in `HPD.Media.Rtp`, `RtpPacingOptions` and `RtpDtmfOptions` in `HPD.Audio.Rtp`, and `AudioResamplerQuality` in `HPD.Audio.Resampling`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `UdpPortRange`, `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IAudioFrameViewSink` is in `HPD.Audio.Primitives`.
 
 ## Dtls
 

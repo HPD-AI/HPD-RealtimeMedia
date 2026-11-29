@@ -6,11 +6,12 @@ Every HPD-RealtimeMedia package, what it is for, and what it depends on. This pa
 | --- | --- |
 | A server that answers browser calls over HTTP with ASP.NET Core | `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` |
 | A server with another web framework, or your own signaling | `HPD-RealtimeMedia` |
+| A server that answers or places phone calls through SIP trunks, PBXs, or softphones | `HPD-RealtimeMedia` (`SipEndpoint`); add `HPD-RealtimeMedia.AspNetCore` for `AddSipEndpoint` |
 | A server that answers or places phone calls through Twilio | `HPD-RealtimeMedia.AspNetCore` and `HPD-Audio.Carriers.Twilio` (with another web framework, `HPD-Audio.Carriers.Twilio` alone) |
 | Two calls connected so each party hears the other | `HPD-Audio.Bridging`, which `HPD-RealtimeMedia` brings |
 | A provider for another carrier | `HPD-Audio.Carriers` |
-| The media of SIP calls: SDP offer/answer and the RTP session | `HPD-Audio.Sip` |
-| SIP signaling: registration, INVITE sessions, digest authentication, OPTIONS | `HPD-Media.Sip` |
+| The media of SIP calls under your own signaling: SDP offer/answer and the RTP session | `HPD-Audio.Sip`, which `HPD-RealtimeMedia` brings |
+| SIP signaling alone: registration, INVITE sessions, digest authentication, OPTIONS | `HPD-Media.Sip`, which `HPD-Audio.Sip` brings |
 | SDES `a=crypto` lines in SDP you negotiate yourself | `HPD-Media.Sdes` |
 | A browser page that calls the server | `@hpd/realtime-media-client` |
 | A call with your own DTLS implementation | `HPD-Audio.WebRTC` |
@@ -26,15 +27,13 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 npm install @hpd/realtime-media-client
 ```
 
-`HPD-RealtimeMedia` brings the call API, BouncyCastle DTLS, G.711, L16, Opus, the bundled libopus, and `AudioBridge` with the resampler it uses. `HPD-RealtimeMedia.AspNetCore` maps a `WebRtcAudioCallEndpoint` and a `CarrierCallEndpoint` to HTTP. The other .NET packages arrive through these two; reference one directly only when you work with that layer. A carrier's provider package and the SIP packages are the exceptions: nothing references them, so add the ones you use:
+`HPD-RealtimeMedia` brings the call API, BouncyCastle DTLS, G.711, L16, Opus, the bundled libopus, `AudioBridge` with the resampler it uses, and SIP calls (`SipEndpoint`, `SipAudioCall`, and the SIP stack beneath them). `HPD-RealtimeMedia.AspNetCore` maps a `WebRtcAudioCallEndpoint` and a `CarrierCallEndpoint` to HTTP and registers a `SipEndpoint` as a hosted service (`AddSipEndpoint`). The other .NET packages arrive through these two; reference one directly only when you work with that layer. A carrier's provider package is the exception: nothing references it, so add the one you use:
 
 ```bash
 dotnet add package HPD-Audio.Carriers.Twilio
-dotnet add package HPD-Audio.Sip
-dotnet add package HPD-Media.Sip
 ```
 
-`HPD-Audio.Sip` brings `HPD-Media.Sdes`. `HPD-Media.Sip` brings `HPD-Media.Stun`.
+`HPD-Audio.Sip` brings `HPD-Media.Sip` and `HPD-Media.Sdes`. `HPD-Media.Sip` brings `HPD-Media.Stun`.
 
 `HPD-Audio.Resampling` arrives through `HPD-RealtimeMedia` and through `HPD-Audio.Carriers`. A project with neither adds it with `dotnet add package HPD-Audio.Resampling`.
 
@@ -43,13 +42,14 @@ dotnet add package HPD-Media.Sip
 The packages a call loads, from the top. An arrow means "references directly".
 
 ```text:no-line-numbers
-HPD-RealtimeMedia.AspNetCore --> HPD-Audio.WebRTC, Carriers, Calls
+HPD-RealtimeMedia.AspNetCore --> HPD-Audio.WebRTC, Carriers, Audio.Sip, Calls
 
 HPD-Audio.Carriers.Twilio --> HPD-Audio.Carriers
 HPD-Audio.Carriers --> Calls, Codecs, Codecs.G711, Primitives, Resampling
 
 HPD-RealtimeMedia
  +--> HPD-Audio.Bridging --> Calls, Primitives, Resampling
+ +--> HPD-Audio.Sip       (below)
  +--> HPD-Audio.WebRTC
  |     +--> HPD-Media.WebRTC --> Rtcp, Rtp, Sdp, Stun, Transport
  |     +--> HPD-Media.Srtp ----> Transport, Diagnostics
@@ -59,28 +59,28 @@ HPD-RealtimeMedia
  |     |     +--> HPD-Media.Rtcp ----> Rtp, Diagnostics
  |     |     +--> HPD-Audio.Codecs.G711 --> Codecs, Primitives, Diagnostics
  |     |     +--> HPD-Audio.Codecs -------> Primitives, HPD-Buffers
- |     |     +--> HPD-Audio.Calls, Primitives, Sdp, Transport
+ |     |     +--> HPD-Audio.Calls, Primitives, Resampling, Sdp, Transport
  |     +--> HPD-Audio.Calls --> HPD-Audio.Primitives --> HPD-Buffers
  |     +--> Rtp.Audio, Sdp, Transport, Primitives
  +--> HPD-Media.Dtls.BouncyCastle --> Transport
  +--> HPD-Audio.Codecs.Opus --------> Codecs, Primitives
  +--> HPD-Audio.Codecs.Opus.Native    (native libopus only)
 
-HPD-Audio.Sip --> Calls, Primitives, Audio.Rtp, Rtp.Audio, Sdes, Sdp, Srtp, Transport
+HPD-Audio.Sip --> Calls, Primitives, Audio.Rtp, Rtp.Audio, Sdes, Sdp, Media.Sip, Srtp, Transport
 HPD-Media.Sdes --> Sdp, Transport
 HPD-Media.Sip --> HPD-Buffers, Diagnostics, Stun
 ```
 
-Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` references only `HPD-Audio.Primitives`, so code written against `AudioCall` and `AudioCallHost` carries no RTP, SDP, or WebRTC. `HPD-Audio.Carriers` and `HPD-Audio.Bridging` reference no RTP or WebRTC package either: a phone call needs neither, and a bridge works on any two calls. `HPD-Audio.Rtp` knows nothing of ICE or DTLS, `HPD-Audio.Sip` references no WebRTC, DTLS, Opus, or carrier package, `HPD-Media.Sip` references no audio, SDP, or RTP package (session descriptions cross into it as opaque bodies), `HPD-Media.Sdes` does not reference the SRTP implementation, and `HPD-Audio.WebRTC` does not reference a DTLS implementation or Opus; `HPD-RealtimeMedia` adds both. The architecture tests in the framework repository check that the graph has no cycles.
+Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` references only `HPD-Audio.Primitives`, so code written against `AudioCall` and `AudioCallHost` carries no RTP, SDP, or WebRTC. `HPD-Audio.Carriers` and `HPD-Audio.Bridging` reference no RTP or WebRTC package either: a phone call needs neither, and a bridge works on any two calls. `HPD-Audio.Rtp` knows nothing of ICE or DTLS, `HPD-Audio.Sip` references no WebRTC, DTLS, Opus, or carrier package, `HPD-Media.Sip` references no audio, SDP, or RTP package (session descriptions cross into it as opaque bodies, and `HPD-Audio.Sip` builds SIP calls on top of it), `HPD-Media.Sdes` does not reference the SRTP implementation, and `HPD-Audio.WebRTC` does not reference a DTLS implementation or Opus; `HPD-RealtimeMedia` adds both. The architecture tests in the framework repository check that the graph has no cycles.
 
 ## Call And Hosting
 
 | Package | Namespace | What it is for | Direct dependencies |
 | --- | --- | --- | --- |
-| `HPD-RealtimeMedia` | `HPD.RealtimeMedia` | One install for audio calls: `RealtimeMediaDefaults`, with BouncyCastle DTLS, Opus with the bundled libopus, and G.711 wired in, and `AudioBridge` for connecting two calls. | `HPD-Audio.WebRTC`, `HPD-Audio.Bridging`, `HPD-Media.Dtls.BouncyCastle`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native`; `HPD-Audio.Calls` and `HPD-Audio.Rtp` arrive through `HPD-Audio.WebRTC` |
-| `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` | Maps a `WebRtcAudioCallEndpoint` into ASP.NET Core (`POST`, `PATCH`, and `DELETE /offer`, `AudioCallProblem` bodies with the failure reason, and the OpenAPI document clients are generated from) and a `CarrierCallEndpoint` (carrier webhooks and media WebSockets under `/phone`). | `HPD-Audio.Calls`, `HPD-Audio.Carriers`, `HPD-Audio.WebRTC`; the `Microsoft.AspNetCore.App` framework; `Microsoft.AspNetCore.OpenApi` (10.0.15 on `net10.0`, 11.0.0 on `net11.0`) |
+| `HPD-RealtimeMedia` | `HPD.RealtimeMedia` | One install for audio calls: `RealtimeMediaDefaults` (`WebRtc` with BouncyCastle DTLS, Opus with the bundled libopus, and G.711 wired in; `Sip` with G.711), `AudioBridge` for connecting two calls, and SIP calls through `HPD-Audio.Sip`. | `HPD-Audio.WebRTC`, `HPD-Audio.Sip`, `HPD-Audio.Bridging`, `HPD-Media.Dtls.BouncyCastle`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native`; `HPD-Audio.Calls` and `HPD-Audio.Rtp` arrive through `HPD-Audio.WebRTC` |
+| `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` | Maps a `WebRtcAudioCallEndpoint` into ASP.NET Core (`POST`, `PATCH`, and `DELETE /offer`, `AudioCallProblem` bodies with the failure reason, and the OpenAPI document clients are generated from) and a `CarrierCallEndpoint` (carrier webhooks and media WebSockets under `/phone`), and runs a `SipEndpoint` with the application (`AddSipEndpoint`). | `HPD-Audio.Calls`, `HPD-Audio.Carriers`, `HPD-Audio.Sip`, `HPD-Audio.WebRTC`; the `Microsoft.AspNetCore.App` framework; `Microsoft.AspNetCore.OpenApi` (10.0.15 on `net10.0`, 11.0.0 on `net11.0`) |
 | `HPD-Audio.Calls` | `HPD.Audio.Calls` | The call model every call kind shares: `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure`, `AudioCallException`, `AudioCallEnd`, `AudioCallStatistics`, and the DTMF types (`DtmfDigit`, `DtmfSource`, `DtmfEvent`, `DtmfDigits`, `DtmfToneGenerator`, `DtmfToneDetector`, `DtmfDeduplicator`). See [AudioCall](/reference/audio-call) and [AudioCallHost](/reference/audio-call-host). | `HPD-Audio.Primitives` |
-| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying` with `None` and `Sdes`), `RtpAudioMediaMap`, pacing, latching, media timeout, idle fill, DTMF options, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
+| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying` with `None` and `Sdes`), `RtpAudioMediaMap`, pacing, latching, media timeout, idle fill, DTMF options, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Audio.Resampling`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
 | `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, and `DtlsSrtpKeying`: an RTP audio call over ICE and DTLS-SRTP, and the signaling JSON types. | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport`, `HPD-Media.WebRTC` |
 
 `@hpd/realtime-media-client` is the browser client, an npm package. It is described in [TypeScript Client API](/reference/typescript-client-api).
@@ -91,7 +91,7 @@ Short names drop the `HPD-Media.` or `HPD-Audio.` prefix. `HPD-Audio.Calls` refe
 | --- | --- | --- | --- |
 | `HPD-Audio.Carriers` | `HPD.Audio.Carriers` | Carrier-neutral phone calls: `CarrierAudioCall` over a carrier's media WebSocket, the framework-neutral `CarrierCallEndpoint` with its signed stream tokens, and the `Carrier` base class and `ICarrierProtocol` provider packages implement. See [CarrierAudioCall](/reference/carrier-audio-call) and [CarrierCallEndpoint](/reference/carrier-call-endpoint). | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Audio.Resampling` |
 | `HPD-Audio.Carriers.Twilio` | `HPD.Audio.Carriers.Twilio` | Twilio: `TwilioCarrier` (webhook signatures, TwiML, the call-status callback, REST hang-up and dialing), `TwilioProtocol` for Media Streams, and `AddTwilio`. Does not use the Twilio SDK. See [TwilioCarrier](/reference/twilio-carrier). | `HPD-Audio.Carriers` |
-| `HPD-Audio.Sip` | `HPD.Audio.Sip` | SIP media: `SipSdpNegotiator` (the SIP SDP offer/answer profile) and `SipRtpMedia` (the RTP/RTCP port pair and session). SIP signaling is in `HPD-Media.Sip`. See [SIP Media](/guides/sip-media) and [SipSdpNegotiator](/reference/sip-sdp-negotiator). | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
+| `HPD-Audio.Sip` | `HPD.Audio.Sip` | SIP calls: `SipEndpoint` (a SIP user agent that answers and places calls through trunks and runs them in an `AudioCallHost`), `SipAudioCall`, the trunk configuration (`SipTrunk` and its parts, matching, numbers, limits), and the media beneath them, `SipSdpNegotiator` (the SIP SDP offer/answer profile) and `SipRtpMedia` (the RTP/RTCP port pair and session). See [Answer SIP Calls](/guides/sip-calls), [SipEndpoint](/reference/sip-endpoint), and [SIP Media](/guides/sip-media). | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Sip`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
 | `HPD-Audio.Bridging` | `HPD.Audio.Bridging` | `AudioBridge`, which connects two calls of any kind with resampling and channel mixing, forwards DTMF, bounds latency, and ends both legs together. See [AudioBridge](/reference/audio-bridge). | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Resampling` |
 
 ## Transport And Protocols
@@ -146,5 +146,5 @@ Every package sets `IsAotCompatible`, `EnableTrimAnalyzer`, and `EnableSingleFil
 
 - [How A Call Works](/concepts/how-a-call-works): what each layer does during a call.
 - [AudioCall](/reference/audio-call) and [AudioCallHost](/reference/audio-call-host): the call model in `HPD-Audio.Calls`.
-- [WebRtcAudioCall](/reference/webrtc-audio-call) and [CarrierAudioCall](/reference/carrier-audio-call): the WebRTC and phone calls.
+- [WebRtcAudioCall](/reference/webrtc-audio-call), [CarrierAudioCall](/reference/carrier-audio-call), and [SipAudioCall](/reference/sip-audio-call): the WebRTC, carrier, and SIP calls.
 - [Compatibility](/reference/compatibility): the browsers, platforms, and .NET versions verified.

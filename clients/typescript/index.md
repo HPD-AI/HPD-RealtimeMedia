@@ -437,7 +437,7 @@ async function hangUpCall(): Promise<void> {
 `errorFromResponse(status, contentType, body)` is the function the client uses to turn a refusal
 into a `RealtimeMediaError`. It is pure, so you can use it with your own transport. It parses the
 body as JSON when the content type starts with `application/problem+json` or `application/json`.
-A `reason` outside the eleven known names, or a body that is not a problem, gives
+A `reason` outside the eighteen known names, or a body that is not a problem, gives
 `unexpected_response`:
 
 ```ts

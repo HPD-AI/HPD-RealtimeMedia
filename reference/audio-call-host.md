@@ -8,7 +8,7 @@ Every public member of `AudioCallHost`, the `AudioCallHandler` it runs, and `Aud
 | `AudioCallHandler` | delegate | `HPD.Audio.Calls` | Handles one call. |
 | `AudioCallHostOptions` | class | `HPD.Audio.Calls` | The call limit and the handler failure report. |
 
-All three are in the `HPD-Audio.Calls` package. A signaling front end, such as [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) or [`CarrierCallEndpoint`](/reference/carrier-call-endpoint), creates calls and admits them into a host. Several front ends can share one host; see [Multiple Endpoints](/guides/multiple-endpoints).
+All three are in the `HPD-Audio.Calls` package. A signaling front end, such as [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint), [`CarrierCallEndpoint`](/reference/carrier-call-endpoint), or [`SipEndpoint`](/reference/sip-endpoint), creates calls and admits them into a host. Several front ends can share one host; see [Multiple Endpoints](/guides/multiple-endpoints).
 
 ```csharp
 using HPD.Audio.Calls;
@@ -110,7 +110,7 @@ The number of calls in progress, across every front end that admits into this ho
 public int? MaxCalls { get; }
 ```
 
-How many calls may run at once: `AudioCallHostOptions.MaxCalls`, or null for no limit. A front end compares it with `ActiveCalls` to refuse a call before it sets anything up. `CarrierCallEndpoint` does this when a webhook arrives: at the limit, it answers with the carrier's busy reject, so the caller hears a busy signal and no media socket is opened. `AdmitAsync` still checks the limit itself. A call that passes the webhook check and finds the host full when its media stream starts is refused there: the endpoint closes the socket with 1013 and ends the call through the carrier.
+How many calls may run at once: `AudioCallHostOptions.MaxCalls`, or null for no limit. A front end compares it with `ActiveCalls` to refuse a call before it sets anything up. `CarrierCallEndpoint` does this when a webhook arrives: at the limit, it answers with the carrier's busy reject, so the caller hears a busy signal and no media socket is opened. `AdmitAsync` still checks the limit itself. A call that passes the webhook check and finds the host full when its media stream starts is refused there: the endpoint closes the socket with 1013 and ends the call through the carrier. `SipEndpoint` checks it before it decides an INVITE and answers `503 Service Unavailable` with `Retry-After: 5` at the limit, so a provider fails over to another server; `PlaceCallAsync` throws `AudioCallException` with `Busy`.
 
 ### TryGetCall
 
@@ -130,9 +130,9 @@ public async Task<TCall> AdmitAsync<TCall>(
     where TCall : AudioCall
 ```
 
-Creates a call with `create` and starts the handler for it. Admissions run one at a time. The host checks capacity before `create` runs, so a refused call never binds a socket or gathers candidates. `create` must create a call whose `Id` is `id`.
+Creates a call with `create` and starts the handler for it. Admissions run one at a time, so `create` should be quick: a front end that has slow work to do (ringing, answering, waiting for a person) does it after admission. The host checks capacity before `create` runs, so a refused call never binds a socket or gathers candidates. `create` must create a call whose `Id` is `id`.
 
-This is the method a signaling front end calls. `WebRtcAudioCallEndpoint` admits each new offer with `WebRtcAudioCall.AnswerAsync(sdp, options, id, ct)`, and `CarrierCallEndpoint` admits each media stream with `CarrierAudioCall.Start`, using the carrier's call id. A front end of your own, for signaling the endpoint does not speak, does the same:
+This is the method a signaling front end calls. `WebRtcAudioCallEndpoint` admits each new offer with `WebRtcAudioCall.AnswerAsync(sdp, options, id, ct)`, and `CarrierCallEndpoint` admits each media stream with `CarrierAudioCall.Start`, using the carrier's call id. `SipEndpoint` binds a call's RTP ports first, then admits a `SipAudioCall` built synchronously, and rings or answers it only after admission; an outbound call is admitted before its INVITE is sent. A front end of your own, for signaling the endpoint does not speak, does the same:
 
 ```csharp
 string id = WebRtcAudioCall.NewId();
@@ -174,6 +174,6 @@ Stops admitting calls, then ends every running call with `HostStopped` and waits
 ## Related
 
 - [AudioCall](/reference/audio-call): the call every handler receives.
-- [WebRtcAudioCallEndpoint](/reference/webrtc-audio-call-endpoint) and [CarrierCallEndpoint](/reference/carrier-call-endpoint): the WebRTC and phone front ends.
+- [WebRtcAudioCallEndpoint](/reference/webrtc-audio-call-endpoint), [CarrierCallEndpoint](/reference/carrier-call-endpoint), and [SipEndpoint](/reference/sip-endpoint): the WebRTC, carrier, and SIP front ends.
 - [Multiple Endpoints](/guides/multiple-endpoints): one host behind several front ends.
 - [Failures And Errors](/guides/failures-and-errors): handling failures inside a handler.

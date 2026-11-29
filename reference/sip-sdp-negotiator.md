@@ -16,7 +16,7 @@ Every public member of `HPD-Audio.Sip`: `SipSdpNegotiator`, `SipRtpMedia`, and t
 | `SdesMode` | enum | How media is keyed with SDES. |
 | `SipHoldStyle` | enum | How a hold re-offer is written. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which references `HPD-Audio.Rtp`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages, nor `HPD-Media.Sip`: to run it under that SIP stack, put a negotiator behind the `ISipSessionDescriptionHandler` of a [`SipInviteSession`](/reference/sip-invite-session#the-offer-answer-handler).
+All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which references `HPD-Audio.Rtp`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Sip`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages. To run the negotiator under the SIP stack, put it behind the `ISipSessionDescriptionHandler` of a [`SipInviteSession`](/reference/sip-invite-session#the-offer-answer-handler).
 
 ## SipSdpNegotiator
 
@@ -30,6 +30,8 @@ public sealed class SipSdpNegotiator
     public SipNegotiatedMedia? CurrentMedia { get; }
     public ulong SessionId { get; }
     public ulong SessionVersion { get; }
+    public bool HasOutstandingOffer { get; }
+    public bool CanRollbackAnswer { get; }
 
     public string CreateOffer(SdpMediaDirection direction = SdpMediaDirection.SendRecv);
     public ValueTask<SipNegotiatedMedia> ApplyAnswerAsync(string answer, bool provisional = false, CancellationToken cancellationToken = default);
@@ -38,6 +40,8 @@ public sealed class SipSdpNegotiator
         SdpMediaDirection preferred = SdpMediaDirection.SendRecv,
         CancellationToken cancellationToken = default);
     public void RenewKeys();
+    public SipNegotiatedMedia? RollbackOffer();
+    public SipNegotiatedMedia? RollbackAnswer();
 }
 ```
 
@@ -54,6 +58,10 @@ One negotiator serves one dialog. Calls are serialized: a call made while anothe
 | `ApplyAnswerAsync` | Applies the answer to the outstanding offer. With `provisional` true (a 183), the offer stays outstanding; a later final answer with SDP replaces the provisional media. Throws `InvalidOperationException` when no offer is outstanding, and `SipSdpException` when the answer cannot be used; the negotiated state is then unchanged. |
 | `AnswerAsync` | Answers an offer: an initial INVITE, or a re-INVITE or UPDATE. `preferred` is the direction this side wants; a peer's hold narrows it. A peer's offer supersedes an outstanding offer of yours. Throws `SipSdpException` when the offer cannot be accepted; the negotiated state is then unchanged. |
 | `RenewKeys` | Discards the local SDES keys, so the next offer or answer carries fresh ones. |
+| `HasOutstandingOffer` | Whether an offer from `CreateOffer` waits for its final answer, so `RollbackOffer` can withdraw it. |
+| `CanRollbackAnswer` | Whether the last exchange was this side's answer from `AnswerAsync`, so `RollbackAnswer` can withdraw it. Any later `CreateOffer`, `ApplyAnswerAsync`, or rollback clears it. |
+| `RollbackOffer` | Withdraws the outstanding offer after the peer rejected it: a 488 or 491 to a re-INVITE or UPDATE, a failure after a provisional answer, or an initial INVITE that failed. See [Rolling Back](#rolling-back). Throws `InvalidOperationException` when no offer is outstanding. |
+| `RollbackAnswer` | Withdraws this side's last answer after the signaling discarded it unsent (`AnswerDiscarded`), such as a re-INVITE cancelled before its 2xx was sent. See [Rolling Back](#rolling-back). Throws `InvalidOperationException` when the last exchange was not this side's answer. |
 
 ### What Offers Contain
 
@@ -68,6 +76,25 @@ The answer keeps the offer's m-lines in number and order. The first usable audio
 The accepted line carries one codec plus the telephone-event and comfort-noise formats at its clock rate (all matches with `AnswerWithSingleCodec` false), in `Codecs` order or the offer's with `PreferRemoteCodecOrder`, with the offer's payload type numbers. The telephone-event fmtp is the intersection of both event sets. `a=rtcp` is written unless mux is answered, and one `a=crypto` line when SDES applies. An `a=mid` is echoed when the offer has one.
 
 The remote RTP address is the m-line's `c=`, else the session's, and its port. A host name goes through `ResolveHost` and the first address of the line's family is used. The remote RTCP address is the `a=rtcp` address and port, else the RTP address with the `a=rtcp` port, else the RTP port + 1.
+
+### Rolling Back
+
+A rollback returns the negotiator to the state before the withdrawn exchange: the local description, its `o=` version, the local SDES keys, the outstanding offer, the remote description, and the negotiated media. The next description is numbered as if the withdrawn one had never been written, so the version sequence the peer sees stays continuous (RFC 3264 section 8). A key renewal requested with `RenewKeys` before a withdrawn offer stays requested: the next offer carries fresh keys.
+
+Each rollback returns the media to run again, with `Changes` relative to the media it replaces, or null:
+
+| Method | Returns media when | Returns null when |
+| --- | --- | --- |
+| `RollbackOffer` | A provisional answer to the withdrawn offer had changed the media (early media on a re-INVITE): apply the result with `SipRtpMedia.ApplyAsync`. | No answer had been applied, so the running media is still right; or the offer was the dialog's first, so there is no earlier media. `CurrentMedia` is then null, and the caller releases what a provisional answer started. |
+| `RollbackAnswer` | Always, unless the discarded answer was the dialog's first. | The discarded answer was the dialog's first: `CurrentMedia` is null and the caller releases the media. |
+
+```csharp
+// The peer answered our hold re-INVITE with 488 Not Acceptable Here.
+if (negotiator.HasOutstandingOffer && negotiator.RollbackOffer() is { } restored)
+{
+    await media.ApplyAsync(restored);
+}
+```
 
 ## SipRtpMedia
 

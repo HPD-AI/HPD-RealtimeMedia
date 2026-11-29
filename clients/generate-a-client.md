@@ -42,7 +42,7 @@ Paths are relative to the repository root. The tools live in
 
 `AddWebRtcAudioCallOpenApi` makes the server describe its three signaling operations as an OpenAPI
 3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
-committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.2.0`. Its operations
+committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.3.0`. Its operations
 are listed in the [Signaling API](/reference/signaling-api).
 
 The test `OpenApiDocument_MatchesTheCommittedContract` in
@@ -168,17 +168,17 @@ The validator then requires the signaling rules, and reports every rule broken a
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 19 fixtures for contract version `2.2.0`. Every
+`contracts/conformance/signaling.json` holds 26 fixtures for contract version `2.3.0`. Every
 client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types,
 the endpoint itself, and `AudioCallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
 | `request` | 6 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult`; for a refused request, `responseContentType` and `expectedReason` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response, or throws an error with reason `expectedReason` and status `responseStatus`. |
-| `refusal` | 13 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
+| `refusal` | 20 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
 
 The request fixtures cover a new call, a renegotiation at `/calls/offer`, a `restart_pc` offer,
-trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the eleven reasons, plus two that must give
+trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the eighteen reasons, plus two that must give
 `unexpected_response` (an unknown reason and an HTML error page), which the server's test skips.
 
 In TypeScript, `conformance.mjs` runs them against the built package: `errorFromResponse` for the

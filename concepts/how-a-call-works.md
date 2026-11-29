@@ -128,6 +128,8 @@ These are the moves between them:
 | `Failed` | The call failed; `Failure` says why. |
 | `HandlerFaulted` | The handler threw before the call ended. The host reports the exception through `AudioCallHostOptions.HandlerFailed`, which by default writes it with `Trace.TraceError`. |
 | `HostStopped` | The host or the endpoint that admitted the call was disposed. |
+| `Rejected` | This side refused an incoming call before answering it. |
+| `Transferred` | The call left this side through a transfer. |
 
 `ReadStateChangesAsync` is a broadcast. Any number of readers can read it at once, each starts with the current state and sees every later change, and each ends after `Closed`. A handler may read it freely. See [Failure Reasons](/reference/failure-reasons).
 

@@ -20,7 +20,7 @@ Every public member of `WebRtcAudioCall` and the RTP types it builds on: its opt
 public sealed class WebRtcAudioCall : RtpAudioCall
 ```
 
-A call is created by one of two static methods: `AnswerAsync` answers a peer's offer, and `OfferAsync` makes an offer whose answer goes to `AcceptAnswerAsync`. The constructor is private. A [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) creates calls with `AnswerAsync` and admits them into an [`AudioCallHost`](/reference/audio-call-host). A call you create yourself runs no handler, and ending it is up to you: call `HangUpAsync` or dispose it.
+A call is created by one of two static methods: `AnswerAsync` answers a peer's offer, and `OfferAsync` makes an offer whose answer goes to `AcceptAnswerAsync`. The constructor is private. A call from `AnswerAsync` has `Direction` `Inbound`, and one from `OfferAsync` `Outbound`. A [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) creates calls with `AnswerAsync` and admits them into an [`AudioCallHost`](/reference/audio-call-host). A call you create yourself runs no handler, and ending it is up to you: call `HangUpAsync` or dispose it.
 
 The call connects in the background as soon as both descriptions are known. `InboundAudio` and `OutboundAudio` exist as soon as the codec is negotiated, before the call connects, so you can wire audio up front. Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
 
@@ -212,7 +212,7 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
 
-Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`, `TelephoneEvents`, `Dtmf`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`, `DetectInBandDtmf`.
+Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`, `TelephoneEvents`, `Dtmf`, `ResamplerQuality`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`, `DetectInBandDtmf`.
 
 `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`.
 
@@ -229,13 +229,19 @@ public abstract class RtpAudioCall : AudioCall
     protected Action<RtpTelephoneEventObservation> TelephoneEventHandler { get; }
     protected Action<RtpSessionAlert> SessionAlertHandler { get; }
     protected IAudioFrameViewSink? SessionInboundAudioSink { get; }
+    protected RtpAudioCall(string id, AudioCallDirection direction, RtpAudioCallOptions options);
     protected static void ValidateMediaOptions(RtpAudioCallOptions options);
+    protected void SetSession(RtpAudioSession running);
+    protected RtpAudioSession? DetachSession();
+    protected virtual void OnSessionAlert(RtpSessionAlert alert);
 }
 ```
 
 The base of every call kind whose audio runs on an [`RtpAudioSession`](/guides/rtp-audio-session). `Session` is null until the call connects. `Statistics` is built from the session's `ReceivedRtpPackets`, `DroppedRtpPackets`, and `RoundTripTime`, and is all zero and null while `Session` is null. `CanSendDtmf` is the session's `CanSendDtmf`, false while `Session` is null, and `SendDtmfAsync` runs the session's `SendDtmfAsync`.
 
-A call kind passes the protected members to the session it starts: `TelephoneEventHandler` as `TelephoneEventReceived` publishes each completed RFC 4733 event as a `DtmfEvent` with `DtmfSource.Rfc4733`; `SessionAlertHandler` as `Alert` fails the call with `AudioCallFailure.MediaTimeout` on `RtpSessionAlert.MediaTimeout`; `SessionInboundAudioSink` as `InboundAudioSink` feeds `InboundAudio` through the in-band detector when `DetectInBandDtmf` is on. `ValidateMediaOptions` checks the jitter buffer, pacing, and DTMF options up front. `WebRtcAudioCall` sets no media timeout on its session.
+A call kind passes the protected members to the session it starts: `TelephoneEventHandler` as `TelephoneEventReceived` publishes each completed RFC 4733 event as a `DtmfEvent` with `DtmfSource.Rfc4733`; `SessionAlertHandler` as `Alert` calls `OnSessionAlert`, which fails the call with `AudioCallFailure.MediaTimeout` on `RtpSessionAlert.MediaTimeout` and leaves `RtpSessionAlert.KeyExpired` to a call kind that negotiates keys and overrides it; `SessionInboundAudioSink` as `InboundAudioSink` feeds `InboundAudio` through the in-band detector when `DetectInBandDtmf` is on. `ValidateMediaOptions` checks the jitter buffer, pacing, and DTMF options up front. `WebRtcAudioCall` sets no media timeout on its session.
+
+The audio endpoints outlive the sessions beneath them. `SetSession` attaches a running session and sends `OutboundAudio` to it once the outbound path is open; called again with a replacement session (new keys, a new codec, a new path), it re-attaches the same endpoints, which are never recreated. `DetachSession` leaves the endpoints with no session: outbound frames are dropped and `Session` is null until the next `SetSession`; the session itself is not disposed. One `SessionInboundAudioSink` serves every session of the call, one at a time. A session that decodes or encodes at another rate than the endpoints, such as after a codec switch from 16 kHz to 8 kHz, is resampled at the call's edge with `ResamplerQuality`, so the endpoint format never changes. Inbound frames with another channel count, or at a rate the resampler does not support, are dropped; `SetSession` throws `ArgumentException` for a session that sends either.
 
 From a handler, which receives an `AudioCall`, reach the session with a pattern:
 
@@ -260,6 +266,7 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
     public RtpPacingOptions? Pacing { get; init; } = new();
     public bool TelephoneEvents { get; init; } = true;
     public RtpDtmfOptions Dtmf { get; init; } = new();
+    public AudioResamplerQuality ResamplerQuality { get; init; } = AudioResamplerQuality.Standard;
 }
 ```
 
@@ -274,6 +281,7 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 | `TelephoneEvents` | `bool` | true | Offers and accepts RFC 4733 telephone events, so digits travel beside the audio. |
 | `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received: mode, volume, gap, end packets, audio suppression, end timeout. See [DTMF](/guides/dtmf#options). |
 | `Pacing` | `RtpPacingOptions?` | `new()` | How outbound audio is paced, or null to send each frame as it is written. On by default: audio written faster than real time goes out one frame duration apart, and `ClearOutboundAudioAsync` drops what is still queued. See [Call Options](/guides/call-options#pacing). |
+| `ResamplerQuality` | `AudioResamplerQuality` | `Standard` | The filter used when a media session runs at another rate than the call's audio endpoints. A WebRTC call's endpoints always match its session, so it resamples nothing. `AudioResamplerQuality` is in `HPD.Audio.Resampling`; see [Audio Resampling](/reference/audio-resampling). |
 
 ## RtpPacingOptions
 

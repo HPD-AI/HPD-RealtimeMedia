@@ -1,6 +1,6 @@
 # Failure Reasons
 
-Every `AudioCallFailure` value, with its wire name, the HTTP status `MapWebRtcAudioCalls` gives it, where it surfaces, what usually causes it, and how to handle it. This page is for server and client authors who need to branch on a reason.
+Every `AudioCallFailure` value, with its wire name, the HTTP status a problem body gives it, where it surfaces, what usually causes it, and how to handle it. This page is for server and client authors who need to branch on a reason.
 
 | C# name | Wire name | HTTP status | Meaning |
 | --- | --- | --- | --- |
@@ -15,15 +15,24 @@ Every `AudioCallFailure` value, with its wire name, the HTTP status `MapWebRtcAu
 | `Busy` | `busy` | 409 | The host already runs as many calls as it allows. |
 | `InvalidRequest` | `invalid_request` | 400 | A signaling request was not valid JSON or lacked a required member. |
 | `MediaTimeout` | `media_timeout` | 400 | No media arrived from the peer for the call's media timeout; the peer is presumably gone. |
+| `RemoteBusy` | `remote_busy` | 409 | The called party is busy (SIP 486 or 600, Q.850 cause 17). |
+| `NoAnswer` | `no_answer` | 408 | Nobody answered before the ringing timeout, or the far end reported no answer (SIP 408 or 480, Q.850 cause 18 or 19). |
+| `Declined` | `declined` | 403 | The called party or its network refused the call (SIP 603, 403, or a 6xx other than 600 and 604; Q.850 cause 21). |
+| `NotFound` | `not_found` | 404 | The number or address does not exist (SIP 404, 410, 484, 485, or 604; Q.850 cause 1, 22, or 28). |
+| `Unreachable` | `unreachable` | 502 | The call could not be delivered: DNS, transport, a timeout without a response, a 5xx, or a redirect that could not be followed (Q.850 cause 27, 34, 38, 41, 42, 47, or 102). |
+| `AuthenticationFailed` | `authentication_failed` | 401 | The peer refused this side's credentials, or asked for credentials it does not have (SIP 401 or 407 after the retry). |
+| `NotAcceptable` | `not_acceptable` | 400 | The two sides share no media they both accept, including the media encryption (SIP 488, 606, 415, or 406, or a description this side cannot use). |
 
-The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProblem.StatusCodeFor`: `unknown_call` is 404, `busy` and `invalid_state` are 409, `ice_failed` and `dtls_failed` are 500, and every other reason is 400.
+The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProblem.StatusCodeFor`: `unknown_call` and `not_found` are 404, `busy`, `invalid_state`, and `remote_busy` are 409, `ice_failed` and `dtls_failed` are 500, `no_answer` is 408, `declined` is 403, `unreachable` is 502, `authentication_failed` is 401, and every other reason is 400.
+
+`busy` and `remote_busy` are different conditions: `busy` means this host is full, `remote_busy` that the party called is busy. The precise outcome of a SIP call (status code, `Reason` header, Q.850 cause) stays on [`SipAudioCall.Termination`](/reference/sip-audio-call#termination); the enum keeps one wire-stable reason per kind of outcome.
 
 ## Where Each Reason Appears
 
 A reason reaches you in one of three ways:
 
 - **An exception.** A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, or `AudioCallHost` method throws `AudioCallException`, whose `Reason` property holds the value.
-- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. Only `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way.
+- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way on a running call, and the seven outcome reasons from `remote_busy` to `not_acceptable` on an outgoing SIP call that does not connect, or a SIP call whose media can no longer be negotiated.
 - **An HTTP refusal.** `MapWebRtcAudioCalls` turns an exception from `HandleOfferAsync` or `HandleCandidatesAsync` into an `application/problem+json` response, described in [The Problem Body](#the-problem-body).
 
 | Wire name | HTTP refusal from `MapWebRtcAudioCalls` | On a running call (`call.Failure`) |
@@ -39,8 +48,15 @@ A reason reaches you in one of three ways:
 | `busy` | `POST` | No |
 | `invalid_request` | `POST`, `PATCH`, and `DELETE` | No |
 | `media_timeout` | Never | Yes, on a call kind that sets a media timeout |
+| `remote_busy` | Never | Yes, on an outgoing SIP call |
+| `no_answer` | Never | Yes, on an outgoing SIP call |
+| `declined` | Never | Yes, on an outgoing SIP call |
+| `not_found` | Never | Yes, on an outgoing SIP call |
+| `unreachable` | Never | Yes, on an outgoing SIP call |
+| `authentication_failed` | Never | Yes, on an outgoing SIP call |
+| `not_acceptable` | Never | Yes, on an outgoing SIP call, or a SIP call whose renegotiation removes or cannot carry its audio |
 
-`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eleven the same way.
+`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eighteen the same way. The seven outcome reasons are never HTTP refusals from `MapWebRtcAudioCalls`; the contract lists them so every client knows every reason.
 
 ## offer_rejected
 
@@ -166,11 +182,81 @@ The body is not signaling JSON.
 
 No media arrived from the peer for the call's media timeout.
 
-**Where it surfaces.** On a running call, as `call.Failure`, from a call kind derived from `RtpAudioCall` that starts its session with `RtpAudioSessionOptions.Inactivity` and passes `SessionAlertHandler` as `Alert`. `WebRtcAudioCall` sets no media timeout; a silent browser ends through ICE consent with `ice_failed` instead. An `RtpAudioSession` or [SIP media](/guides/sip-media) reports the same condition as `RtpSessionAlert.MediaTimeout` through `Alert`, without failing anything. Never an HTTP refusal; the contract lists it so a client knows every reason.
+**Where it surfaces.** On a running call, as `call.Failure`, from a call kind derived from `RtpAudioCall` that starts its session with `RtpAudioSessionOptions.Inactivity` and passes `SessionAlertHandler` as `Alert`. A [`SipAudioCall`](/reference/sip-audio-call) has a media timeout by default (30 s for the first packet, 15 s between packets, suspended while either side holds) and ends with BYE `Reason: Q.850;cause=102`. `WebRtcAudioCall` sets no media timeout; a silent browser ends through ICE consent with `ice_failed` instead. An `RtpAudioSession` or [SIP media](/guides/sip-media) reports the same condition as `RtpSessionAlert.MediaTimeout` through `Alert`, without failing anything. Never an HTTP refusal; the contract lists it so a client knows every reason.
 
 **Causes.** The peer hung up without signaling it, crashed, or lost its network; a NAT or firewall dropped the media path; or the peer sends to an address that does not reach this side.
 
 **Fix.** End the call and its signaling. If it happens on calls that should be alive, check that the peer's media reaches the advertised address and port, and see [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat).
+
+## remote_busy
+
+The party called is busy.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`; `WaitForConnectedAsync` throws it. Never an HTTP refusal.
+
+**Causes.** The far end answered SIP 486 Busy Here or 600 Busy Everywhere, or a gateway reported Q.850 cause 17 (user busy). Some trunks also answer 486 when an account's channel limit is reached.
+
+**Fix.** Tell the application's user the line is busy, or retry later. Do not confuse it with `busy`, which means this host refused a call because it is full.
+
+## no_answer
+
+Nobody answered.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.** The ringing timeout passed with no answer, or the far end answered SIP 408 Request Timeout or 480 Temporarily Unavailable, or a gateway reported Q.850 cause 18 (no user responding) or 19 (no answer from user).
+
+**Fix.** Retry later or try another number. A longer ringing timeout helps when the called party needs more time to pick up.
+
+## declined
+
+The called party or its network refused the call.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.** The far end answered SIP 603 Decline, 403 Forbidden, or a 6xx other than 600 and 604, or a gateway reported Q.850 cause 21 (call rejected). Trunks answer 403 when the caller ID is not one the account owns or has verified, or when the account may not call the destination.
+
+**Fix.** Check the caller ID and the trunk's permissions for the destination. When the person called declined, do not retry at once.
+
+## not_found
+
+The number or address does not exist.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.** The far end answered SIP 404 Not Found, 410 Gone, 484 Address Incomplete, 485 Ambiguous, or 604 Does Not Exist Anywhere, or a gateway reported Q.850 cause 1 (unallocated number), 22 (number changed), or 28 (invalid number format). A number in the wrong format for the trunk, such as one without the `+` a trunk requires, gives the same result.
+
+**Fix.** Check the number and the format the trunk expects, such as E.164 with a leading `+`.
+
+## unreachable
+
+The call could not be delivered.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.** The destination's host name did not resolve, the transport could not connect, the request timed out with no response at all, the far end answered with a 5xx such as 503 Service Unavailable, or it redirected the call somewhere this side could not follow; or a gateway reported Q.850 cause 27, 34, 38, 41, 42, 47, or 102 (destination out of order, no circuit, network out of order, temporary failure, congestion, resource unavailable, recovery on timer expiry). Trunks also answer 503 when the calls-per-second limit is exceeded.
+
+**Fix.** Check the trunk's address, port, and transport, and that the network reaches it. For a 503, slow the rate of new calls or retry after the `Retry-After` the far end gave.
+
+## authentication_failed
+
+The far end refused this side's credentials.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.** The far end answered SIP 401 Unauthorized or 407 Proxy Authentication Required again after this side answered the challenge with its credentials, or it challenged a call for which this side has no credentials for that realm.
+
+**Fix.** Check the user name, password, and realm configured for the trunk. A trunk that authorizes by source address instead needs this side's public address on its access list.
+
+## not_acceptable
+
+The two sides share no media they both accept.
+
+**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`, and on a SIP call whose renegotiation removes its audio or offers media it cannot carry. Never an HTTP refusal.
+
+**Causes.** The far end answered SIP 488 Not Acceptable Here, 606 Not Acceptable, 415 Unsupported Media Type, or 406 Not Acceptable, or this side could not use the far end's description: no common codec, or an encryption policy the other side does not meet, such as SRTP required on one side and refused on the other.
+
+**Fix.** Offer a codec the far end supports (PCMU and PCMA work with every trunk), and make the media encryption policy match the far end's.
 
 ## Handle Failures On The Server
 
@@ -246,7 +332,7 @@ Outside ASP.NET Core, `AudioCallProblem.From(exception)` builds the same body fr
 | `problem` | `unknown` | The parsed problem body, or the raw response text. |
 | `message` | `string` | The problem's `detail`, else its `title`, else a sentence naming the HTTP status. |
 
-When the response is a problem body whose `reason` is one of the eleven wire names, `reason` is that name. Four reasons come from the client itself:
+When the response is a problem body whose `reason` is one of the eighteen wire names, `reason` is that name. Four reasons come from the client itself:
 
 | Reason | When |
 | --- | --- |
