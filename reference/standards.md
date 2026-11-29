@@ -5,9 +5,9 @@ much of it is implemented, and the notable parts that are not.
 
 | Standard | Title | Package | Scope |
 | --- | --- | --- | --- |
-| [RFC 8866](https://www.rfc-editor.org/rfc/rfc8866) | SDP: Session Description Protocol | `HPD-Media.Sdp` | Parses and writes session descriptions: media sections (including a port count), connection data (`c=`, IPv4 and IPv6, with multicast TTL and address count) at session and media level, `rtpmap`, `fmtp`, `rtcp-fb`, `extmap`, ICE, DTLS, and mux attributes. Writes every line in the order the RFC gives. |
+| [RFC 8866](https://www.rfc-editor.org/rfc/rfc8866) | SDP: Session Description Protocol | `HPD-Media.Sdp` | Parses and writes session descriptions: media sections (including a port count), connection data (`c=`, IPv4 and IPv6, with multicast TTL and address count) at session and media level, `rtpmap`, `fmtp`, `rtcp-fb`, `extmap`, ICE, DTLS, and mux attributes. Writes every line in the order the RFC gives. A session-level direction applies to media sections without one, m-lines of any media token (such as `m=image`) round-trip, and a tolerant mode accepts the deviations SIP equipment sends. |
 | [RFC 9429](https://www.rfc-editor.org/rfc/rfc9429) | JavaScript Session Establishment Protocol (JSEP) | `HPD-Media.WebRTC` | Offers and answers give every m= section the placeholder connection line `c=IN IP4 0.0.0.0`; the candidates carry the addresses. |
-| [RFC 3264](https://www.rfc-editor.org/rfc/rfc3264) | An Offer/Answer Model with SDP | `HPD-Media.Sdp`, `HPD-Media.WebRTC` | Answers the first audio section it can negotiate and rejects every other section (port 0, `inactive`) in the offer's order. Also creates offers. |
+| [RFC 3264](https://www.rfc-editor.org/rfc/rfc3264) | An Offer/Answer Model with SDP | `HPD-Media.Sdp`, `HPD-Media.WebRTC`, `HPD-Audio.Sip` | Answers the first audio section it can negotiate and rejects every other section (port 0, `inactive`) in the offer's order. Also creates offers. Telephone-event and comfort noise follow the chosen codec's clock rate; an answer needs a real codec. The SIP profile adds hold and resume re-offers (section 8.4), `o=` versioning (section 8), early media, and offer-less exchanges. |
 | [RFC 4145](https://www.rfc-editor.org/rfc/rfc4145) | TCP-Based Media Transport in SDP | `HPD-Media.WebRTC` | The `a=setup` attribute only, including a session-level default. No TCP media. |
 | [RFC 8843](https://www.rfc-editor.org/rfc/rfc8843) | Negotiating Media Multiplexing Using SDP | `HPD-Media.Sdp`, `HPD-Media.WebRTC` | Reads and writes `a=group:BUNDLE`; the answer keeps the group when the offer has one. A call carries one audio stream. |
 | [RFC 8445](https://www.rfc-editor.org/rfc/rfc8445) | Interactive Connectivity Establishment (ICE) | `HPD-Media.WebRTC` | Full ICE as controlling or controlled agent: authenticated checks, triggered checks, role conflicts, peer-reflexive candidates, nomination, and ICE restart. The agent also has an ICE-lite mode; `WebRtcAudioCall` runs full ICE. |
@@ -22,11 +22,16 @@ much of it is implemented, and the notable parts that are not.
 | [RFC 5763](https://www.rfc-editor.org/rfc/rfc5763) | Framework for Establishing an SRTP Security Context Using DTLS | `HPD-Media.WebRTC`, `HPD-Audio.WebRTC` | `a=fingerprint` (SHA-256 written; SHA-256, SHA-384, and SHA-512 verified) and DTLS roles from `a=setup`. |
 | [RFC 5764](https://www.rfc-editor.org/rfc/rfc5764) | DTLS Extension to Establish Keys for SRTP | `HPD-Media.Dtls.BouncyCastle`, `HPD-Media.WebRTC` | The `use_srtp` extension without MKI, and key export with `EXTRACTOR-dtls_srtp` in `WebRtcSrtpKeySchedule`. |
 | [RFC 8827](https://www.rfc-editor.org/rfc/rfc8827) | WebRTC Security Architecture | `HPD-Media.Dtls.BouncyCastle` | Mutual certificate authentication: the server requires a client certificate. Identity comes from the SDP fingerprint, not a certificate chain. |
-| [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711) | The Secure Real-time Transport Protocol (SRTP) | `HPD-Media.Srtp` | SRTP and SRTCP with `AES_CM_128_HMAC_SHA1_80` and `AES_CM_128_HMAC_SHA1_32`, key derivation, rollover counter, a replay window of up to 64 packets, and optional MKI. |
-| [RFC 7714](https://www.rfc-editor.org/rfc/rfc7714) | AES-GCM Authenticated Encryption in SRTP | `HPD-Media.Srtp` | `AEAD_AES_128_GCM` for SRTP and SRTCP. No `AEAD_AES_256_GCM`. |
-| [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) | RTP: A Transport Protocol for Real-Time Applications | `HPD-Media.Rtp`, `HPD-Media.Rtcp`, `HPD-Audio.Rtp` | RTP headers with CSRCs, padding, and extensions; RTCP SR, RR, and SDES; compound packets; reception statistics and jitter; randomized report intervals; round-trip time from LSR and DLSR. No BYE or APP packets. |
+| [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711) | The Secure Real-time Transport Protocol (SRTP) | `HPD-Media.Srtp` | SRTP and SRTCP with `AES_CM_128_HMAC_SHA1_80` and `AES_CM_128_HMAC_SHA1_32`, key derivation, rollover counter, a replay window of up to 64 packets, an MKI per direction, and master key lifetimes counted per key (section 9.2). |
+| [RFC 6188](https://www.rfc-editor.org/rfc/rfc6188) | The Use of AES-192 and AES-256 in SRTP | `HPD-Media.Srtp` | `AES_192_CM_HMAC_SHA1_80/_32` and `AES_256_CM_HMAC_SHA1_80/_32`, with the AES-192 and AES-256 CM PRF key derivation. |
+| [RFC 4568](https://www.rfc-editor.org/rfc/rfc4568) | SDP Security Descriptions for Media Streams (SDES) | `HPD-Media.Sdes`, `HPD-Audio.Sip` | `a=crypto` parse and format with lifetime, MKI, and session parameters; offer/answer with tags; best-effort and required modes; rekeying. Only `inline` keys; lines with several keys, `KDR`, `UNENCRYPTED_*`, `UNAUTHENTICATED_SRTP`, or `FEC_*` are skipped. |
+| [RFC 7714](https://www.rfc-editor.org/rfc/rfc7714) | AES-GCM Authenticated Encryption in SRTP | `HPD-Media.Srtp` | `AEAD_AES_128_GCM` and `AEAD_AES_256_GCM` for SRTP and SRTCP. |
+| [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550) | RTP: A Transport Protocol for Real-Time Applications | `HPD-Media.Rtp`, `HPD-Media.Rtcp`, `HPD-Audio.Rtp` | RTP headers with CSRCs, padding, and extensions; RTCP SR, RR, and SDES; compound packets; reception statistics and jitter; randomized report intervals; round-trip time from LSR and DLSR; a BYE when an `RtpAudioSession` is disposed (section 6.6); RTCP on its own port or multiplexed; an RTP/RTCP port pair on an even and the next odd port (section 11). No APP packets. |
 | [RFC 3551](https://www.rfc-editor.org/rfc/rfc3551) | RTP Profile for Audio and Video Conferences with Minimal Control | `HPD-Media.Sdp`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Audio.Rtp`, `HPD-Audio.Codecs` | Static payload types 0 (PCMU), 8 (PCMA), 9 (G.722), and 10 and 11 (L16 at 44.1 kHz, stereo and mono) when no `rtpmap` is given; a 20 ms default packet time; the L16 payload format (section 4.5.11) at any rate of 8 kHz or more, one or two channels; with pacing, the marker bit and timestamp jump at the start of a talkspurt (section 4.1). |
-| [RFC 5761](https://www.rfc-editor.org/rfc/rfc5761) | Multiplexing RTP Data and Control Packets on a Single Port | `HPD-Audio.Rtp` | `a=rtcp-mux`; payload type bytes 64 to 95 are RTCP. |
+| [RFC 5761](https://www.rfc-editor.org/rfc/rfc5761) | Multiplexing RTP Data and Control Packets on a Single Port | `HPD-Audio.Rtp`, `HPD-Audio.Sip` | `a=rtcp-mux`; payload type bytes 64 to 95 are RTCP. SIP media answers an offered `a=rtcp-mux` and offers it only when configured. |
+| [RFC 3605](https://www.rfc-editor.org/rfc/rfc3605) | RTCP Attribute in SDP | `HPD-Media.Sdp`, `HPD-Audio.Sip` | `a=rtcp` with a port and an optional address, read and written. |
+| [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733) | RTP Payload for DTMF Digits, Telephony Tones, and Telephony Signals | `HPD-Media.Rtp.Audio`, `HPD-Audio.Rtp`, `HPD-Audio.WebRTC`, `HPD-Audio.Sip` | DTMF events 0 to 15, sent and received: start packet with the marker, growing durations, three end packets, long events in segments, the `0x3F` volume mask, and the fmtp event list. Other event codes are ignored. |
+| [RFC 3389](https://www.rfc-editor.org/rfc/rfc3389) | RTP Payload for Comfort Noise (CN) | `HPD-Media.Rtp.Audio`, `HPD-Audio.Codecs`, `HPD-Audio.Rtp` | Comfort-noise payloads with reflection coefficients; rendered on receive with the jitter buffer, sent as idle fill when negotiated. |
 | [RFC 5506](https://www.rfc-editor.org/rfc/rfc5506) | Support for Reduced-Size RTCP | `HPD-Media.Sdp`, `HPD-Media.WebRTC` | Descriptions carry `a=rtcp-rsize`, and the RTCP reader accepts a single packet. The call's own reports are always compound. |
 | [RFC 7022](https://www.rfc-editor.org/rfc/rfc7022) | Guidelines for Choosing RTCP Canonical Names (CNAMEs) | `HPD-Audio.Rtp` | A random CNAME per call. |
 | [RFC 4585](https://www.rfc-editor.org/rfc/rfc4585) | Extended RTP Profile for RTCP-Based Feedback (RTP/AVPF) | `HPD-Media.Rtcp.Feedback`, `HPD-Media.WebRTC` | Generic NACK, PLI, and raw transport and payload feedback packets, plus FIR and REMB messages. Answers keep only the `rtcp-fb` the offer had for each codec. `WebRtcAudioCall` declares and sends no feedback. |
@@ -47,7 +52,8 @@ Some standards are checked against published vectors as well as round trips:
 | [RFC 5769](https://www.rfc-editor.org/rfc/rfc5769), Test Vectors for STUN | Binding requests and responses over IPv4 and IPv6, and the long-term credential MESSAGE-INTEGRITY, with a password that needs SASLprep. |
 | RFC 4013 section 3 | SASLprep examples. |
 | RFC 3711 appendices B.2 and B.3 | The AES-CM keystream and key derivation. |
-| RFC 7714 sections 16.1 and 17.1 | AES-GCM SRTP and SRTCP, protect and unprotect. |
+| RFC 7714 sections 16.1, 16.2, and 17.1 | AES-128-GCM SRTP and SRTCP, and AES-256-GCM SRTP, protect and unprotect. |
+| RFC 6188 section 7 | The AES-192 and AES-256 keystreams and key derivation. |
 | libsrtp `srtp_driver.c` reference packets | Full SRTP and SRTCP packets for `AES_CM_128_HMAC_SHA1_80` (with and without an MKI) and `AEAD_AES_128_GCM`. |
 
 Against Chrome, calls carried audio with both `AES_CM_128_HMAC_SHA1_80` and `AEAD_AES_128_GCM`,
@@ -65,10 +71,11 @@ These are absent from the code, though a reader might expect them:
 | Data channels (SCTP) | No SCTP. `HPD-Media.Sdp` parses `application` sections; a call rejects them. |
 | Video | No video codecs or packetization. A call rejects `video` sections. |
 | Simulcast | No `rid` or simulcast support. |
-| RTCP BYE and APP | No reader or writer. The call sends no BYE when it ends. |
-| DTMF (`telephone-event`, RFC 4733) | Not implemented on the wire. `AudioCall` has the DTMF model (`ReadDtmfAsync`, `SendDtmfAsync`, `DtmfDigit`). Only `CarrierAudioCall` receives digits, from the carrier's media-stream events; no call kind sends them, and `CanSendDtmf` is false on `WebRtcAudioCall` and `CarrierAudioCall`. |
+| RTCP APP | No reader or writer. |
+| SIP signaling | `HPD-Audio.Sip` handles SDP and media. Transactions, dialogs, registration, authentication, and SIP INFO DTMF are not implemented. |
+| DTLS-SRTP, T.38, video, and RED on SIP media | Rejected with port 0. |
+| G.722 and G.729 | No codec implementations. |
 | DTLS 1.3 | DTLS 1.2 only. |
-| AES-256 SRTP profiles | Only the three profiles in the table above. |
 | STUN SHA-256 message integrity | HMAC-SHA1 only. |
 
 ## Related

@@ -13,7 +13,7 @@ The four types split the work:
 | `WebRtcSessionState` | `HPD-Media.WebRTC` | Tracks the offer/answer state, numbers offers, and completes a `WebRtcMediaGeneration` per exchange. Performs no I/O and is not thread-safe: call it from one signaling loop. |
 | `WebRtcSessionDescriptionBuilder` | `HPD-Media.WebRTC` | Writes a local offer, or an answer to a parsed offer, from `WebRtcDescriptionOptions`: the WebRTC profile (ICE, DTLS, BUNDLE) over `SdpAudioNegotiation`. |
 | `SdpAudioNegotiation` | `HPD-Media.Sdp` | The profile-agnostic audio offer and answer for one m-line: the offered section, the codec intersection, the answer direction, and rejected m-lines. |
-| `RtpAudioMediaMap` | `HPD-Audio.Rtp` | Turns the answer's audio m-line into the RTP payload map and direction an `RtpAudioSession` uses. |
+| `RtpAudioMediaMap` | `HPD-Audio.Rtp` | Turns the offered and answered audio m-lines into the receive and send payload maps, telephone-event and comfort-noise payload types, and direction an `RtpAudioSession` uses. |
 
 ## Describe The Local Side
 
@@ -28,8 +28,8 @@ using HPD.Media.WebRTC;
 
 public static class LocalDescription
 {
-    // The same description WebRtcAudioCall writes: your available codecs in order, ICE
-    // credentials, the certificate's fingerprint, and every local candidate.
+    // Your available codecs in order, ICE credentials, the certificate's fingerprint, and every
+    // local candidate. WebRtcAudioCall also appends telephone-event (see below).
     public static WebRtcDescriptionOptions Create(
         IReadOnlyList<RtpAudioCodec> codecs,
         IceCredentials localIce,
@@ -58,6 +58,8 @@ public static class LocalDescription
 ```
 
 `IsAvailable` leaves out a codec that cannot run, such as the defaults' Opus where libopus does not load, as the call does. Calling it on the defaults' Opus loads libopus.
+
+`WebRtcAudioCall` writes the same description plus RFC 4733 telephone events when `RtpAudioCallOptions.TelephoneEvents` is true (the default): `telephone-event/48000` on payload type 110 when Opus is listed, and `telephone-event/8000` on 126 when PCMU or PCMA is, each with `a=fmtp:... 0-15`. When a codec already uses that number, the first free dynamic payload type is taken. To match it, append those payload types, rtpmaps, and fmtps to `Audio`.
 
 `localIce` is the ICE factory's `LocalCredentials` and `localCandidates` are its gathered candidates; [ICE Agent](/guides/ice-agent#create-a-factory-and-gather) shows both.
 
@@ -107,7 +109,8 @@ Create the state once per session: `new WebRtcSessionState(new WebRtcSessionStat
 
 | Part | How the answer is chosen |
 | --- | --- |
-| Codecs | Your codecs that the offer also has, in your order, matched by encoding name, clock rate, and channel count, with the offer's payload type numbers. Payload types 0, 8, 9, 13, and 18 match without an `a=rtpmap` line. |
+| Codecs | Your codecs that the offer also has, in your order (the offer's with `PreferRemoteOrder`), matched by encoding name, clock rate, and channel count, with the offer's payload type numbers. With `SingleCodec`, only the first match. Payload types 0, 8, 9, 13, and 18 match without an `a=rtpmap` line. The answer needs at least one real codec: an offer that matches only telephone-event or comfort noise gets no answer, and RED is never answered. |
+| Telephone events, comfort noise | Kept only when their clock rate equals a chosen codec's, one per clock rate. When no telephone-event matches a codec's clock, the first matched one is kept so DTMF still works. The telephone-event fmtp is the intersection of your event set and the offer's (an absent fmtp means 0-15); a format whose intersection is empty is dropped. |
 | fmtp | Your `Audio.Fmtps`, renumbered to the offer's payload types. |
 | RTCP feedback, header extensions | Only those the offer also lists, with the offer's payload types and extension ids. |
 | `a=setup` | `passive` to `active`, `active` to `passive`. To `actpass` it answers `active`, or `passive` when `Setup` is `WebRtcDtlsSetup.Passive`. |
@@ -171,7 +174,7 @@ When a remote offer arrives while your own offer is outstanding, `WebRtcSessionS
 | --- | --- |
 | `CreateOffer(local, protocol)` | Returns the audio section to offer from an `SdpAudioOfferOptions`, with `protocol` on the m-line. |
 | `TryAnswer(in remote, local, protocol, out answer)` | Answers an offered audio section with the codec intersection, as the table above describes. Returns false when the section is not audio or shares no codec. |
-| `CreateRejected(in remote)` | Answers an m-line you do not accept: port 0, `inactive`, its kind and formats echoed. |
+| `CreateRejected(in remote)` | Answers an m-line of any kind that you do not accept: port 0, `inactive`, its media token, transport, formats, and mid echoed, such as `m=image 0 udptl t38`. |
 | `AnswerDirection(remote, preferredLocal)` | The answer's direction from the offered one and your preference. |
 | `TryResolveRtpMap(maps, payloadType, out map)` | Finds the rtpmap for a payload type, falling back to the static assignments for 0, 8, 9, 13, and 18. |
 
@@ -204,7 +207,7 @@ public static class PlainRtpAnswer
 }
 ```
 
-The answered section takes the offer's mid, or `local.Mid` when the offer has none, and `local.Port`. Write the sections into a description with your own profile's transport attributes and a connection address, as the next section shows.
+The answered section takes the offer's mid, or `local.Mid` when the offer has none, and `local.Port`. Rejected sections keep their media token, so an offered `m=image` is answered `m=image 0 udptl t38`. Write the sections into a description with your own profile's transport attributes and a connection address, as the next section shows.
 
 ## Read And Write Connection Data
 
@@ -262,8 +265,8 @@ The writer puts every line where RFC 8866 orders it: `v`, `o`, `s`, then `i`, `u
 The answer's audio m-line becomes an `RtpAudioMediaMap`. Select the first accepted audio m-line, work out its direction from your side, and pass the previous map on renegotiation:
 
 ```csharp
+using HPD.Audio.Codecs;
 using HPD.Audio.Rtp;
-using HPD.Media.Rtp.Audio;
 using HPD.Media.Sdp;
 using HPD.Media.WebRTC;
 
@@ -272,24 +275,31 @@ public static class MediaMaps
     // Pass the previous generation's map on renegotiation, null the first time.
     public static RtpAudioMediaMap Create(WebRtcMediaGeneration generation, RtpAudioMediaMap? previous)
     {
-        WebRtcMediaDescription? audio = null;
-        foreach (WebRtcMediaDescription candidate in generation.Answer.MediaDescriptions.Span)
+        ReadOnlySpan<WebRtcMediaDescription> answered = generation.Answer.MediaDescriptions.Span;
+        ReadOnlySpan<WebRtcMediaDescription> offered = generation.Offer.MediaDescriptions.Span;
+        int index = -1;
+        for (int i = 0; i < answered.Length; i++)
         {
-            if (candidate.SdpMedia.Kind == SdpMediaKind.Audio && !candidate.IsRejected)
+            if (answered[i].SdpMedia.Kind == SdpMediaKind.Audio && !answered[i].IsRejected)
             {
-                audio = candidate;
+                index = i;
                 break;
             }
         }
 
-        if (audio is not { } section)
+        // An answer keeps the offer's m-lines in order (RFC 3264 section 6).
+        if (index < 0 || index >= offered.Length)
         {
             throw new InvalidOperationException("The answer accepted no audio m-line.");
         }
 
+        WebRtcMediaDescription answer = answered[index];
+        WebRtcMediaDescription offer = offered[index];
+        bool answerer = generation.LocalRole == WebRtcNegotiationRole.Answerer;
+
         // The answer's direction is the answerer's; the offerer sees it reversed.
-        SdpMediaDirection direction = section.SdpMedia.Direction;
-        if (generation.LocalRole == WebRtcNegotiationRole.Offerer)
+        SdpMediaDirection direction = answer.SdpMedia.Direction;
+        if (!answerer)
         {
             direction = direction switch
             {
@@ -300,7 +310,14 @@ public static class MediaMaps
         }
 
         RtpAudioMediaMapStatus status = RtpAudioMediaMap.TryCreate(
-            section.SdpMedia, direction, section.Mid, generation.Generation, previous, out RtpAudioMediaMap? map);
+            local: answerer ? answer.SdpMedia : offer.SdpMedia,
+            remote: answerer ? offer.SdpMedia : answer.SdpMedia,
+            answerer ? RtpAudioNegotiationRole.Answerer : RtpAudioNegotiationRole.Offerer,
+            direction,
+            answer.Mid,
+            generation.Generation,
+            previous,
+            out RtpAudioMediaMap? map);
         if (status != RtpAudioMediaMapStatus.Success || map is null)
         {
             throw new InvalidOperationException($"The negotiated audio has no usable codec ({status}).");
@@ -311,17 +328,52 @@ public static class MediaMaps
 
     public static string Describe(RtpAudioMediaMap map)
     {
-        byte sending = map.NegotiatedMedia.PayloadTypes.Span[0];
-        map.FormatMap.TryGetFormat(sending, out RtpAudioFormatBinding binding);
+        EncodedAudioFormat format = map.PrimaryFormat.EncodedFormat;
+        string events = map.SendTelephoneEvent is { } dtmf ? $"telephone-event on {dtmf.PayloadType}" : "no telephone-event";
         return $"mid {map.Mid}, version {map.Version}, {map.LocalDirection}, " +
-            $"sends payload type {sending} at {binding.EncodedFormat.SampleRate} Hz, {binding.EncodedFormat.ChannelCount} ch";
+            $"sends payload type {map.PrimarySendPayloadType} at {format.SampleRate} Hz, {format.ChannelCount} ch, {events}";
     }
 }
 ```
 
-`TryCreate` takes the section, your direction, its mid, and the exchange number (`MediaGeneration` on the map). It returns `AudioMediaNotFound` when the section is not audio, and `InvalidRtpAudioFormatMap` when its payloads do not form an RTP audio map.
+`TryCreate` takes the local section (the offer when you offered, the answer when you answered), the remote section, your role, your direction, the mid, and the exchange number (`MediaGeneration` on the map). An overload also takes each description's session-level attributes, so a session-level `a=ptime` or `a=maxptime` applies to sections that state none. It returns `AudioMediaNotFound` when a section is not audio, and `InvalidRtpAudioFormatMap` when the sections share no audio codec or a section does not form an RTP audio map.
 
-`LocalDirection` is the direction you passed, so `CanSend` and `CanReceive` follow it, and an `RtpAudioSession` sends with the first payload type in `NegotiatedMedia.PayloadTypes`. `Version` starts at 1 and rises only when the negotiated audio changes: payload types, codecs, fmtp, `ptime`, `maxptime`, header extensions, direction, or the m-line. A renegotiation that keeps all of these, such as an ICE restart, reuses the previous `FormatMap`.
+Both sections take part (RFC 3264 section 6.1):
+
+| Member | What it holds |
+| --- | --- |
+| `ReceiveFormats` | The payload map inbound audio is decoded with: the local section's codecs plus the remote section's numbers for the same codecs, so a peer that answers with other numbers than were offered still decodes. When one number means different codecs, the local meaning wins. |
+| `SendFormats` | The payload map outbound audio is sent with: the remote section's numbers and parameters, for codecs both sections list. |
+| `PrimaryFormat`, `PrimarySendPayloadType` | The first codec of the answer both sections list, which both peers send; it sets the encoder and the decoded inbound format. |
+| `ReceiveTelephoneEvents`, `SendTelephoneEvent` | The telephone-event payload types inbound events may use, and the one to send with: the one at the primary codec's clock rate, else the first. |
+| `ReceiveComfortNoisePayloadType`, `SendComfortNoisePayloadType` | The comfort-noise payload types, when both sections list comfort noise for sending. |
+| `RemotePacketTime`, `RemoteMaxPacketTime` | The remote `a=ptime` and `a=maxptime`, with session-level fallback. |
+| `LocalMedia`, `RemoteMedia`, `Role` | The sections the map was built from, and your side of the exchange. |
+| `Classify(payloadType)` | `Audio`, `TelephoneEvent`, `ComfortNoise`, or `Unknown` (`RtpPayloadKind`), a table lookup that does not allocate. |
+
+`LocalDirection` is the direction you passed, so `CanSend` and `CanReceive` follow it, and an `RtpAudioSession` sends with `PrimarySendPayloadType`. `Version` starts at 1 and rises only when the negotiated audio changes in either section: payload types, codecs, fmtp, `ptime`, `maxptime`, header extensions, direction, or the m-line. A renegotiation that keeps all of these, such as an ICE restart, reuses the previous `ReceiveFormats` and `SendFormats`.
+
+## Parse SIP Descriptions
+
+`SdpParser` is strict by default, which fits WebRTC: browsers write well-formed SDP. SIP equipment bends RFC 8866, so `new SdpParser(new SdpParserOptions { Tolerant = true })` accepts what it sends. In tolerant mode the parser:
+
+- skips whitespace at the start of a line;
+- drops `a=rtpmap`, `a=fmtp`, and `a=rtcp-fb` lines whose payload type the m-line does not list;
+- keeps the first of several `a=fmtp` lines for one payload type;
+- stores media-level attributes found at the session level (`a=mid`, `a=rtcp-mux`, `a=rtcp-rsize`, `a=rtpmap`, `a=fmtp`, `a=rtcp-fb`, `a=extmap`, `a=candidate`, `a=end-of-candidates`, `a=ssrc`, `a=msid`) as untyped session attributes instead of refusing the description.
+
+Every other rule stays as strict as the default. [SIP Media](/guides/sip-media) uses a tolerant parser for every description.
+
+Both modes read the rest of what SIP descriptions carry:
+
+| Feature | Where it lands |
+| --- | --- |
+| A session-level `a=sendrecv`, `a=sendonly`, `a=recvonly`, or `a=inactive` | `SdpSessionDescription.Direction`. Media sections without their own direction carry it; without either, `SendRecv`. The writer writes it only when set. |
+| An m-line of a kind the model does not name, such as `m=image` (T.38), `m=text`, or `m=message` | `Kind` is `SdpMediaKind.Unknown` and `SdpMediaSection.MediaToken` holds the token, with `Protocol` and `Formats` as written, so the section round-trips unchanged. The writer refuses an `Unknown` section without a token, and a named kind with one. |
+| `a=ptime`, `a=maxptime` | `SdpMediaAttributes.TryGetPacketTime` and `TryGetMaxPacketTime`, with session-level fallback; `CreatePacketTime` and `CreateMaxPacketTime` write them. |
+| `a=rtcp` (RFC 3605) | `SdpMediaAttributes.TryGetRtcp` gives an `SdpRtcpAttribute` with `Port` and an optional `Connection`; `CreateRtcp` writes it. |
+
+`SdpAudioOfferOptions.Mid` is nullable: null writes no `a=mid`, as SIP offers usually have none. An answer echoes the offer's mid when it has one.
 
 ## Renegotiation And ICE Generations
 
@@ -412,7 +464,9 @@ The disposition is `Accepted` (pass it to ICE now), `Queued` (released by `TryTa
 | `RtcpFeedback` | `ReadOnlyMemory<SdpRtcpFeedback>` | empty | `a=rtcp-fb` lines. |
 | `ExtMaps` | `ReadOnlyMemory<SdpExtMap>` | empty | RTP header extensions. |
 | `Direction` | `SdpMediaDirection` | `SendRecv` | The preferred direction. |
-| `Mid` | `string` | `"0"` | The offer's mid; an answer uses the offer's. |
+| `Mid` | `string?` | `"0"` | The offer's mid, or null to write none; an answer uses the offer's when it has one. |
+| `SingleCodec` | `bool` | false | An answer keeps only the first matching codec, plus the telephone-event and comfort-noise formats that go with it. Answers only. |
+| `PreferRemoteOrder` | `bool` | false | An answer orders matches by the offer's preference instead of yours. Answers only. |
 | `Port` | `int` | 9 | The m-line's port. |
 | `SsrcAttributes`, `Attributes` | `ReadOnlyMemory<...>` | empty | Extra media-level lines. |
 

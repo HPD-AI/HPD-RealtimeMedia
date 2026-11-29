@@ -31,7 +31,7 @@ TypeScript sources.
 | `AudioCallFailureValues` | constant | generated | Every `AudioCallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.1.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.2.0`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeAudioCall
@@ -46,6 +46,7 @@ export class RealtimeAudioCall {
   on<K extends keyof Events>(event: K, handler: (value: Events[K]) => void): () => void;
   async restart(): Promise<void>;
   async stats(): Promise<RealtimeAudioCallStats>;
+  sendDtmf(tones: string, durationMs?: number, gapMs?: number): Promise<void>;
   close(): Promise<void>;
 }
 ```
@@ -62,6 +63,7 @@ The constructor is private; create a call with `connect`.
 | `on(event, handler)` | Subscribes to an event and returns the unsubscribe function. Exceptions from `handler` are caught and ignored. |
 | `restart()` | Restarts ICE at once and renegotiates the same call. Throws `RealtimeMediaError` with reason `invalid_state` if the call is closed. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
 | `stats()` | Reads round-trip time, loss, jitter, packet counts, and the codec from `getStats()`. |
+| `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender's `RTCDTMFSender` (`insertDTMF`) as RFC 4733 telephone events, which the server reads with `ReadDtmfAsync`. Resolves when the browser has played the last tone (or after the expected time plus 2 s). `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30. Throws `RangeError` for anything else, and `RealtimeMediaError` with reason `dtmf_unavailable` when the call is closed, has no audio sender with DTMF, or cannot insert DTMF because telephone-event was not negotiated or the call is not sending. These errors are thrown when called, before a promise is returned. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
 | `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. |
 
 ### Events
@@ -205,7 +207,7 @@ Each reason, and when the client raises its own, is in
 ## RealtimeMediaClientReason
 
 ```ts
-export type RealtimeMediaClientReason = 'network' | 'unexpected_response' | 'media_unavailable';
+export type RealtimeMediaClientReason = 'network' | 'unexpected_response' | 'media_unavailable' | 'dtmf_unavailable';
 ```
 
 | Value | Meaning |
@@ -213,6 +215,7 @@ export type RealtimeMediaClientReason = 'network' | 'unexpected_response' | 'med
 | `network` | No `fetch` is available, or the request could not be sent. |
 | `unexpected_response` | The response is not a problem body with a known reason, a success body is not JSON, or the browser produced no local description. |
 | `media_unavailable` | No microphone API is available, or the microphone could not be opened. |
+| `dtmf_unavailable` | The call cannot send DTMF now: it is closed, only receives, or negotiated no telephone-event. |
 
 ## SignalingOptions
 
@@ -428,7 +431,8 @@ export type AudioCallFailure =
   | 'invalid_state'
   | 'unknown_call'
   | 'busy'
-  | 'invalid_request';
+  | 'invalid_request'
+  | 'media_timeout';
 ```
 
 Why a call operation failed. Each value is described in [Failure Reasons](/reference/failure-reasons).
@@ -447,6 +451,7 @@ export const AudioCallFailureValues = [
   'unknown_call',
   'busy',
   'invalid_request',
+  'media_timeout',
 ] as const;
 ```
 

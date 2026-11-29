@@ -40,7 +40,7 @@ Local candidates are gathered before the description is written, so `LocalDescri
 
 Inherited from [`AudioCall`](/reference/audio-call): `Id`, `State`, `Failure`, `End`, `InboundAudio`, `OutboundAudio`, `CanSendDtmf`, `ReadStateChangesAsync`, `ReadDtmfAsync`, `SendDtmfAsync`, `ClearOutboundAudioAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
 
-A WebRTC call carries no DTMF: it publishes no received digits, so `ReadDtmfAsync` yields nothing, and `CanSendDtmf` is false, so `SendDtmfAsync` throws `NotSupportedException`.
+A WebRTC call carries DTMF as RFC 4733 telephone events. Its descriptions offer `telephone-event/48000` on payload type 110 beside Opus and `telephone-event/8000` on 126 beside PCMU and PCMA, with events `0-15`, and an answer keeps only the event types whose clock rate matches a chosen codec. Received events arrive through `ReadDtmfAsync` with `DtmfSource.Rfc4733` and a duration; `SendDtmfAsync` sends events on the negotiated payload type, and `CanSendDtmf` is true while the call sends with telephone-event negotiated (or, under `RtpDtmfMode.Auto`, on a G.711 call, as in-band tones). Set `TelephoneEvents = false` to offer none. See [DTMF](/guides/dtmf).
 
 For a WebRTC call, `Failure` is `IceFailed` when ICE finds no working pair or consent expires, and `DtlsFailed` when the DTLS-SRTP handshake or the fingerprint check fails. `State` follows ICE consent on the current path: a connected call shows `Disconnected` about 8 seconds after consent stops and fails with `ice_failed` about 16 seconds after. These timings are not configurable.
 
@@ -212,7 +212,7 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
 
-Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`.
+Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`, `TelephoneEvents`, `Dtmf`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`, `DetectInBandDtmf`.
 
 `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`.
 
@@ -225,10 +225,17 @@ public abstract class RtpAudioCall : AudioCall
 {
     public RtpAudioSession? Session { get; }
     public override AudioCallStatistics Statistics { get; }
+    public override bool CanSendDtmf { get; }
+    protected Action<RtpTelephoneEventObservation> TelephoneEventHandler { get; }
+    protected Action<RtpSessionAlert> SessionAlertHandler { get; }
+    protected IAudioFrameViewSink? SessionInboundAudioSink { get; }
+    protected static void ValidateMediaOptions(RtpAudioCallOptions options);
 }
 ```
 
-The base of every call kind whose audio runs on an [`RtpAudioSession`](/guides/rtp-audio-session). `Session` is null until the call connects. `Statistics` is built from the session's `ReceivedRtpPackets`, `DroppedRtpPackets`, and `RoundTripTime`, and is all zero and null while `Session` is null.
+The base of every call kind whose audio runs on an [`RtpAudioSession`](/guides/rtp-audio-session). `Session` is null until the call connects. `Statistics` is built from the session's `ReceivedRtpPackets`, `DroppedRtpPackets`, and `RoundTripTime`, and is all zero and null while `Session` is null. `CanSendDtmf` is the session's `CanSendDtmf`, false while `Session` is null, and `SendDtmfAsync` runs the session's `SendDtmfAsync`.
+
+A call kind passes the protected members to the session it starts: `TelephoneEventHandler` as `TelephoneEventReceived` publishes each completed RFC 4733 event as a `DtmfEvent` with `DtmfSource.Rfc4733`; `SessionAlertHandler` as `Alert` fails the call with `AudioCallFailure.MediaTimeout` on `RtpSessionAlert.MediaTimeout`; `SessionInboundAudioSink` as `InboundAudioSink` feeds `InboundAudio` through the in-band detector when `DetectInBandDtmf` is on. `ValidateMediaOptions` checks the jitter buffer, pacing, and DTMF options up front. `WebRtcAudioCall` sets no media timeout on its session.
 
 From a handler, which receives an `AudioCall`, reach the session with a pattern:
 
@@ -251,6 +258,8 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
     public TimeSpan RtcpInterval { get; init; } = TimeSpan.FromSeconds(5);
     public RtpJitterBufferOptions? JitterBuffer { get; init; }
     public RtpPacingOptions? Pacing { get; init; } = new();
+    public bool TelephoneEvents { get; init; } = true;
+    public RtpDtmfOptions Dtmf { get; init; } = new();
 }
 ```
 
@@ -262,6 +271,8 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 | `AdvertisedAddress` | `IPAddress?` | null | The address to advertise when `BindAddress` is a wildcard. For a WebRTC call with the default `BindAddress` and no `AdvertisedAddress`, the host candidate is `127.0.0.1`. |
 | `RtcpInterval` | `TimeSpan` | 5 seconds | The mean RTCP report interval. |
 | `JitterBuffer` | `RtpJitterBufferOptions?` | null | The jitter buffer for inbound audio, or null to decode each packet as it arrives. Off by default. Turn it on when the call plays received audio out in real time, such as a bridge to another call; a consumer such as speech recognition gets the lowest latency without it. `RtpJitterBufferOptions` is in `HPD.Media.Rtp`; see [Call Quality](/guides/call-quality#smooth-playout). |
+| `TelephoneEvents` | `bool` | true | Offers and accepts RFC 4733 telephone events, so digits travel beside the audio. |
+| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received: mode, volume, gap, end packets, audio suppression, end timeout. See [DTMF](/guides/dtmf#options). |
 | `Pacing` | `RtpPacingOptions?` | `new()` | How outbound audio is paced, or null to send each frame as it is written. On by default: audio written faster than real time goes out one frame duration apart, and `ClearOutboundAudioAsync` drops what is still queued. See [Call Options](/guides/call-options#pacing). |
 
 ## RtpPacingOptions

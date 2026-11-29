@@ -24,7 +24,7 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **DTLS role**: Which side of the DTLS handshake is the client and which the server, chosen by `a=setup` in the SDP. When HPD answers a browser's `actpass` it answers `active` and is the client; when HPD offers and the peer answers `active`, HPD is the server.
 
-**DTMF**: The telephone keypad tones, sent in RTP as RFC 4733 telephone events or by a carrier's own signaling. Every `AudioCall` has `ReadDtmfAsync`, `CanSendDtmf`, and `SendDtmfAsync`. A `CarrierAudioCall` receives the caller's digits from the carrier's media stream, as `DtmfSource.Carrier`; no call kind in these packages sends digits, and `CanSendDtmf` is false on every one. See [AudioCall](/reference/audio-call#readdtmfasync).
+**DTMF**: The telephone keypad tones, sent in RTP as RFC 4733 telephone events or by a carrier's own signaling. Every `AudioCall` has `ReadDtmfAsync`, `CanSendDtmf`, and `SendDtmfAsync`; digits can also travel as tones in the audio (in-band). A `WebRtcAudioCall` sends and receives RFC 4733 events; a `CarrierAudioCall` receives the caller's digits from the carrier's media stream, as `DtmfSource.Carrier`, and sends digits as tones. See [DTMF](/guides/dtmf).
 
 **End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string. Once the peer's candidates have ended and every candidate pair has failed, a call fails with `ice_failed` at once instead of after 16 seconds.
 

@@ -130,7 +130,8 @@ One sentence on what is listed.
   carry `c=IN IP4 0.0.0.0` right after the `m=` line.
 - A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
   the call does.
-- The signaling contract version is `2.1.0`, with 18 conformance fixtures.
+- The signaling contract version is `2.2.0`, with 19 conformance fixtures (13 refusals, covering the eleven
+  reasons including `media_timeout`, plus two unexpected responses).
 - Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
   `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.
   (`AudioSampleFormat.Pcm16`, the frame sample format, is a different, current name.)
@@ -139,9 +140,13 @@ One sentence on what is listed.
   the unpaced case. A raw `RtpAudioSession` is unpaced unless `Pacing` is set.
 - Say the inbound sink runs on "the call's media loop" (the receive loop, or the playout loop with
   `JitterBuffer`), not "the receive loop" alone.
-- DTMF: only `CarrierAudioCall` receives digits (from the carrier's media stream, `DtmfSource.Carrier`,
-  `StartedAt` at receipt, no `Duration`). No call kind sends digits: `CanSendDtmf` is false on
-  `WebRtcAudioCall` and `CarrierAudioCall`. Never promise sending. No roadmap wording.
+- DTMF: every call kind receives and sends digits. RTP calls (`WebRtcAudioCall`) use RFC 4733
+  (`DtmfSource.Rfc4733`, published once at the end with a duration; WebRTC offers
+  `telephone-event/48000` on 110 beside Opus and `/8000` on 126 beside G.711, fmtp `0-15`).
+  `CarrierAudioCall` receives `DtmfSource.Carrier` (no `Duration`) and sends Q.23 tones queued behind
+  the audio (`SendDtmfAsTones`, default true). `DetectInBandDtmf` (default false) adds `DtmfSource.InBand`,
+  delivered 200 ms after the tone, deduplicated within 200 ms. `CanSendDtmf` on an RTP call is the
+  session's (false before connect). Never write that a call kind cannot send digits.
 - `ResamplingAudioSink` needs the target's channel count; the resampler changes rate, not
   channels. A sample that resamples into an Opus call's `OutboundAudio` (2 channels) must make
   stereo input. Use `outputFrameDuration: TimeSpan.FromMilliseconds(20)` when input chunks are not
@@ -303,6 +308,30 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   stereo copies; output regrouped into 20 ms. The guard drops when the receiving leg's
   `IClearableAudioSink.QueuedDuration` exceeds the limit; a carrier call's queue includes its estimate
   of the carrier's buffer. Either leg ending sets `EndedBy` and hangs up the other with `HungUp`.
+- **DTMF in Chrome.** Chromium 156, Opus call: `call.sendDtmf('1234#', 100, 70)` arrived as `1234#`, each
+  `Rfc4733` with a 120 ms duration (Chrome rounds to 20 ms packets); server `SendDtmfAsync("9")` on PT 110
+  `telephone-event/48000` played by Chrome; 0 lost both ways. DTMF on PCMU not run in Chrome.
+- **DTMF timing** (code and tests). Call tones 40 ms to 5 s, default 100 ms; session tones 10 ms to 60 s.
+  `RtpDtmfOptions`: `Mode` `Auto`, `Volume` 10, `InterDigitGap` 50 ms, `EndPacketCount` 3 (1-5),
+  `SuppressAudioDuringEvents` true, `ReceiveEndTimeout` null = max(5 remote ptime, 250 ms). Generator
+  -9/-7 dBm0, 2 ms ramps, 50 ms gap; detector `MinLevelDbm0` -30, twist 8/4 dB, `MinTone`/`MinPause` 40 ms.
+  TypeScript `sendDtmf(tones, 100, 70)`, 40-6000 ms, gap >= 30, throws `dtmf_unavailable` synchronously.
+- **SIP media** (code, tests, and PBX interop). `HPD-Audio.Sip` handles SDP and media only; SIP signaling
+  is the user's. `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
+  answers, separate RTCP on RTP + 1 (mux answered, not offered), `Sdes` `SdesMode.Off`, latching `Follow`,
+  inactivity 30 s / 15 s, idle fill `Silence`, pacing on. `SipRtpMedia.Bind` binds an even/odd pair.
+  Interop with Asterisk 22.11.0 (`andrius/asterisk:22.11.0_debian-trixie`) and FreeSWITCH 1.11.3
+  (`safarov/freeswitch:1.11.3`) through a test-only SIP peer: PCMU echo 39.5 dB, RFC 4733 `1234#` both
+  ways, SDES 128_80/_32 on both, FreeSWITCH also AES-256-CM and AEAD-AES-128/256-GCM, Asterisk refuses
+  AES-192/256/GCM (488), FreeSWITCH AES-192 not interoperable, best-effort SDES 488 on FreeSWITCH,
+  latching through Docker NAT, rtcp-mux RTT on both, separate RTCP RTT on Asterisk only, hold, rekey,
+  offer-less, early media, CN PT 13. Never claim a SIP trunk, TLS, or authentication was tested.
+- **SDES** (code and tests). Eight suites; offered by default (when on) 128_80, 256_80, 128_32; all eight
+  accepted. Keys travel in SDP: `Required` is meaningful only over SIP TLS. Lifetime absent = 2^48 SRTP /
+  2^31 SRTCP; `KeyExpired` status and `RtpSessionAlert.KeyExpired`. Rekey grace 2 s.
+- **Media timeout.** No shipped call kind sets `Inactivity`: `WebRtcAudioCall` relies on ICE consent.
+  `media_timeout` arises only for an `RtpAudioCall` subclass with `Inactivity` and `SessionAlertHandler`;
+  sessions and SIP media report `RtpSessionAlert.MediaTimeout` through `Alert`.
 - **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
   (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
   it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
@@ -325,15 +354,15 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout),
   `resample-audio` (voice agent and barge-in), `allocation-free-audio`, `aspnet-core`, `other-web-frameworks`,
   `debugging-a-call`, `rtp-audio-session`, `ice-agent`, `sdp-negotiation`, `srtp`,
-  `rtp-and-rtcp`.
+  `rtp-and-rtcp`, `dtmf`, `sip-media`, `srtp-sdes`.
 - Clients: `clients/index`, `clients/typescript/index`, `clients/generate-a-client`,
   `clients/pipecat`.
 - Reference: `index` (packages), `audio-call` (including DTMF), `audio-call-host`, `webrtc-audio-call`,
   `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
   `ICarrierProtocol`, and `MapCarrierCalls`), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
-  `standards`, `native-libopus`, `compatibility`.
+  `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 
@@ -353,6 +382,12 @@ Phone calls through Twilio add the provider package, which nothing else referenc
 dotnet add package HPD-Audio.Carriers.Twilio
 ```
 
+SIP media adds its package, which nothing else references (it brings `HPD-Media.Sdes`):
+
+```bash
+dotnet add package HPD-Audio.Sip
+```
+
 Resampling arrives through `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore`; a project with
 neither adds it:
 
@@ -364,7 +399,7 @@ Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Call
 `HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
 `HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Audio.Carriers`, `HPD.Audio.Carriers.Twilio`,
 `HPD.Audio.Bridging`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
-`HPD.Media.Transport`, `HPD.Media.Sdp`.
+`HPD.Media.Transport`, `HPD.Media.Sdp`, `HPD.Audio.Sip`, `HPD.Media.Sdes`, `HPD.Media.Srtp`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome). For phone
 calls, a carrier account (Twilio) and a public HTTPS address.
@@ -399,6 +434,11 @@ Paths below are absolute. `FW` is
 | Bridging | `RM/src/HPD-Audio.Bridging/AudioBridge.cs` |
 | Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierCallEndpointRouteBuilderExtensions.cs` |
 | Twilio conformance fixtures | `RM/contracts/conformance/carriers/twilio.json` |
+| SIP media: negotiator, media binding, options | `RM/src/HPD-Audio.Sip/` (`SipSdpNegotiator.cs`, `SipRtpMedia.cs`, `SipMediaOptions.cs`, `SipMediaTypes.cs`, `SipMediaEnums.cs`, `README.md`) |
+| SDES | `RM/src/HPD-Media.Sdes/` (`SdesCrypto.cs`, `SdesCryptoSuites.cs`), `RM/src/HPD-Audio.Rtp/RtpKeying.Sdes.cs` |
+| Session options for SIP media, DTMF, latching | `RM/src/HPD-Audio.Rtp/RtpAudioSessionOptions.cs`, `RtpSessionTypes.cs`, `RtpAudioMediaMap.cs` |
+| DTMF tones and dedup | `RM/src/HPD-Audio.Calls/DtmfToneGenerator.cs`, `DtmfToneDetector.cs`, `DtmfDeduplicator.cs` |
+| PBX interop results | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Sip.Tests/Interop/README.md` |
 | Carrier and bridge behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Carriers.Tests/`, `.../HPD.Audio.Carriers.Twilio.Tests/`, `.../HPD.Audio.Bridging.Tests/`, `.../HPD.RealtimeMedia.AspNetCore.Tests/CarrierCallHttpTests.cs` |
 | Carrier design and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - telephony/T-S3-carrier-calls-design.md` |
 | Signaling examples (bodies, refusals) | `RM/contracts/conformance/signaling.json` |

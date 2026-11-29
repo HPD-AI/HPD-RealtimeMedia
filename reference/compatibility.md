@@ -1,11 +1,12 @@
 # Compatibility
 
-What HPD-RealtimeMedia has been verified against: browsers, carriers, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
+What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipment, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
 
 | Area | Verified | Not verified |
 | --- | --- | --- |
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
 | Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
+| SIP equipment | Asterisk 22.11.0 and FreeSWITCH 1.11.3 in Docker, through a test-only SIP peer | Any SIP trunk, phone, or other PBX; SIP over TCP or TLS |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -32,12 +33,15 @@ Chrome was run against a server on the same Mac, with the Chrome 156 engine, bot
 | Paced outbound audio (the WebRTC default) | Opus and both SRTP profiles, ICE restart, and both offer directions with 0 packets lost |
 | Hang-up through the client | `close()` sent `DELETE /offer`; the server's call was `Closed` with `RemoteHungUp` about 0.1 s later |
 | Descriptions with `c=IN IP4 0.0.0.0` in each media section | Chrome applied the server's offers and answers |
+| DTMF, browser to server (Opus call, browser offers) | `call.sendDtmf('1234#', 100, 70)` arrived as `1234#`, each digit `Rfc4733` with a reported duration of 120 ms (Chrome rounds a 100 ms tone up to whole 20 ms packets); 0 lost during the digits |
+| DTMF, server to browser | `SendDtmfAsync("9")` went out on payload type 110, `telephone-event/48000`; Chrome played it (852 Hz and 1477 Hz rose from about -78 and -92 dB to -33 and -30 dB); 0 lost |
 
 Not verified in Chrome:
 
 - A call through a TURN relay, in either direction.
 - Automatic recovery after a real network failure. Restart ran by an explicit `restart()`.
 - Replacing a lost call with `restart_pc`. It was tested only against a fake peer connection and server.
+- DTMF on a PCMU or PCMA call (`telephone-event/8000` on 126), and in-band tones.
 - PCMU and PCMA. Their 8 kHz mono frame format is confirmed from the code and loopback tests between two servers, not in Chrome.
 - Server-reflexive candidates from a `stun:` entry, behind a real NAT. They were tested against a STUN server in the test suite.
 - The jitter buffer. It is tested between two sessions on loopback, including with added delay and loss.
@@ -56,9 +60,10 @@ No other browser has been run against HPD-RealtimeMedia.
 | Stream tokens | Expired, reused, tampered, and other-carrier tokens refused with 403 and no upgrade; a stream for another call closed with 1008 and nothing admitted | Passed |
 | Audio | A tone each way at level, outbound as 160-byte µ-law frames 20 ms apart, a 16 kHz `SampleRate`, stalls and bursts with and without paced playout, timestamp gaps concealed | Passed |
 | Control | Every DTMF key received as `Carrier` digits, clear reaching the fake before any more media, flush completing on a mark echo | Passed |
+| DTMF to the caller | `SendDtmfAsync("123")` decoded by the fake as the right tones in order; in-band detection deduplicated against the carrier's events | Passed |
 | Hanging up | Twilio's stop ends the call as `RemoteHungUp` with no REST request; a dropped socket and a local hang-up each make one REST hang-up | Passed |
 | REST | Hang-up and dialing requests, with authentication, retries, and errors, against a fake HTTP handler | Passed |
-| Bridging | A 48 kHz stereo and an 8 kHz mono leg in both directions, the latency guard, DTMF, and hang-up together, with fake calls | Passed |
+| Bridging | A 48 kHz stereo and an 8 kHz mono leg in both directions, the latency guard, DTMF, and hang-up together, with fake calls; RFC 4733 digits reaching a carrier leg as tones with their durations, and carrier digits relayed phone to phone as tones | Passed |
 
 A real Twilio call is not verified. The test suite has tests that place real calls through a Twilio account; they are skipped unless the account's credentials, numbers, and a tunnel are configured. Three details in particular rest on Twilio's documentation, not on a real call:
 
@@ -67,6 +72,39 @@ A real Twilio call is not verified. The test suite has tests that place real cal
 - what Twilio's media timestamps count, which timestamp-gap concealment relies on.
 
 No other carrier has a provider package.
+
+## SIP Equipment
+
+`HPD-Audio.Sip` handles SDP and media; SIP signaling is yours. In the test suite, without a PBX:
+
+| Area | What ran | Result |
+| --- | --- | --- |
+| Offer/answer, without a PBX | `SipSdpNegotiator` against Asterisk-style, Bria, and Cisco-style offers, RFC 3264 and RFC 4317 examples, every hold form, offer-less INVITEs, early media, and the captured Asterisk and FreeSWITCH offers | Passed |
+| Media | Two `SipRtpMedia` bindings on loopback: PCMU with telephone-event and SDES, audio both ways, an RFC 4733 digit, a `sendonly` hold, and resume | Passed |
+| SDES | Session pairs for all eight suites, with an MKI in one direction | Passed |
+| Latching | A session following a peer behind a UDP relay with another source port | Passed |
+
+The PBX runs used Docker images on macOS arm64: `andrius/asterisk:22.11.0_debian-trixie` (Asterisk 22.11.0 LTS, pjsip, res_srtp with libsrtp 2.7.0) and `safarov/freeswitch:1.11.3` (FreeSWITCH 1.11.3, emulated amd64). A test-only SIP user agent over UDP, with no authentication or registration, drove the calls; it is not part of the library. Media came from `SipSdpNegotiator` and `SipRtpMedia`.
+
+| Scenario | Asterisk 22.11.0 | FreeSWITCH 1.11.3 |
+| --- | --- | --- |
+| PCMU through the PBX's echo, median SNR | 39.5 dB | 39.5 dB |
+| RFC 4733 both ways: `1234#` sent, read by the dialplan, and sent back | `1234#` | `1234#` |
+| SDES `Required` with `AES_CM_128_HMAC_SHA1_80` and `_32` | Both, 39.5 dB | Both, 39.5 dB |
+| SDES AES-256-CM `_80` and `_32`, `AEAD_AES_128_GCM`, `AEAD_AES_256_GCM` | Refused with 488: not built into the image's res_srtp | All four |
+| SDES AES-192-CM | Refused with 488 | Not interoperable: FreeSWITCH's bundled libsrtp derives AES-192 keys differently from RFC 6188 |
+| SDES `BestEffort` (`RTP/AVP` with `a=crypto`) | SRTP with `media_encryption_optimistic`; plain RTP from a plain endpoint | 488 |
+| Latching: the PBX advertises its container address, media flows only through the Docker NAT source | Latched | Latched |
+| rtcp-mux, round-trip time | Measured | Measured |
+| Separate RTCP, round-trip time | Measured | Reports reach FreeSWITCH; no round-trip time, because its RTCP auto-adjust latches onto its own datagrams |
+| Hold (`sendonly` re-INVITE, PBX answers `recvonly`) and resume | Yes | Yes |
+| SDES rekey through a re-INVITE | Yes | Yes |
+| Offer-less INVITE (offer in the 200, answer in the ACK) | Yes | Yes |
+| Early media: 183 with SDP and a tone, then 200 | Yes | Yes |
+| Comfort noise offered | Answered on payload type 13 | Answered on payload type 13 |
+| PBX-originated calls (plain, SRTP, SRTP `_32`, all suites, rtcp-mux): offer answered, echo | Yes | Yes |
+
+The offers both PBXs sent are kept in the test suite as vectors. Not verified: SIP over TCP or TLS, digest authentication, registration, PBX-initiated re-INVITEs, SIP trunks from a carrier, and any other PBX or SIP phone.
 
 ## TURN Servers
 
@@ -107,7 +145,7 @@ Every package is marked `IsAotCompatible`.
 
 | Target | What ran | Result |
 | --- | --- | --- |
-| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded | Published and ran with 0 IL warnings |
+| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
 | `osx-arm64` | A minimal app with `MapWebRtcAudioCalls` and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
 | `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
 | `osx-x64`, `linux-x64`, `win-x64` | Nothing | Not verified |

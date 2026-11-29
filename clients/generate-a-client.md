@@ -42,7 +42,7 @@ Paths are relative to the repository root. The tools live in
 
 `AddWebRtcAudioCallOpenApi` makes the server describe its three signaling operations as an OpenAPI
 3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
-committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.1.0`. Its operations
+committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.2.0`. Its operations
 are listed in the [Signaling API](/reference/signaling-api).
 
 The test `OpenApiDocument_MatchesTheCommittedContract` in
@@ -92,7 +92,7 @@ and `dist` alone. It prints the manifest as JSON.
 | `Reader_RejectsAContractClientsCouldNotRelyOn` | Eleven broken contracts are refused with the expected message. |
 | `ConformanceRefusals_MatchTheServerProblems` | Each refusal fixture equals the problem body the server builds for that reason. |
 | `ConformanceRequests_RoundTripThroughTheServerTypes` | Each request fixture reads into the server's JSON types, and each answer serializes back to the expected result. |
-| `ConformanceRequestRefusals_AreWhatTheEndpointSends` | The request fixture that expects a refusal, a hang-up of an unknown call, gets that refusal from a real `WebRtcAudioCallEndpoint`; and the file holds 18 fixtures. |
+| `ConformanceRequestRefusals_AreWhatTheEndpointSends` | The request fixture that expects a refusal, a hang-up of an unknown call, gets that refusal from a real `WebRtcAudioCallEndpoint`; and the file holds 19 fixtures. |
 
 ## Regenerate After A Change
 
@@ -168,17 +168,17 @@ The validator then requires the signaling rules, and reports every rule broken a
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 18 fixtures for contract version `2.1.0`. Every
+`contracts/conformance/signaling.json` holds 19 fixtures for contract version `2.2.0`. Every
 client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types,
 the endpoint itself, and `AudioCallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
 | `request` | 6 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult`; for a refused request, `responseContentType` and `expectedReason` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response, or throws an error with reason `expectedReason` and status `responseStatus`. |
-| `refusal` | 12 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
+| `refusal` | 13 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
 
 The request fixtures cover a new call, a renegotiation at `/calls/offer`, a `restart_pc` offer,
-trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the ten reasons, plus two that must give
+trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the eleven reasons, plus two that must give
 `unexpected_response` (an unknown reason and an HTML error page), which the server's test skips.
 
 In TypeScript, `conformance.mjs` runs them against the built package: `errorFromResponse` for the

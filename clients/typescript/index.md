@@ -295,6 +295,34 @@ call.on('state', state => {
 
 See [Call Quality](/guides/call-quality) for the server's view of the same call.
 
+## Send DTMF
+
+`sendDtmf(tones, durationMs = 100, gapMs = 70)` plays keypad digits through the audio sender's
+`RTCDTMFSender` as RFC 4733 telephone events. The server offers telephone-event beside each codec,
+so this works whenever the call sends audio, and the server reads the digits with `ReadDtmfAsync`:
+
+```ts
+import { RealtimeAudioCall, RealtimeMediaError } from '@hpd/realtime-media-client';
+
+const call = await RealtimeAudioCall.connect({ endpoint: '/offer' });
+try {
+  await call.sendDtmf('1234#'); // resolves after the browser played the last tone
+} catch (error) {
+  if (error instanceof RealtimeMediaError && error.reason === 'dtmf_unavailable') {
+    console.log('this call cannot send DTMF now');
+  }
+}
+
+export {};
+```
+
+`tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is
+40 to 6000 and `gapMs` at least 30, or the call throws `RangeError`. It throws `RealtimeMediaError`
+with reason `dtmf_unavailable` when the call is closed, only receives, or negotiated no
+telephone-event. In Chrome, a 100 ms tone reaches the server as a 120 ms digit, because Chrome
+rounds tones up to whole 20 ms packets. Digits the server sends with `SendDtmfAsync` are played
+by the browser into the remote audio. See [DTMF](/guides/dtmf).
+
 ## Hang Up
 
 `close()` hangs up in two steps:
@@ -322,7 +350,7 @@ then ends when ICE consent expires, about 16 seconds later, as `Failed` with `ic
 
 Every error the client raises is a `RealtimeMediaError` with `reason`, `status`, `problem`, and
 `message`. `reason` is typed `AudioCallFailure | RealtimeMediaClientReason`: the server's
-[failure reason](/reference/failure-reasons) from the problem body, or one of the client's own: `network`, `unexpected_response`, or `media_unavailable`. That
+[failure reason](/reference/failure-reasons) from the problem body, or one of the client's own: `network`, `unexpected_response`, `media_unavailable`, or `dtmf_unavailable`. That
 page lists what each reason means and when the client raises it.
 
 | Where | How it reaches you |
@@ -332,6 +360,7 @@ page lists what each reason means and when the client raises it.
 | Trickled candidates | `error` event. |
 | The hang-up in `close()` | `error` event, except `unknown_call` and `network`, which are ignored. |
 | Automatic recovery | `error` event for each failed attempt, then `failed` when none are left. |
+| `sendDtmf()` | Thrown when called: `dtmf_unavailable`, or `RangeError` for bad arguments. |
 
 ## Low-Level Signaling Functions
 
@@ -408,7 +437,7 @@ async function hangUpCall(): Promise<void> {
 `errorFromResponse(status, contentType, body)` is the function the client uses to turn a refusal
 into a `RealtimeMediaError`. It is pure, so you can use it with your own transport. It parses the
 body as JSON when the content type starts with `application/problem+json` or `application/json`.
-A `reason` outside the ten known names, or a body that is not a problem, gives
+A `reason` outside the eleven known names, or a body that is not a problem, gives
 `unexpected_response`:
 
 ```ts

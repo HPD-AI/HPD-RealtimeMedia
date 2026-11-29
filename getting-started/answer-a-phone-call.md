@@ -134,7 +134,7 @@ Call your Twilio number from your phone.
 
 **`InboundAudio`** gives the caller's audio as 16-bit PCM at 8000 Hz, mono, decoded from Twilio's G.711 µ-law; each media message from Twilio is one frame. `OutboundAudio` takes frames in the same format. It regroups them into 20 ms frames, encodes them, and paces them so Twilio holds about 100 ms of audio ahead of playout. Set `SampleRate` on the call options for another rate; see [Choose The Audio Format](/reference/carrier-audio-call#choose-the-audio-format).
 
-**`ReadDtmfAsync`** yields each key the caller presses, with `DtmfSource.Carrier`. Twilio's Media Streams carry no outbound digits, so `CanSendDtmf` is false.
+**`ReadDtmfAsync`** yields each key the caller presses, with `DtmfSource.Carrier`. Twilio's Media Streams carry no outbound digit events, so `SendDtmfAsync` sends digits to the caller as tones in the audio; see [DTMF](/guides/dtmf#send-digits-on-a-phone-call).
 
 **Hanging up.** `HangUpAsync` ends the call through Twilio's REST API, then closes the socket. When the caller hangs up, Twilio stops the stream, the inbound audio completes, and the call ends with `RemoteHungUp`.
 

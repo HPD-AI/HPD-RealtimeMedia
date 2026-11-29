@@ -14,6 +14,7 @@ Every `AudioCallFailure` value, with its wire name, the HTTP status `MapWebRtcAu
 | `UnknownCall` | `unknown_call` | 404 | A request named a call the host does not have. |
 | `Busy` | `busy` | 409 | The host already runs as many calls as it allows. |
 | `InvalidRequest` | `invalid_request` | 400 | A signaling request was not valid JSON or lacked a required member. |
+| `MediaTimeout` | `media_timeout` | 400 | No media arrived from the peer for the call's media timeout; the peer is presumably gone. |
 
 The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProblem.StatusCodeFor`: `unknown_call` is 404, `busy` and `invalid_state` are 409, `ice_failed` and `dtls_failed` are 500, and every other reason is 400.
 
@@ -22,7 +23,7 @@ The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProble
 A reason reaches you in one of three ways:
 
 - **An exception.** A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, or `AudioCallHost` method throws `AudioCallException`, whose `Reason` property holds the value.
-- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. Only `ice_failed` and `dtls_failed` arrive this way.
+- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. Only `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way.
 - **An HTTP refusal.** `MapWebRtcAudioCalls` turns an exception from `HandleOfferAsync` or `HandleCandidatesAsync` into an `application/problem+json` response, described in [The Problem Body](#the-problem-body).
 
 | Wire name | HTTP refusal from `MapWebRtcAudioCalls` | On a running call (`call.Failure`) |
@@ -37,8 +38,9 @@ A reason reaches you in one of three ways:
 | `unknown_call` | `POST`, `PATCH`, and `DELETE` | No |
 | `busy` | `POST` | No |
 | `invalid_request` | `POST`, `PATCH`, and `DELETE` | No |
+| `media_timeout` | Never | Yes, on a call kind that sets a media timeout |
 
-`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all ten the same way.
+`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eleven the same way.
 
 ## offer_rejected
 
@@ -160,6 +162,16 @@ The body is not signaling JSON.
 
 **Fix.** Send the shapes in the [Signaling API](/reference/signaling-api) as JSON.
 
+## media_timeout
+
+No media arrived from the peer for the call's media timeout.
+
+**Where it surfaces.** On a running call, as `call.Failure`, from a call kind derived from `RtpAudioCall` that starts its session with `RtpAudioSessionOptions.Inactivity` and passes `SessionAlertHandler` as `Alert`. `WebRtcAudioCall` sets no media timeout; a silent browser ends through ICE consent with `ice_failed` instead. An `RtpAudioSession` or [SIP media](/guides/sip-media) reports the same condition as `RtpSessionAlert.MediaTimeout` through `Alert`, without failing anything. Never an HTTP refusal; the contract lists it so a client knows every reason.
+
+**Causes.** The peer hung up without signaling it, crashed, or lost its network; a NAT or firewall dropped the media path; or the peer sends to an address that does not reach this side.
+
+**Fix.** End the call and its signaling. If it happens on calls that should be alive, check that the peer's media reaches the advertised address and port, and see [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat).
+
 ## Handle Failures On The Server
 
 In the host's handler, `WaitForConnectedAsync` throws the reason a call could not connect. A call that fails later ends its inbound audio, so the read loop finishes, `End` is `AudioCallEnd.Failed`, and `Failure` holds the reason:
@@ -234,13 +246,14 @@ Outside ASP.NET Core, `AudioCallProblem.From(exception)` builds the same body fr
 | `problem` | `unknown` | The parsed problem body, or the raw response text. |
 | `message` | `string` | The problem's `detail`, else its `title`, else a sentence naming the HTTP status. |
 
-When the response is a problem body whose `reason` is one of the ten wire names, `reason` is that name. Three reasons come from the client itself:
+When the response is a problem body whose `reason` is one of the eleven wire names, `reason` is that name. Four reasons come from the client itself:
 
 | Reason | When |
 | --- | --- |
 | `network` | No `fetch` is available, or the request could not be sent. Errors during reconnection and candidate trickle that are not a `RealtimeMediaError` are also reported as `network`. |
 | `unexpected_response` | The refusal is not a problem body, such as a proxy's HTML error page, or its `reason` is one the client does not know. Also when a success response is not JSON, or the browser produced no local description. |
 | `media_unavailable` | No microphone API is available, or the microphone could not be opened (for example, the user denied permission). |
+| `dtmf_unavailable` | `sendDtmf` was called on a call that is closed, only receives, or negotiated no telephone-event. |
 
 The client also raises `invalid_state` itself, with no `status`, when you call `restart()` on a closed call.
 

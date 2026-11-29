@@ -29,14 +29,14 @@ DELETE /offer {pc_id}          same pc_id ---------> ends: RemoteHungUp
 `AnswerAsync` parses the offer and writes an answer with these parts:
 
 - **One audio section.** The answer accepts the first audio m-line whose DTLS setup and codecs it can negotiate. Every other m-line, such as video, is answered as rejected (port 0, `inactive`), in the offer's order. An offer with no usable audio m-line is refused with `no_common_codec`.
-- **The codecs.** The answer lists the codecs from `WebRtcAudioCallOptions.Codecs` that the offer also has, in your order. Codecs match by encoding name, clock rate, and channel count, and the answer uses the offer's payload type numbers. The call sends with the first one.
+- **The codecs.** The answer lists the codecs from `WebRtcAudioCallOptions.Codecs` that the offer also has, in your order. Codecs match by encoding name, clock rate, and channel count, and the answer uses the offer's payload type numbers. The call sends with the first one. RFC 4733 telephone events follow the codecs: `telephone-event/48000` beside Opus and `telephone-event/8000` beside PCMU, kept only at a chosen codec's clock rate, with events `0-15`, so DTMF works both ways ([DTMF](/guides/dtmf)).
 - **ICE credentials.** A fresh `a=ice-ufrag` and `a=ice-pwd`, which the browser uses to sign its connectivity checks.
 - **The fingerprint.** `a=fingerprint:sha-256` of the call's DTLS certificate. The browser checks that the certificate in the DTLS handshake matches it.
 - **`a=setup`.** The answer's DTLS role. Against a browser's `actpass` it answers `active`, so HPD is the DTLS client. It answers `passive` to `active`, and `active` to `passive`.
 - **The candidates.** The call gathers its local candidates before it writes the description, for up to `GatheringTimeout` (5 seconds), so the answer carries every candidate and then `a=end-of-candidates`.
 - **Transport lines.** `UDP/TLS/RTP/SAVPF`, the connection line `c=IN IP4 0.0.0.0` in each m= section (JSEP's placeholder; the candidates carry the real addresses), `a=rtcp-mux`, `a=rtcp-rsize`, the offer's `a=mid`, and a `BUNDLE` group when the offer had one.
 
-An answer from the default options, with the fingerprint shortened, looks like this:
+An answer from the default options to Chrome's offer, with the fingerprint shortened, looks like this:
 
 ```text:no-line-numbers
 v=0
@@ -47,13 +47,17 @@ a=group:BUNDLE 0
 a=fingerprint:sha-256 0E:76:43:F1:DC:0C:D3:91:60:BB:...:5A:47
 a=ice-ufrag:BLGK5CEM6Z8
 a=ice-pwd:z0a4yHbnz67Fq6rMWOHRLNF1f16UPtv3
-m=audio 9 UDP/TLS/RTP/SAVPF 111 0
+m=audio 9 UDP/TLS/RTP/SAVPF 111 0 110 126
 c=IN IP4 0.0.0.0
 a=mid:0
 a=sendrecv
 a=rtpmap:111 opus/48000/2
 a=rtpmap:0 PCMU/8000
+a=rtpmap:110 telephone-event/48000
+a=rtpmap:126 telephone-event/8000
 a=fmtp:111 minptime=10;useinbandfec=1
+a=fmtp:110 0-15
+a=fmtp:126 0-15
 a=setup:active
 a=rtcp-mux
 a=rtcp-rsize

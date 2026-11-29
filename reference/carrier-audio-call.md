@@ -20,7 +20,7 @@ All of them are in the `HPD-Audio.Carriers` package, namespace `HPD.Audio.Carrie
 public sealed class CarrierAudioCall : AudioCall
 ```
 
-A phone call whose audio a carrier sends over a WebSocket: G.711 in both directions, DTMF from the caller, and the carrier's marks and clear. It is an [`AudioCall`](/reference/audio-call), so a handler reads `InboundAudio`, writes `OutboundAudio`, and hangs up as with any call. Cast the handler's call to `CarrierAudioCall` for `Info` and `CarrierStatistics`.
+A phone call whose audio a carrier sends over a WebSocket: G.711 in both directions, DTMF both ways, and the carrier's marks and clear. It is an [`AudioCall`](/reference/audio-call), so a handler reads `InboundAudio`, writes `OutboundAudio`, and hangs up as with any call. Cast the handler's call to `CarrierAudioCall` for `Info` and `CarrierStatistics`.
 
 The call is `Connected` when it is created: the carrier has already answered. Its `Id` is the carrier's call id, Twilio's `CallSid`.
 
@@ -29,7 +29,7 @@ The call is `Connected` when it is created: the carrier has already answered. It
 | `Info` | property | What the carrier said about the call when its stream started. |
 | `Statistics` | property | Media messages received and dropped; no round-trip time. |
 | `CarrierStatistics` | property | The carrier-specific counters. |
-| `CanSendDtmf` | property | False: carrier media streams carry no outbound DTMF. |
+| `CanSendDtmf` | property | `SendDtmfAsTones`: digits go to the caller as dual tones in the outbound audio. |
 | `ReadStartAsync` | static method | Reads a socket until the carrier's start message. |
 | `Start` | static method | Starts a connected call on a socket whose start was read. |
 
@@ -132,10 +132,14 @@ A snapshot of the carrier-specific counters. See [CarrierAudioCallStatistics](#c
 ### CanSendDtmf
 
 ```csharp
-public override bool CanSendDtmf => false;
+public override bool CanSendDtmf { get; }
 ```
 
-Carrier media streams carry no outbound DTMF, so `SendDtmfAsync` throws `NotSupportedException`. Digits the caller presses arrive through `ReadDtmfAsync`, each as a `DtmfEvent` with `DtmfSource.Carrier`, the time it was received as `StartedAt`, and no `Duration`.
+`CarrierAudioCallOptions.SendDtmfAsTones`, true by default. It does not change during the call. A carrier media stream carries no digit events toward the caller, so `SendDtmfAsync` renders each digit as an ITU-T Q.23 dual tone for the tone duration, followed by 50 ms of silence, at the carrier's rate: -9 dBm0 for the low tone and -7 dBm0 for the high one, with 2 ms raised-cosine ramps. Each digit is queued whole behind the outbound audio already written, so audio written meanwhile goes before or after a digit, never inside it, and a digit waits while the queue lacks room. Call `ClearOutboundAudioAsync` first to send digits at once. Audio written at another `SampleRate` passes a resampler that can hold up to one frame; that remainder follows the digits.
+
+Cancellation stops before the next digit, never inside one. Calls are serialized, so two senders' digits do not interleave. A digit sent while the call ends throws `AudioCallException` with `InvalidState`. With `SendDtmfAsTones` false, `SendDtmfAsync` throws `NotSupportedException`.
+
+Digits the caller presses arrive through `ReadDtmfAsync`, each as a `DtmfEvent` with `DtmfSource.Carrier`, the time it was received as `StartedAt`, and no `Duration`. With `DetectInBandDtmf`, tones in the decoded inbound audio also arrive, as `DtmfSource.InBand` digits with a duration, unless the carrier reported the same digit within 200 ms. See [DTMF](/guides/dtmf#send-digits-on-a-phone-call).
 
 ### ReadStartAsync
 
@@ -214,7 +218,7 @@ public enum CarrierCallDirection
 public sealed record CarrierAudioCallOptions : AudioCallOptions
 ```
 
-Set it on `CarrierCallsBuilder.Call` or `CarrierCallEndpointOptions.Call`. It also has the two members every call kind shares, `InboundAudioSink` and `InboundFrameCapacity`; see [AudioCall](/reference/audio-call#audiocalloptions).
+Set it on `CarrierCallsBuilder.Call` or `CarrierCallEndpointOptions.Call`. It also has the members every call kind shares, `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`; see [AudioCall](/reference/audio-call#audiocalloptions).
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -225,6 +229,7 @@ Set it on `CarrierCallsBuilder.Call` or `CarrierCallEndpointOptions.Call`. It al
 | `ConcealTimestampGaps` | `bool` | true | Fill a jump in the carrier's media timestamps with concealed audio. |
 | `MaxConcealedGap` | `TimeSpan` | 1 s | The longest gap concealed; the frame after a longer gap is flagged `Discontinuity`. Must not be negative. |
 | `MaxQueuedDuration` | `TimeSpan` | 2 s | How much outbound audio waits locally before writes see backpressure. Must be positive. |
+| `SendDtmfAsTones` | `bool` | true | Sends `SendDtmfAsync` digits as dual tones in the outbound audio, queued behind the audio already written. False makes `CanSendDtmf` false. |
 | `PlayoutLead` | `TimeSpan` | 100 ms | How far ahead of the carrier's playout outbound audio is sent. A shorter lead lets a clear cut speech off sooner. At least `FrameDuration`. |
 | `StartTimeout` | `TimeSpan` | 10 s | How long the endpoint waits for the carrier's start message. Must be positive. |
 | `MaxMessageBytes` | `int` | 65536 | The largest WebSocket message read; a longer one is skipped and counted as dropped. At least 1024. |

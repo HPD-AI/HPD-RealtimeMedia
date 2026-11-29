@@ -1,6 +1,6 @@
 # SRTP
 
-This guide uses the SRTP layer directly: choosing a protection profile, keying it from DTLS or
+This guide uses the SRTP layer directly: choosing a protection profile, keying it from DTLS, from SDES, or
 from keys you hold, and protecting and unprotecting RTP and RTCP packets. It is for media engineers
 building their own media path on HPD-RealtimeMedia's packages.
 
@@ -8,7 +8,7 @@ building their own media path on HPD-RealtimeMedia's packages.
 
 `WebRtcAudioCall` runs SRTP for you. Its `RtpAudioSession` is keyed by `DtlsSrtpKeying`, which
 derives keys from the DTLS handshake with `WebRtcSrtpKeySchedule` and protects every packet with
-`AesCmSha1SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`. [Securing](/concepts/securing) explains what that
+`SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`. [Securing](/concepts/securing) explains what that
 protects.
 
 Use the layer directly when you carry media over your own transport, key an
@@ -18,22 +18,33 @@ packets in tests and tools. The types live in two packages, both referenced by `
 | Package | Namespace | Types |
 | --- | --- | --- |
 | `HPD-Media.Transport` | `HPD.Media.Transport` | `SrtpProtectionProfile`, `SrtpProtectionMaterial`, `IPacketProtectorFactory`, `IPacketProtector`, `PacketProtectionStatus`, `ISrtpKeySchedule` |
-| `HPD-Media.Srtp` | `HPD.Media.Srtp` | `AesCmSha1SrtpPacketProtectorFactoryBuilder`, `SrtpPacketProtectionOptions` |
+| `HPD-Media.Srtp` | `HPD.Media.Srtp` | `SrtpPacketProtectorFactoryBuilder`, `SrtpPacketProtectionOptions` |
 
 `WebRtcSrtpKeySchedule` is in `HPD-Media.WebRTC` (`HPD.Media.WebRTC`).
 
 ## Protection Profiles
 
-`AesCmSha1SrtpPacketProtectorFactoryBuilder` supports three profiles, despite its name:
+`SrtpPacketProtectorFactoryBuilder` supports every `SrtpProtectionProfile`:
 
 | Profile | `SrtpProtectionProfile` | Master key | Master salt | Bytes added to RTP | Bytes added to RTCP |
 | --- | --- | --- | --- | --- | --- |
 | `AES_CM_128_HMAC_SHA1_80` (RFC 3711) | `Aes128CmHmacSha1_80` | 16 | 14 | 10 (tag) | 14 (index, tag) |
 | `AES_CM_128_HMAC_SHA1_32` (RFC 3711) | `Aes128CmHmacSha1_32` | 16 | 14 | 4 (tag) | 14 (index, 80-bit tag) |
+| `AES_192_CM_HMAC_SHA1_80` (RFC 6188) | `Aes192CmHmacSha1_80` | 24 | 14 | 10 (tag) | 14 (index, tag) |
+| `AES_192_CM_HMAC_SHA1_32` (RFC 6188) | `Aes192CmHmacSha1_32` | 24 | 14 | 4 (tag) | 14 (index, 80-bit tag) |
+| `AES_256_CM_HMAC_SHA1_80` (RFC 6188) | `Aes256CmHmacSha1_80` | 32 | 14 | 10 (tag) | 14 (index, tag) |
+| `AES_256_CM_HMAC_SHA1_32` (RFC 6188) | `Aes256CmHmacSha1_32` | 32 | 14 | 4 (tag) | 14 (index, 80-bit tag) |
 | `AEAD_AES_128_GCM` (RFC 7714) | `AeadAes128Gcm` | 16 | 12 | 16 (tag) | 20 (tag, index) |
+| `AEAD_AES_256_GCM` (RFC 7714) | `AeadAes256Gcm` | 32 | 12 | 16 (tag) | 20 (tag, index) |
 
-The 32-bit profile shortens only the SRTP tag; SRTCP keeps the 80-bit tag, as RFC 5764 section
-4.1.2 specifies. An MKI, when allowed, adds its own length. No AES-256 profile is supported.
+The 32-bit profiles shorten only the SRTP tag; SRTCP keeps the 80-bit tag, as RFC 5764 section
+4.1.2 specifies. The AES counter-mode key derivation uses the AES-CM PRF of the master key length
+(RFC 6188), so session keys are as long as the master key. An MKI, when present, adds its own length.
+
+DTLS-SRTP negotiates the AES-128 profiles: `WebRtcAudioCall` offers `AeadAes128Gcm` and
+`Aes128CmHmacSha1_80`. SDES ([SRTP With SDES](/guides/srtp-sdes)) keys any of them.
+`SrtpPacketProtectorFactoryBuilder.TryGetMasterLengths(profile, out keyLength, out saltLength)` gives the
+lengths a profile needs.
 
 ## Supply Keys Directly
 
@@ -54,7 +65,7 @@ byte[] aliceSalt = RandomNumberGenerator.GetBytes(14);
 byte[] bobKey = RandomNumberGenerator.GetBytes(16);
 byte[] bobSalt = RandomNumberGenerator.GetBytes(14);
 
-var srtp = new AesCmSha1SrtpPacketProtectorFactoryBuilder();
+var srtp = new SrtpPacketProtectorFactoryBuilder();
 var options = new SrtpPacketProtectionOptions(); // 64-packet replay window, no MKI.
 
 // Each side sends with its own key and receives with the other side's.
@@ -184,7 +195,7 @@ public static class SrtpKeying
 
         // RFC 5764 key export, split into outbound and inbound keys by the negotiated role.
         SrtpProtectionMaterial material = new WebRtcSrtpKeySchedule().Derive(result);
-        return new AesCmSha1SrtpPacketProtectorFactoryBuilder().Create(material, new SrtpPacketProtectionOptions());
+        return new SrtpPacketProtectorFactoryBuilder().Create(material, new SrtpPacketProtectionOptions());
     }
 }
 ```
@@ -215,10 +226,38 @@ Both calls return a `PacketProtectionStatus` instead of throwing:
 | `ReplayRejected` | A duplicate, or older than the replay window. |
 | `UnsupportedProfile` | The factory could not be built from the material and options; every protector it makes returns this. |
 | `WrongSsrc` | The packet's SSRC differs from the protector's. |
+| `KeyExpired` | The master key reached its lifetime; it protects and accepts no more packets. |
 
 `Create` never throws for bad material. A key or salt of the wrong length, an unknown profile, an
-MKI when `AllowMki` is false, or a replay window outside 1 to 64 all produce protectors that return
-`UnsupportedProfile`.
+MKI when `AllowMki` is false, an MKI longer than 128 bytes, a zero key lifetime, or a replay window
+outside 1 to 64 all produce protectors that return `UnsupportedProfile`.
+`SrtpPacketProtectorFactoryBuilder.IsSupported(material, options)` checks the same rules up front.
+
+The `Create` overload that takes `RealtimeMediaTelemetryEmitters` reports each rejected packet as an
+`SrtpRejectSample` (`HPD-Media.Diagnostics`), whose `SrtpRejectKind` is `AuthenticationFailed`,
+`ReplayRejected`, `Duplicate`, `InvalidPacket`, `WrongSsrc`, `UnsupportedProfile`, `MkiRejected`, or
+`KeyExpired`.
+
+## MKIs And Key Lifetimes
+
+`SrtpProtectionMaterial` holds a master key identifier and a lifetime for each direction:
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `OutboundMki` | `ReadOnlyMemory<byte>` | Written into every protected SRTP and SRTCP packet; empty for none. |
+| `InboundMki` | `ReadOnlyMemory<byte>` | Must be in every accepted packet; a packet with another fails with `AuthenticationFailed`. Empty for none. |
+| `OutboundKeyLifetime` | `ulong?` | Packets the outbound master key may protect; null for the RFC 3711 maxima. |
+| `InboundKeyLifetime` | `ulong?` | Authenticated packets the inbound master key may accept; null for the RFC 3711 maxima. |
+
+Material with either MKI needs `AllowMki`. SDES carries both per direction; DTLS-SRTP uses neither.
+
+Each factory counts the packets its master keys protect and accept across every protector it
+creates, because RFC 3711 section 9.2 counts per master key, not per SSRC. The SRTP and SRTCP counts
+are each capped at the smaller of the lifetime and their maximum, 2^48 SRTP and 2^31 SRTCP packets.
+When either count reaches its cap, the key expires: `Protect` and `Unprotect` return `KeyExpired` and
+touch nothing, and new keys must replace the factory. An `RtpAudioSession` reports it once through
+`RtpAudioSessionOptions.Alert` as `RtpSessionAlert.KeyExpired`, and `UpdateKeyingAsync` installs new
+keys. Protectors from one factory may run on different threads; a single protector is not thread-safe.
 
 ## The Replay Window
 
@@ -234,13 +273,17 @@ as seen only once it authenticates, so a forged packet cannot block the real one
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `ReplayWindowSize` | `int` | `64` | Packets remembered for replay rejection. 1 to 64. |
-| `AllowMki` | `bool` | `false` | Accepts material with an MKI. The MKI sits between the authenticated portion and the tag, unauthenticated. WebRTC uses none. |
+| `AllowMki` | `bool` | `false` | Accepts material with an `OutboundMki` or `InboundMki`. The MKI sits between the authenticated portion and the tag, unauthenticated. WebRTC uses none; `RtpKeying.Sdes` turns it on. |
 
 ## What Is Verified
 
 - **External known-answer vectors.** The AES-CM keystream against RFC 3711 Appendix B.2, key
   derivation against Appendix B.3, and AES-GCM SRTP and SRTCP against RFC 7714 sections 16.1 and
-  17.1, protect and unprotect.
+  17.1, protect and unprotect. The AES-192 and AES-256 keystreams and key derivation against RFC
+  6188 section 7, and AES-256-GCM SRTP against RFC 7714 section 16.2.
+- **SDES session pairs.** `RtpAudioSession` pairs over loopback UDP with every profile, keyed with
+  `RtpKeying.Sdes`, with an MKI in one direction. Key lifetimes reaching `KeyExpired` are covered by
+  unit tests.
 - **libsrtp's reference packets**, the ones libsrtp (the SRTP stack in Chrome) validates itself
   against: full RTP and SRTCP packets for `AES_CM_128_HMAC_SHA1_80`, with and without an MKI, and
   for `AEAD_AES_128_GCM`. The 32-bit profile is checked as the 4-byte prefix of the 80-bit tag, and
@@ -249,7 +292,8 @@ as seen only once it authenticates, so a forged packet cannot block the real one
 - **Chrome.** SRTP and SRTCP carried audio in both directions with `AES_CM_128_HMAC_SHA1_80` and
   `AEAD_AES_128_GCM` with HPD as DTLS client, and with `AEAD_AES_128_GCM` with HPD as DTLS server.
   Chrome built its remote statistics from HPD's SRTCP reports, and HPD authenticated Chrome's.
-  `AES_CM_128_HMAC_SHA1_32` has not been run against a browser.
+  `AES_CM_128_HMAC_SHA1_32` has not been run against a browser. The AES-192, AES-256, and
+  AES-256-GCM profiles are not used by WebRTC calls and have not been run against a browser.
 
 The AES-GCM layout with an MKI has no external vector.
 
@@ -267,6 +311,6 @@ The AES-GCM layout with an MKI has no external vector.
 ## Next
 
 - [RTP And RTCP](/guides/rtp-and-rtcp): writing and reading the packets SRTP protects.
-- [Securing](/concepts/securing): how a call's DTLS handshake picks the profile.
 - [RTP Audio Session](/guides/rtp-audio-session): keying a session with `DtlsSrtpKeying` on your own ICE path.
+- [SRTP With SDES](/guides/srtp-sdes): keying these profiles from SIP `a=crypto` lines.
 - [Standards](/reference/standards): every RFC implemented and what is not.

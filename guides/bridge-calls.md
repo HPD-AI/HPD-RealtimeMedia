@@ -212,7 +212,7 @@ The bridge never completes or disposes a leg's audio endpoints. After `StopAsync
 | `ForwardWhenSupported` (default) | Sends each digit to the other leg with `SendDtmfAsync` when that leg's `CanSendDtmf` is true. Otherwise, or when sending fails because the other leg is not connected, `DtmfReceived` gets it. |
 | `Drop` | Never sends digits to the other leg. `DtmfReceived` still gets each one. |
 
-No call kind in these packages can send digits, so every digit goes to `DtmfReceived`. A phone leg receives the caller's keys; a browser leg receives none. `DtmfReceived` runs on the bridge's DTMF loop with the leg that received the digit. An exception it throws stops the bridge and faults `Completion`, so keep it short and catch your own errors.
+Every call kind in these packages can send digits with its default options, so digits cross the bridge: a caller's key reaches a browser as an RFC 4733 event, and a browser's key reaches a caller as tones in the audio. A digit keeps its received duration, clamped to 40 ms to 5 s; a carrier digit, which has none, is sent as a 100 ms tone. A leg whose `CanSendDtmf` is false, such as an Opus browser call that negotiated no telephone-event, leaves its digits to `DtmfReceived`. A carrier leg with `DetectInBandDtmf` can deliver a key twice to the far side, as audio and as a forwarded digit; see [DTMF](/guides/dtmf#digits-through-a-bridge). `DtmfReceived` runs on the bridge's DTMF loop with the leg that received the digit. An exception it throws stops the bridge and faults `Completion`, so keep it short and catch your own errors.
 
 ## The Latency Guard
 

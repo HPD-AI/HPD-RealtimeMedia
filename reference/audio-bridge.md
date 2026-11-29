@@ -134,7 +134,7 @@ public enum AudioBridgeDtmf
 | `Drop` | Never sends digits to the other leg; `DtmfReceived` still sees them. |
 | `ForwardWhenSupported` | Sends each digit to the other leg with `SendDtmfAsync` when that leg's `CanSendDtmf` is true, with the received duration clamped to 40 ms to 5 s. Otherwise, or when the send throws `AudioCallException` (the other leg is not connected), `DtmfReceived` sees it. |
 
-No call kind in these packages can send digits, so with either value every digit reaches `DtmfReceived`.
+A digit without a duration, such as a carrier digit, is sent with the default 100 ms tone. Every call kind in these packages can send digits with its default options (`WebRtcAudioCall` with telephone-event negotiated, `CarrierAudioCall` with `SendDtmfAsTones`), so with `ForwardWhenSupported` digits cross the bridge and `DtmfForwarded` counts them. See [DTMF](/guides/dtmf#digits-through-a-bridge).
 
 ## AudioBridgeStatistics
 

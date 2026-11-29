@@ -322,7 +322,7 @@ The OpenAPI document name the clients are generated from, on `WebRtcAudioCallSer
 ## ContractVersion
 
 ```csharp
-public const string ContractVersion = "2.1.0";
+public const string ContractVersion = "2.2.0";
 ```
 
 The signaling contract version, written to the document's `info.version`, on `WebRtcAudioCallServiceCollectionExtensions`.

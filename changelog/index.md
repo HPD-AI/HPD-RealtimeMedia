@@ -4,6 +4,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 | Date | Change | Breaks |
 | --- | --- | --- |
+| 2026-11-28 | [DTMF, SIP Media, And SDES](/changelog/2026-11-28-dtmf-sip-media-and-sdes): DTMF on every call kind and from the browser, `HPD-Audio.Sip` for the media of SIP calls, `HPD-Media.Sdes`, AES-192/256 and AES-256-GCM SRTP, and session latching, separate RTCP, media timeout, idle fill, and packet time. | `RtpAudioMediaMap.TryCreate` and `FormatMap`, `SrtpProtectionMaterial.Mki`, the SRTP builder name, a `UdpDatagramPath` constructor, `CarrierAudioCall.CanSendDtmf`, signaling contract `2.2.0` |
 | 2026-11-28 | [Carrier Calls](/changelog/2026-11-28-carrier-calls): phone calls through carriers with `CarrierAudioCall` and `CarrierCallEndpoint`, a Twilio provider, `AudioBridge` for connecting two calls, `MapCarrierCalls`, and `AudioCallHost.MaxCalls`. | None |
 | 2026-11-28 | [Media Foundations](/changelog/2026-11-28-media-foundations): `HPD-Audio.Resampling`, the L16 codec, an inbound jitter buffer with loss concealment, outbound pacing with backpressure and `ClearOutboundAudioAsync`, and the DTMF model on `AudioCall`. | `AudioEncoding.Pcm16` renamed, `IRealtimeAudioDecoder.Capabilities`, `OutboundAudio.WriteAsync` waits, WebRTC calls paced by default |
 | 2026-11-28 | [Hang-Up And Network Fixes](/changelog/2026-11-28-hang-up-and-network-fixes): a `DELETE` hang-up and signaling contract `2.1.0`, UDP port ranges, server-reflexive candidates from the call's socket, end-of-candidates, SDP connection data, and lazy libopus loading. | Removed ICE options and types, TypeScript `close()` behavior, signaling contract version |
@@ -11,7 +12,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 ## Next
 
+- [DTMF, SIP Media, And SDES](/changelog/2026-11-28-dtmf-sip-media-and-sdes): DTMF, SIP media, SDES, and how to move code across.
 - [Carrier Calls](/changelog/2026-11-28-carrier-calls): the phone, Twilio, and bridging packages, and what changed in the existing ones.
 - [Media Foundations](/changelog/2026-11-28-media-foundations): resampling, L16, the jitter buffer, pacing, and DTMF, and how to move code across.
-- [Hang-Up And Network Fixes](/changelog/2026-11-28-hang-up-and-network-fixes): what was added and removed, and how to move code across.
 - [Getting Started](/getting-started/): the current API from the first call.

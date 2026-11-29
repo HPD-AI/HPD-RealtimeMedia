@@ -28,12 +28,15 @@ const plan = [
     ['Place A Call', 'guides/place-a-call'],
     ['Restart And Recovery', 'guides/restart-and-recovery'],
     ['Failures And Errors', 'guides/failures-and-errors'],
-    ['Multiple Endpoints', 'guides/multiple-endpoints']
+    ['Multiple Endpoints', 'guides/multiple-endpoints'],
+    ['DTMF', 'guides/dtmf']
   ]],
   ['Phone Calls', [
     ['Bridge Calls', 'guides/bridge-calls'],
     ['Outbound Phone Calls', 'guides/outbound-phone-calls'],
-    ['Carrier Security', 'guides/carrier-security']
+    ['Carrier Security', 'guides/carrier-security'],
+    ['SIP Media', 'guides/sip-media'],
+    ['SRTP With SDES', 'guides/srtp-sdes']
   ]],
   ['Networks And Deployment', [
     ['Network Scenarios', 'guides/network-scenarios'],
@@ -76,6 +79,8 @@ const plan = [
     ['CarrierAudioCall', 'reference/carrier-audio-call'],
     ['CarrierCallEndpoint', 'reference/carrier-call-endpoint'],
     ['TwilioCarrier', 'reference/twilio-carrier'],
+    ['SipSdpNegotiator', 'reference/sip-sdp-negotiator'],
+    ['SDES', 'reference/sdes'],
     ['AudioBridge', 'reference/audio-bridge'],
     ['Audio Resampling', 'reference/audio-resampling'],
     ['Failure Reasons', 'reference/failure-reasons'],
@@ -87,6 +92,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['DTMF, SIP Media, And SDES', 'changelog/2026-11-28-dtmf-sip-media-and-sdes'],
     ['Carrier Calls', 'changelog/2026-11-28-carrier-calls'],
     ['Media Foundations', 'changelog/2026-11-28-media-foundations'],
     ['Hang-Up And Network Fixes', 'changelog/2026-11-28-hang-up-and-network-fixes'],

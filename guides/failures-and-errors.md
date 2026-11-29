@@ -12,10 +12,10 @@ Read this before a deployment, so calls that fail leave a trace and callers see 
 | --- | --- | --- |
 | A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, or `AudioCallHost` method | `AudioCallException`, with `Reason` and `Message` | Depends on the method; see the table in [Failure Reasons](/reference/failure-reasons#where-each-reason-appears). |
 | `WaitForConnectedAsync` | `AudioCallException` | `ice_failed` or `dtls_failed`; `invalid_state` when the call was hung up first. |
-| The inbound read loop on a connected call | `ReadAsync` returns a result with `HasFrame` false; then `call.End` and `call.Failure` | `End` is `Failed` and `Failure` is `IceFailed` when ICE consent expired; `Failure` is null when the call ended any other way. |
+| The inbound read loop on a connected call | `ReadAsync` returns a result with `HasFrame` false; then `call.End` and `call.Failure` | `End` is `Failed` and `Failure` is `IceFailed` when ICE consent expired, or `MediaTimeout` on a call kind that sets a media timeout; `Failure` is null when the call ended any other way. |
 | Your handler throws | `AudioCallHostOptions.HandlerFailed` receives the call and the exception | The call ends with `HandlerFaulted`. |
-| An HTTP response from `MapWebRtcAudioCalls` | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected` and `dtls_failed`. |
-| `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`. |
+| An HTTP response from `MapWebRtcAudioCalls` | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected`, `dtls_failed`, and `media_timeout`. |
+| `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`; `sendDtmf()` throws `dtmf_unavailable`. |
 
 A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` throws `ArgumentException` for a candidate it cannot parse. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when no codec in `Codecs` is available, an empty list included. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
 

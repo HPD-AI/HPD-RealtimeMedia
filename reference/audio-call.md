@@ -15,6 +15,9 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | `DtmfSource` | enum | `HPD.Audio.Calls` | Where a received DTMF digit came from. |
 | `DtmfEvent` | record struct | `HPD.Audio.Calls` | A DTMF digit received on a call. |
 | `DtmfDigits` | static class | `HPD.Audio.Calls` | Converts between `DtmfDigit` values and keypad characters. |
+| `DtmfToneGenerator`, `DtmfToneOptions` | class, record | `HPD.Audio.Calls` | Renders digits as ITU-T Q.23 dual tones in 16-bit PCM. |
+| `DtmfToneDetector`, `DtmfDetectorOptions` | class, record | `HPD.Audio.Calls` | Finds Q.23 digits in decoded mono 16-bit PCM. |
+| `DtmfDeduplicator` | class | `HPD.Audio.Calls` | Merges in-band and out-of-band digits so a key sent both ways is delivered once. |
 
 All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call) and a [`CarrierAudioCall`](/reference/carrier-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
 
@@ -140,7 +143,7 @@ await foreach (AudioCallState state in call.ReadStateChangesAsync(ct))
 public virtual bool CanSendDtmf { get; }
 ```
 
-Whether `SendDtmfAsync` can send digits on this call. False unless the call kind overrides it. It is false for every call kind in these packages: `WebRtcAudioCall` does not override it, and `CarrierAudioCall` overrides it to false, because carrier media streams carry no outbound digits.
+Whether `SendDtmfAsync` can send digits on this call now. False unless the call kind overrides it. An RTP call, such as a `WebRtcAudioCall`, returns its session's `CanSendDtmf`: true while the session sends and either a telephone-event payload type is negotiated or `RtpDtmfOptions.Mode` allows in-band tones on a G.711 or L16 sending codec; false before the call connects. A `CarrierAudioCall` returns `CarrierAudioCallOptions.SendDtmfAsTones`, true by default.
 
 ### ReadDtmfAsync
 
@@ -150,7 +153,7 @@ public IAsyncEnumerable<DtmfEvent> ReadDtmfAsync(CancellationToken cancellationT
 
 Reads the DTMF digits received from the peer, from the moment the reader starts until the call closes. Any number of readers can read at once, and each sees every digit received while it reads; earlier digits are not replayed. Each reader holds up to 64 unread digits and drops its oldest beyond that. A reader that starts after the call closed ends at once. Canceling `cancellationToken` stops only that reader.
 
-A call kind delivers digits through the protected `PublishDtmf` method. `CarrierAudioCall` publishes each key the caller presses, from the carrier's media stream, with `DtmfSource.Carrier`. `WebRtcAudioCall` publishes none, so on a WebRTC call the sequence yields nothing and ends when the call closes.
+A call kind delivers digits through the protected `PublishDtmf` method. An RTP call, such as a `WebRtcAudioCall`, publishes each RFC 4733 event once, when it ends, with `DtmfSource.Rfc4733`, its start, and its duration. `CarrierAudioCall` publishes each key the caller presses, from the carrier's media stream, with `DtmfSource.Carrier`. With `AudioCallOptions.DetectInBandDtmf`, both also publish tones found in the decoded inbound audio, with `DtmfSource.InBand`, 200 ms after the tone ends unless the same key arrived out-of-band within 200 ms. [DTMF](/guides/dtmf) covers every path.
 
 ```csharp
 await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
@@ -177,7 +180,7 @@ The checks run in this order, and the first that fails throws:
 | `NotSupportedException` | `CanSendDtmf` is false. |
 | `AudioCallException` with `InvalidState` | The call is not `Connected`. |
 
-A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. On a `WebRtcAudioCall` or a `CarrierAudioCall`, valid arguments throw `NotSupportedException`.
+A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. An RTP call sends RFC 4733 events when telephone-event is negotiated, else in-band tones on G.711 or L16, and completes after the last end packet. A `CarrierAudioCall` queues dual tones behind its outbound audio. Cancellation lets the digit in progress finish and drops the rest.
 
 ### ClearOutboundAudioAsync
 
@@ -239,6 +242,7 @@ public abstract record AudioCallOptions
 {
     public IAudioFrameViewSink? InboundAudioSink { get; init; }
     public int InboundFrameCapacity { get; init; } = 50;
+    public bool DetectInBandDtmf { get; init; }
 }
 ```
 
@@ -248,6 +252,7 @@ The options every call kind shares. Each kind derives its own record: `RtpAudioC
 | --- | --- | --- | --- |
 | `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded inbound frames directly on the call's media loop, with no copy and no queue. Frames are valid only during the call. When set, `InboundAudio` is null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
 | `InboundFrameCapacity` | `int` | 50 | How many decoded frames `InboundAudio` buffers before dropping. Must be positive. |
+| `DetectInBandDtmf` | `bool` | false | Runs a `DtmfToneDetector` on the decoded inbound audio and publishes the digits it finds with `DtmfSource.InBand`. An in-band digit is delivered 200 ms after its tone ends, and dropped when the same key arrives out-of-band within 200 ms. Costs CPU on every inbound frame. Call kinds without decoded inbound audio ignore it. |
 
 ## AudioCallState
 
@@ -287,7 +292,8 @@ public enum AudioCallFailure
     InvalidState,
     UnknownCall,
     Busy,
-    InvalidRequest
+    InvalidRequest,
+    MediaTimeout
 }
 ```
 
@@ -305,6 +311,7 @@ Each member serializes to a snake_case wire name through `JsonStringEnumMemberNa
 | `UnknownCall` | `unknown_call` | A request named a call the host does not have. |
 | `Busy` | `busy` | The host already runs as many calls as `MaxCalls` allows. |
 | `InvalidRequest` | `invalid_request` | A signaling request was not valid JSON or lacked a required member. |
+| `MediaTimeout` | `media_timeout` | No media arrived from the peer for the call's media timeout; the peer is presumably gone. |
 
 Causes, HTTP statuses, and fixes for each reason are in [Failure Reasons](/reference/failure-reasons).
 
@@ -373,7 +380,8 @@ A DTMF key. Each value is the key's event code in RFC 4733.
 public enum DtmfSource
 {
     Rfc4733,
-    Carrier
+    Carrier,
+    InBand
 }
 ```
 
@@ -381,6 +389,7 @@ public enum DtmfSource
 | --- | --- |
 | `Rfc4733` | RFC 4733 telephone-event packets in the media stream. |
 | `Carrier` | The carrier's own signaling, such as a media-stream event from a telephony provider. |
+| `InBand` | Q.23 dual tones in the call's decoded audio, found by `DtmfToneDetector`. |
 
 ## DtmfEvent
 
@@ -406,6 +415,79 @@ public static class DtmfDigits
 ```
 
 `TryParse` accepts `0` to `9`, `*`, `#`, and `A` to `D` in either case, and returns false for anything else. `ToChar` returns the keypad character, with letters in upper case, and throws `ArgumentOutOfRangeException` for a value that is not a defined digit.
+
+## DtmfToneGenerator
+
+```csharp
+public sealed class DtmfToneGenerator
+{
+    public DtmfToneGenerator(int sampleRate, int channelCount = 1, DtmfToneOptions? options = null);
+    public int SampleRate { get; }
+    public int ChannelCount { get; }
+    public DtmfToneOptions Options { get; }
+    public bool IsActive { get; }
+    public int PendingDigits { get; }
+    public static (int Low, int High) GetFrequencies(DtmfDigit digit);
+    public void Enqueue(DtmfDigit digit, TimeSpan duration);
+    public void Clear();
+    public int Render(Span<short> destination);
+}
+```
+
+Renders digits as ITU-T Q.23 dual tones in 16-bit PCM, for paths that carry only audio. Each digit is its low-group tone (697, 770, 852, or 941 Hz) plus its high-group tone (1209, 1336, 1477, or 1633 Hz), shaped by raised-cosine ramps, then the gap's silence. The oscillators are phase-continuous across `Render` calls, and every channel carries the same signal.
+
+| Member | Summary |
+| --- | --- |
+| Constructor | `sampleRate` at least 8000; `channelCount` 1 to 8. |
+| `IsActive`, `PendingDigits` | A tone or gap is rendering or queued; digits queued and not started. |
+| `GetFrequencies` | The digit's two frequencies in hertz. |
+| `Enqueue` | Queues a tone of 1 ms to 60 s, then the gap. Ramps longer than half the tone are shortened to half. |
+| `Clear` | Drops the queue and stops the current tone at once. |
+| `Render` | Fills interleaved samples (a multiple of `ChannelCount`) and returns the frames written; 0 when idle. It stops when the queue runs out and leaves the rest untouched. |
+
+`Render` does not allocate; `Enqueue` allocates only when its queue grows past 16 digits. Not thread-safe.
+
+`DtmfToneOptions`: `LowGroupDbm0` (-9), `HighGroupDbm0` (-7), `Ramp` (2 ms), `Gap` (50 ms). Levels are relative to the G.711 overload point: a sine peaking at 32,124 is +3.17 dBm0, so the defaults peak at about 7,913 and 9,962.
+
+## DtmfToneDetector
+
+```csharp
+public sealed class DtmfToneDetector
+{
+    public DtmfToneDetector(int sampleRate, DtmfDetectorOptions? options = null);
+    public int SampleRate { get; }
+    public DtmfDetectorOptions Options { get; }
+    public void Process(ReadOnlySpan<short> monoPcm, DateTimeOffset at, Action<DtmfEvent> detected);
+    public void Flush(Action<DtmfEvent> detected);
+    public void Reset();
+}
+```
+
+Finds Q.23 digits in decoded mono 16-bit PCM and reports each once, when its tone ends, as a `DtmfEvent` with `DtmfSource.InBand`, its start measured from `at` (the time of the first sample), and its duration. `sampleRate` is at least 8000 and a multiple of 100. `Flush` reports a digit still in progress; `Reset` forgets the stream state.
+
+The audio is cut into 10 ms blocks. A block holds a digit when each group's winner is at least 8 dB above the rest of its group, the block is steady, both tones are within 2.5% of nominal (Q.24's ±1.5% passes, ±3.5% fails), each reaches `MinLevelDbm0`, the twist is within `MaxTwistDb` and `MaxReverseTwistDb`, the two tones carry at least 80% of the power, they are not an octave apart, and no harmonic, sum, or difference component is within 15 dB of them. A digit starts after `MinTone` and ends after `MinPause` without it. The constructor allocates every buffer; `Process` does not allocate. Not thread-safe.
+
+`DtmfDetectorOptions`: `MinLevelDbm0` (-30), `MaxTwistDb` (8), `MaxReverseTwistDb` (4), `MinTone` (40 ms), `MinPause` (40 ms).
+
+## DtmfDeduplicator
+
+```csharp
+public sealed class DtmfDeduplicator
+{
+    public DtmfDeduplicator(TimeSpan? window = null);
+    public static TimeSpan DefaultWindow { get; }
+    public TimeSpan Window { get; }
+    public int HeldCount { get; }
+    public long SuppressedCount { get; }
+    public void Add(in DtmfEvent dtmf, DateTimeOffset now, Action<DtmfEvent> deliver);
+    public void Release(DateTimeOffset now, Action<DtmfEvent> deliver);
+    public bool TryGetNextRelease(out DateTimeOffset at);
+    public void Flush(Action<DtmfEvent> deliver);
+    public void Reset();
+}
+```
+
+Merges in-band digits with out-of-band ones (`Rfc4733` or `Carrier`) of the same call. An in-band and an out-of-band digit match when they are the same key and their spans are no more than `Window` apart (`DefaultWindow`, 200 ms; 0 to 2 s). The out-of-band digit is delivered at once and the matching in-band one suppressed. An in-band digit is held for `Window` and delivered only if nothing matched it; call `Release` when `TryGetNextRelease` says one is due, and `Flush` when the media ends. Each digit matches at most one of the other kind. Up to 16 digits are held and 16 out-of-band digits remembered. Thread-safe; `deliver` runs under the instance's lock and must not call back into it.
 
 ## Related
 
