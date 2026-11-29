@@ -106,7 +106,7 @@ Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offe
 
 | Target | What ran | Result |
 | --- | --- | --- |
-| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded | Published and ran with 0 IL warnings |
+| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; and two `SipStack`s over UDP, TCP, and TLS with a digest-authenticated REGISTER resolved through NAPTR and SRV, and INVITE, ACK, and BYE on each transport | Published and ran with 0 IL warnings |
 | `osx-arm64` | A minimal app with `MapWebRtcAudioCalls` and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
 | `osx-arm64` | A scratch app consuming the libopus package, built for a specific runtime identifier | Loaded libopus 1.5.2 from the application folder |
 | `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |

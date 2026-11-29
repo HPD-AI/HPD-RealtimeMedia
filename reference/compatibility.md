@@ -6,7 +6,7 @@ What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipm
 | --- | --- | --- |
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
 | Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
-| SIP equipment | Asterisk 22.11.0 and FreeSWITCH 1.11.3 in Docker, through a test-only SIP peer | Any SIP trunk, phone, or other PBX; SIP over TCP or TLS |
+| SIP equipment | Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker, driven by `HPD-Media.Sip` over UDP, TCP, and TLS | Any SIP trunk from a carrier, SIP phone, SBC, or other PBX or proxy |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -75,7 +75,7 @@ No other carrier has a provider package.
 
 ## SIP Equipment
 
-`HPD-Audio.Sip` handles SDP and media; SIP signaling is yours. In the test suite, without a PBX:
+These results cover `HPD-Audio.Sip`, which handles SDP and media. The SIP signaling of these runs came from a test-only user agent, not from `HPD-Media.Sip`. In the test suite, without a PBX:
 
 | Area | What ran | Result |
 | --- | --- | --- |
@@ -104,7 +104,34 @@ The PBX runs used Docker images on macOS arm64: `andrius/asterisk:22.11.0_debian
 | Comfort noise offered | Answered on payload type 13 | Answered on payload type 13 |
 | PBX-originated calls (plain, SRTP, SRTP `_32`, all suites, rtcp-mux): offer answered, echo | Yes | Yes |
 
-The offers both PBXs sent are kept in the test suite as vectors. Not verified: SIP over TCP or TLS, digest authentication, registration, PBX-initiated re-INVITEs, SIP trunks from a carrier, and any other PBX or SIP phone.
+The offers both PBXs sent are kept in the test suite as vectors.
+
+### SIP Signaling
+
+These runs drove `HPD-Media.Sip` against the same Asterisk and FreeSWITCH images and against Kamailio 6.1.6 (`ghcr.io/kamailio/kamailio-ci:6.1.6-alpine`, native arm64) as registrar and proxy, with CoreDNS 1.12.2 serving NAPTR and SRV records for both PBXs. Media came from `SipSdpNegotiator` and `SipRtpMedia` behind the session's offer/answer handler.
+
+| Scenario | Asterisk 22.11.0 | FreeSWITCH 1.11.3 | Kamailio 6.1.6 |
+| --- | --- | --- | --- |
+| REGISTER with digest over UDP, TCP, and TLS; refresh; unregister removes the contact | Yes | Yes | Yes |
+| Too-short expiry | Raised to the minimum without a 423 | Raised to the minimum without a 423 | 423, retried with Min-Expires |
+| Contact rewrite through the Docker NAT (`received`/`rport`) | Yes, also with `rewrite_contact=yes` | Yes | Yes |
+| RFC 5626 outbound: `Require: outbound`, `Flow-Timer`, keep-alives on the registration connection | n/a | n/a | Yes |
+| Outbound call with a 401 or 407 challenge, echo median SNR, BYE from either side | 39.5 dB | 39.5 dB | Through Asterisk, 39.5 dB |
+| Inbound call to the registered contact over UDP and TCP, through the registration connection | Yes | Yes (with `tcp-always-nat`) | Forked to two registrations; the first answer wins and the other is cancelled |
+| SIP over TLS with SDES `Required` (`AES_CM_128_HMAC_SHA1_80`), echo | 39.5 dB | 39.5 dB | n/a |
+| CANCEL while ringing (487); CANCEL racing the answer | Yes | Yes | Yes |
+| 100rel: reliable 183 with early media, PRACK, 200 | Yes | Yes | n/a |
+| Session timers at 90 s, the PBX or the stack refreshing | Yes | Yes | n/a |
+| PBX-initiated hold re-INVITE (`sendonly`) and resume | n/a | Yes | n/a |
+| REFER from the PBX to the stack, and from the stack to the PBX, with NOTIFY progress | Yes | Yes | n/a |
+| OPTIONS: the PBX's qualify answered; the pinger marks the peer down while its container is paused, then up | Yes | Yes | Yes |
+| Re-INVITE over 1,300 bytes switches to TCP | Yes | Yes | n/a |
+| NAPTR/SRV failover when one PBX stops | 6.4 s | Shared | Shared |
+| Digest algorithm in the challenge | MD5, `qop=auth`, `stale=true` after 32 s | MD5, `qop=auth` | MD5 and SHA-512-256, `qop=auth` |
+
+Call setup took 12 ms against Asterisk, 35 ms against FreeSWITCH (emulated), and 8 ms through Kamailio.
+
+Not verified: SIP trunks from a carrier, SBCs, SIP phones, any other PBX or proxy, and SIP over WebSocket or SCTP.
 
 ## TURN Servers
 

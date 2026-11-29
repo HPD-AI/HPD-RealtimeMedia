@@ -1,10 +1,10 @@
 # SIP Media
 
-This guide runs the media of a SIP call with `HPD-Audio.Sip`: the SDP offer and answer for one audio stream, and the RTP session that carries it. It is for developers connecting to a PBX, a SIP trunk, or a SIP phone with their own SIP signaling.
+This guide runs the media of a SIP call with `HPD-Audio.Sip`: the SDP offer and answer for one audio stream, and the RTP session that carries it. It is for developers connecting to a PBX, a SIP trunk, or a SIP phone.
 
 ## When To Use This
 
-`HPD-Audio.Sip` handles SDP and media. It does not send or receive SIP messages: transactions, dialogs, registration, authentication, and transport are yours, from your own SIP stack or a library. Your signaling hands the package the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP the package writes.
+`HPD-Audio.Sip` handles SDP and media. It does not send or receive SIP messages; the signaling hands the package the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP the package writes. The signaling can be `HPD-Media.Sip`, whose [`SipInviteSession`](/reference/sip-invite-session) carries session descriptions as opaque bodies through an `ISipSessionDescriptionHandler`: put a `SipSdpNegotiator` behind that handler. It can also be another SIP stack. The two packages do not reference each other.
 
 ```bash
 dotnet add package HPD-Audio.Sip

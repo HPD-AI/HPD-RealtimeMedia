@@ -316,8 +316,8 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `SuppressAudioDuringEvents` true, `ReceiveEndTimeout` null = max(5 remote ptime, 250 ms). Generator
   -9/-7 dBm0, 2 ms ramps, 50 ms gap; detector `MinLevelDbm0` -30, twist 8/4 dB, `MinTone`/`MinPause` 40 ms.
   TypeScript `sendDtmf(tones, 100, 70)`, 40-6000 ms, gap >= 30, throws `dtmf_unavailable` synchronously.
-- **SIP media** (code, tests, and PBX interop). `HPD-Audio.Sip` handles SDP and media only; SIP signaling
-  is the user's. `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
+- **SIP media** (code, tests, and PBX interop). `HPD-Audio.Sip` handles SDP and media only; it sends no SIP
+  messages and does not reference `HPD-Media.Sip`. `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
   answers, separate RTCP on RTP + 1 (mux answered, not offered), `Sdes` `SdesMode.Off`, latching `Follow`,
   inactivity 30 s / 15 s, idle fill `Silence`, pacing on. `SipRtpMedia.Bind` binds an even/odd pair.
   Interop with Asterisk 22.11.0 (`andrius/asterisk:22.11.0_debian-trixie`) and FreeSWITCH 1.11.3
@@ -325,7 +325,22 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   ways, SDES 128_80/_32 on both, FreeSWITCH also AES-256-CM and AEAD-AES-128/256-GCM, Asterisk refuses
   AES-192/256/GCM (488), FreeSWITCH AES-192 not interoperable, best-effort SDES 488 on FreeSWITCH,
   latching through Docker NAT, rtcp-mux RTT on both, separate RTCP RTT on Asterisk only, hold, rekey,
-  offer-less, early media, CN PT 13. Never claim a SIP trunk, TLS, or authentication was tested.
+  offer-less, early media, CN PT 13. Those PBX runs did not use `HPD-Media.Sip`. Never claim a SIP trunk was
+  tested, or that `HPD-Media.Sip` was run against a PBX, proxy, or trunk.
+- **SIP signaling** (code and tests). `HPD-Media.Sip` (namespace `HPD.Media.Sip`) is a SIP user agent: `SipStack`
+  over UDP, TCP, and TLS, RFC 3263 DNS (`SipDnsResolver`), transactions, dialogs, `SipInviteSession` with
+  offer/answer over opaque bodies through `ISipSessionDescriptionHandler` (which includes `AnswerDiscarded`),
+  100rel, UPDATE, session timers, REFER, digest client and server (`SipCredentials`, `SipDigestServer`),
+  `SipRegistration`, and `SipOptionsPinger`. It references `HPD-Buffers`, `HPD-Media.Diagnostics`, and
+  `HPD-Media.Stun`, and no audio package. TLS, digest authentication, registration, NAPTR/SRV, and calls over
+  UDP, TCP, and TLS ran between two stacks on loopback and in the Native AOT smoke app. Nothing attaches a SIP
+  session to `AudioCallHost` as an `AudioCall`: never describe or promise a SIP call kind, a SIP endpoint, or
+  trunk configuration. To pair the stack with SIP media, the application writes a description handler over
+  `SipSdpNegotiator`. Proxy, registrar, B2BUA, WebSocket, and SCTP are not implemented.
+- **STUN codec** (code and tests). `HPD-Media.Stun` (namespace `HPD.Media.Stun`) holds `StunMessage`,
+  `StunMessageWriter`, `StunBindingMessage`, `StunSaslPrep`, and `StunTransactionId`; `HPD-Media.WebRTC` and
+  `HPD-Media.Sip` reference it. Outside `changelog/`, never place those types in `HPD.Media.WebRTC` or write
+  `IceStunMessageClass`.
 - **SDES** (code and tests). Eight suites; offered by default (when on) 128_80, 256_80, 128_32; all eight
   accepted. Keys travel in SDP: `Required` is meaningful only over SIP TLS. Lifetime absent = 2^48 SRTP /
   2^31 SRTCP; `KeyExpired` status and `RtpSessionAlert.KeyExpired`. Rekey grace 2 s.
@@ -360,9 +375,10 @@ Link to these and stay consistent with them. Read the ones your pages build on b
 - Reference: `index` (packages), `audio-call` (including DTMF), `audio-call-host`, `webrtc-audio-call`,
   `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
   `ICarrierProtocol`, and `MapCarrierCalls`), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
-  `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`.
+  `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`, `sip-stack`, `sip-invite-session`,
+  `sip-registration`, `sip-dns`, `sip-digest`.
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 
@@ -388,6 +404,12 @@ SIP media adds its package, which nothing else references (it brings `HPD-Media.
 dotnet add package HPD-Audio.Sip
 ```
 
+SIP signaling adds its package, which nothing else references (it brings `HPD-Media.Stun`):
+
+```bash
+dotnet add package HPD-Media.Sip
+```
+
 Resampling arrives through `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore`; a project with
 neither adds it:
 
@@ -399,7 +421,8 @@ Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.Audio.Call
 `HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
 `HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Audio.Carriers`, `HPD.Audio.Carriers.Twilio`,
 `HPD.Audio.Bridging`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
-`HPD.Media.Transport`, `HPD.Media.Sdp`, `HPD.Audio.Sip`, `HPD.Media.Sdes`, `HPD.Media.Srtp`.
+`HPD.Media.Transport`, `HPD.Media.Sdp`, `HPD.Audio.Sip`, `HPD.Media.Sdes`, `HPD.Media.Srtp`, `HPD.Media.Sip`,
+`HPD.Media.Stun`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome). For phone
 calls, a carrier account (Twilio) and a public HTTPS address.
@@ -435,6 +458,9 @@ Paths below are absolute. `FW` is
 | Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierCallEndpointRouteBuilderExtensions.cs` |
 | Twilio conformance fixtures | `RM/contracts/conformance/carriers/twilio.json` |
 | SIP media: negotiator, media binding, options | `RM/src/HPD-Audio.Sip/` (`SipSdpNegotiator.cs`, `SipRtpMedia.cs`, `SipMediaOptions.cs`, `SipMediaTypes.cs`, `SipMediaEnums.cs`, `README.md`) |
+| SIP signaling: stack, sessions, registration, DNS, digest | `RM/src/HPD-Media.Sip/` (`Ua/`, `Sessions/`, `Dns/`, `Auth/`, `Transport/`, `Diagnostics/`, `README.md`); SIP telemetry in `RM/src/HPD-Media.Diagnostics/SipTelemetry.cs` |
+| STUN codec | `RM/src/HPD-Media.Stun/` (`StunMessage.cs`, `StunBindingMessage.cs`, `StunSaslPrep.cs`, `README.md`) |
+| SIP signaling proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Sip.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.AotSmoke.App/SipSignalingSmoke.cs` |
 | SDES | `RM/src/HPD-Media.Sdes/` (`SdesCrypto.cs`, `SdesCryptoSuites.cs`), `RM/src/HPD-Audio.Rtp/RtpKeying.Sdes.cs` |
 | Session options for SIP media, DTMF, latching | `RM/src/HPD-Audio.Rtp/RtpAudioSessionOptions.cs`, `RtpSessionTypes.cs`, `RtpAudioMediaMap.cs` |
 | DTMF tones and dedup | `RM/src/HPD-Audio.Calls/DtmfToneGenerator.cs`, `DtmfToneDetector.cs`, `DtmfDeduplicator.cs` |

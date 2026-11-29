@@ -16,7 +16,7 @@ Every public member of `HPD-Audio.Sip`: `SipSdpNegotiator`, `SipRtpMedia`, and t
 | `SdesMode` | enum | How media is keyed with SDES. |
 | `SipHoldStyle` | enum | How a hold re-offer is written. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which references `HPD-Audio.Rtp`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages.
+All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which references `HPD-Audio.Rtp`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages, nor `HPD-Media.Sip`: to run it under that SIP stack, put a negotiator behind the `ISipSessionDescriptionHandler` of a [`SipInviteSession`](/reference/sip-invite-session#the-offer-answer-handler).
 
 ## SipSdpNegotiator
 
