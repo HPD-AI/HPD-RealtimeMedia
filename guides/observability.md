@@ -16,7 +16,7 @@ Every message has a stable event id and a category named after the type that wri
 | `HPD.Audio.Sip.SipEndpoint`, `HPD.Audio.Sip.SipAudioCall` | Endpoint start (with a configuration summary) and stop, startup warnings, trunk registration, refusals, transfers. |
 | `HPD.Media.Sip.*` | The SIP stack: transports, transactions, dialogs, sessions, registration, and at Trace every SIP message, redacted. |
 | `HPD.Audio.Carriers.CarrierCallEndpoint`, `HPD.Audio.Carriers.CarrierAudioCall`, `HPD.Audio.Carriers.Twilio.TwilioCarrier` | Carrier webhooks, refusals, startup warnings, dialing, and REST hang-ups. |
-| `HPD.Audio.WebRTC.*`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.RtpAudioSession` | Offers, renegotiations, candidate gathering, ICE and DTLS outcomes, and RTP session events. |
+| `HPD.Audio.WebRTC.*`, `HPD.Media.WebRTC.WebRtcPeerConnection`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.RtpAudioSession` | Offers, answers, renegotiations, transceivers, candidate gathering, TURN relays over TCP and TLS and relays that are removed, ICE and DTLS outcomes, ICE restarts, unknown SSRCs, and RTP session events. |
 | `HPD.RealtimeMedia.Hosting.AudioCalls`, `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` | Routes started and stopped; a missing `UseWebSockets`. |
 
 Information covers the call lifecycle, trunk registration, and routes starting and stopping. Warning covers misconfiguration and refused requests an operator acts on. Error covers handler, transport, and executor faults. Debug covers decisions, retries, and re-INVITEs. No message is written per media packet. Raise one area at a time:
@@ -66,6 +66,7 @@ Every instrument lives on one meter, `HPD.RealtimeMedia` (`AudioCallDiagnostics.
 | `hpd.sip.trunk.registered` | ObservableGauge | 1 while a registration trunk is registered. |
 | `hpd.sip.authentication.refused` | Counter | INVITEs refused for their credentials. |
 | `hpd.carrier.webhooks.rejected` | Counter | Carrier webhooks and media sockets refused, by `reason`. |
+| `hpd.webrtc.unknown_ssrc.dropped` | Counter | RTP packets a peer connection dropped because nothing named their SSRC in time. |
 
 Tags hold only bounded values: route names (`webrtc`, `twilio`, `sip:` and a trunk name), directions, and the names of end and failure reasons. Call ids, numbers, and addresses never appear in tags. For a dashboard, chart `hpd.calls.active` by `route`, the rate of `hpd.calls.ended` by `failure`, the 95th percentile of `hpd.call.setup.duration`, and `hpd.sip.trunk.registered`.
 

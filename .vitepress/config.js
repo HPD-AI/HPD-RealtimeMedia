@@ -99,6 +99,7 @@ const plan = [
     ['Metrics And Events', 'reference/metrics-and-events'],
     ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
     ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
+    ['WebRtcPeerConnection', 'reference/peer-connection'],
     ['CarrierAudioCall', 'reference/carrier-audio-call'],
     ['CarrierCallEndpoint', 'reference/carrier-call-endpoint'],
     ['TwilioCarrier', 'reference/twilio-carrier'],

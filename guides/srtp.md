@@ -6,13 +6,14 @@ building their own media path on HPD-RealtimeMedia's packages.
 
 ## When To Use This
 
-`WebRtcAudioCall` runs SRTP for you. Its `RtpAudioSession` is keyed by `DtlsSrtpKeying`, which
-derives keys from the DTLS handshake with `WebRtcSrtpKeySchedule` and protects every packet with
-`SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`. [Securing](/concepts/securing) explains what that
-protects.
+`WebRtcAudioCall` runs SRTP for you. Its [`WebRtcPeerConnection`](/reference/peer-connection) runs the
+DTLS handshake, derives keys with `WebRtcSrtpKeySchedule`, and protects every packet with
+`SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`, one context per SSRC. Its
+`RtpAudioSession` runs on the connection's stream with `RtpKeying.ProtectedByPath` and sees plaintext.
+[Securing](/concepts/securing) explains what that protects.
 
 Use the layer directly when you carry media over your own transport, key an
-[`RtpAudioSession`](/guides/rtp-audio-session) with your own handshake, or need to protect
+[`RtpAudioSession`](/guides/rtp-audio-session) with your own `IRtpKeying`, or need to protect
 packets in tests and tools. The types live in two packages, both referenced by `HPD-RealtimeMedia`:
 
 | Package | Namespace | Types |
@@ -200,13 +201,12 @@ public static class SrtpKeying
 }
 ```
 
-To key an `RtpAudioSession`, you do not write this method: pass a `DtlsSrtpKeying` as the
-session's `Keying`. It runs the same steps (handshake, fingerprint check against its required
-`ExpectedPeerIdentity`, `WebRtcSrtpKeySchedule`, the AES-CM and AES-GCM factory) and throws
-`AudioCallException` with `DtlsFailed` when any of them fails. Its `Result` holds the completed
-handshake, and a running session returns its keying as `Keying`, so for a call
-`((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result?.NegotiatedSrtpProfile` is the
-profile in use. [RTP Audio Session](/guides/rtp-audio-session) shows it in place.
+For WebRTC media you do not write this method: a `WebRtcPeerConnection` runs the same steps (handshake,
+fingerprint check against the remote description's `a=fingerprint`, `WebRtcSrtpKeySchedule`, and the factory
+from its `WebRtcPeerConnectionOptions.Srtp` provider) and fails with `WebRtcPeerConnectionFailure.DtlsFailed` when
+any of them fails. Its `Handshake` holds the completed handshake, so for a call
+`(call as WebRtcAudioCall)?.PeerConnection.Handshake?.NegotiatedSrtpProfile` is the profile in use.
+[Peer Connection](/reference/peer-connection#create-a-connection) shows the provider in place.
 
 `result.NegotiatedSrtpProfile` is the profile the DTLS server chose from the client's offer.
 `Derive` throws `NotSupportedException` for a profile it does not know and
@@ -311,6 +311,6 @@ The AES-GCM layout with an MKI has no external vector.
 ## Next
 
 - [RTP And RTCP](/guides/rtp-and-rtcp): writing and reading the packets SRTP protects.
-- [RTP Audio Session](/guides/rtp-audio-session): keying a session with `DtlsSrtpKeying` on your own ICE path.
+- [Peer Connection](/reference/peer-connection): the bundled connection that keys SRTP per SSRC from DTLS.
 - [SRTP With SDES](/guides/srtp-sdes): keying these profiles from SIP `a=crypto` lines.
 - [Standards](/reference/standards): every RFC implemented and what is not.

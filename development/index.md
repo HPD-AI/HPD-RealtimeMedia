@@ -30,15 +30,15 @@ typescript/hpd-realtime-media-client/
                                 @hpd/realtime-media-client
 ```
 
-`src/` holds `HPD-RealtimeMedia` (the convenience package with BouncyCastle DTLS defaults), `HPD-RealtimeMedia.AspNetCore`, `HPD-Audio.Calls` (`AudioCall` and `AudioCallHost`), `HPD-Audio.Rtp` (`RtpAudioCall`, `RtpAudioSession`, the media map, and the RTP audio pumps), `HPD-Audio.WebRTC` (`WebRtcAudioCall`, the endpoint, and `DtlsSrtpKeying`), `HPD-Audio.Codecs.Opus.Native`, and the protocol packages from `HPD-Media.Sdp` to `HPD-Media.WebRTC`. The [package map](/reference/) shows how they depend on each other.
+`src/` holds `HPD-RealtimeMedia` (the convenience package with BouncyCastle DTLS defaults), `HPD-RealtimeMedia.AspNetCore`, `HPD-Audio.Calls` (`AudioCall` and `AudioCallHost`), `HPD-Audio.Rtp` (`RtpAudioCall`, `RtpAudioSession`, the media map, and the RTP audio pumps), `HPD-Audio.WebRTC` (`WebRtcAudioCall` and the endpoint), `HPD-Audio.Codecs.Opus.Native`, and the protocol packages from `HPD-Media.Sdp` to `HPD-Media.WebRTC`. The [package map](/reference/) shows how they depend on each other.
 
 The test projects that matter most when you change the call or its signaling:
 
 | Project | Covers |
 | --- | --- |
 | `HPD.Audio.Calls.Tests` | `AudioCallHost`: admission, state broadcast, ending, and handler failures |
-| `HPD.Audio.Rtp.Tests.Pipeline` | `DtlsSrtpKeying`, `RtpAudioMediaMap`, and `RtpAudioInboundPump` |
-| `HPD.Media.Dtls.BouncyCastle.Tests` | The DTLS-SRTP handshake, `RtpAudioSession`, and the `WebRtcAudioCall` end-to-end tests |
+| `HPD.Audio.Rtp.Tests.Pipeline` | `RtpKeying.ProtectedByPath` on stream paths, `RtpAudioMediaMap`, and `RtpAudioInboundPump` |
+| `HPD.Media.Dtls.BouncyCastle.Tests` | The DTLS-SRTP handshake, `RtpAudioSession`, `WebRtcPeerConnection` (negotiation, routing, restarts), and the `WebRtcAudioCall` end-to-end tests |
 | `HPD.RealtimeMedia.AspNetCore.Tests` | The HTTP mapping and the committed contract |
 | `HPD.RealtimeMedia.Sdk.Tests` | The contract reader, client drift, and server-side conformance |
 | `HPD.Audio.Codecs.Opus.Tests` | Opus encoding and decoding through libopus |

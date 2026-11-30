@@ -1,24 +1,24 @@
 # ICE Agent
 
-This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) by hand or need ICE settings `WebRtcAudioCall` does not expose.
+This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) on a path of their own or need ICE settings the peer connection does not expose.
 
 ## When To Use This
 
-`WebRtcAudioCall` creates one `FullIceDatagramPathFactory` per call and sets seven of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `IceServers`). Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
+A [`WebRtcPeerConnection`](/reference/peer-connection), and so every `WebRtcAudioCall`, creates one `FullIceDatagramPathFactory` and sets nine of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `IceServers`, `GatheringTimeout`, `LoggerFactory`). It drives the factory for you: trickle, connecting, consent, and ICE restarts. Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
 
 The ICE types are in `HPD.Media.WebRTC`:
 
 | Type | What it does |
 | --- | --- |
 | `PublicHostFullIceDatagramPathFactory` | Full ICE on one UDP socket, gathering only the host candidate. |
-| `FullIceDatagramPathFactory` | The same agent, plus server-reflexive candidates from `stun:` servers and a TURN relay candidate, all on the one socket. This is what `WebRtcAudioCall` uses. |
+| `FullIceDatagramPathFactory` | The same agent, plus server-reflexive candidates from `stun:` servers and TURN relay candidates, one per transport to the TURN server. UDP relays share the one socket; TCP and TLS relays each have their own connection. This is what `WebRtcPeerConnection` uses. |
 | `IceLiteDatagramPathFactory` | ICE-lite, with `Mode = IceMode.IceLite`: answers checks and waits to be nominated, never sending checks of its own. |
 
 All three implement `IIceDatagramPathFactory`.
 
 ## Create A Factory And Gather
 
-The constructor binds the UDP socket, inside `Ports` when you set it, and creates the local ICE credentials, `LocalCredentials`. Read candidate events until `LocalCandidateGatheringComplete`, with a timeout, as the call does:
+The constructor binds the UDP socket, inside `Ports` when you set it, and creates the local ICE credentials, `LocalCredentials`. Read candidate events until `LocalCandidateGatheringComplete`, with a timeout:
 
 ```csharp
 using System.Net;
@@ -74,7 +74,7 @@ The host candidate is `AdvertisedAddress` when set, otherwise the bound address;
 
 ## Connect
 
-Install the peer's credentials, add its candidates, and connect. Copied from what `WebRtcAudioCall` does with a completed generation:
+Install the peer's credentials, say whether the peer is ICE-lite, add its candidates, and connect. Copied from what `WebRtcPeerConnection` does with a completed generation:
 
 ```csharp
 using HPD.Media.Transport;
@@ -88,6 +88,10 @@ public static class IceConnecting
         CancellationToken cancellationToken = default)
     {
         await ice.SetRemoteCredentialsAsync(generation.RemoteIceCredentials, cancellationToken);
+
+        // a=ice-lite in the peer's description: the peer sends no checks, so this side is controlling.
+        await ice.SetRemoteIceLiteAsync(generation.RemoteIceLite, cancellationToken);
+
         WebRtcMediaDescription remote = generation.RemoteDescription.MediaDescriptions.Span[0];
         foreach (IceCandidate candidate in remote.IceCandidates.ToArray())
         {
@@ -107,11 +111,13 @@ public static class IceConnecting
 }
 ```
 
-`ConnectAsync` runs the connectivity checks and returns the selected path. It throws `InvalidOperationException` when remote credentials are missing, when another connect is running, when no pair is selected within `FailedTimeout`, or when every pair has failed after the peer ended its candidates. Candidates added while it runs join the checks, and a peer's authenticated check from an unknown address adds a peer-reflexive candidate.
+`ConnectAsync` runs the connectivity checks and returns the selected path. It does not wait for gathering: checks start as soon as candidate pairs exist, and server-reflexive and relay candidates gathered while they run are paired as they arrive, so a slow or unreachable STUN or TURN server never delays connecting over candidates that already work. It throws `InvalidOperationException` when remote credentials are missing, when another connect is running, when no pair is selected within `FailedTimeout`, or when every pair has failed after the peer ended its candidates. Candidates added while it runs join the checks, and a peer's authenticated check from an unknown address adds a peer-reflexive candidate.
 
-`AddRemoteCandidateAsync` does not throw for a candidate it cannot use. It reports a `CandidateRejected` event with a `RejectReason`: `InvalidSyntax`, `UnsupportedTransport` (only UDP is accepted), `Duplicate`, or `MdnsResolutionFailed`. Accepted candidates report `RemoteCandidateAccepted`. Read these from `ReadCandidateEventAsync` after gathering.
+`SetRemoteIceLiteAsync(true)` records that the peer is ICE-lite (`a=ice-lite` at session level, read as `WebRtcParsedSessionDescription.IceLite` and `WebRtcMediaGeneration.RemoteIceLite`). A lite peer only answers checks, so the full agent is controlling whatever its `Role`, nominates with `USE-CANDIDATE`, and treats a pair as valid from its own checks alone (RFC 8445 sections 6.1.1 and 8.1). It applies from the next `ConnectAsync` or `RestartAsync`. On an `IceLiteDatagramPathFactory` it throws `InvalidOperationException`, because two lite agents cannot connect.
 
-`EndRemoteCandidatesAsync` records that the peer has sent all its candidates for the current ICE generation (RFC 8838) and reports `RemoteEndOfCandidatesAccepted`. From then on, `ConnectAsync` fails as soon as every candidate pair has failed, instead of waiting for `FailedTimeout`. With no pair at all it keeps waiting until `FailedTimeout`, since a peer-reflexive candidate can still arrive. You can call it before or during `ConnectAsync`; a restart starts a generation whose candidates are open again. `WebRtcAudioCall` calls it for an empty trickled candidate and for `a=end-of-candidates` in a remote description.
+`AddRemoteCandidateAsync` does not throw for a candidate it cannot use. It reports a `CandidateRejected` event with a `RejectReason`: `InvalidSyntax`, `UnsupportedTransport` (only UDP is accepted), `Duplicate`, or `MdnsResolutionFailed`. Accepted candidates report `RemoteCandidateAccepted`. Read these from `ReadCandidateEventAsync` after gathering. When a TURN relay's TCP or TLS connection drops, or the relay expires, the factory reports `LocalCandidateRemoved` for its candidate and stops using it; see [TURN And Relay](/guides/turn-and-relay#when-a-connection-drops).
+
+`EndRemoteCandidatesAsync` records that the peer has sent all its candidates for the current ICE generation (RFC 8838) and reports `RemoteEndOfCandidatesAccepted`. From then on, `ConnectAsync` fails as soon as every candidate pair has failed, instead of waiting for `FailedTimeout`. With no pair at all it keeps waiting until `FailedTimeout`, since a peer-reflexive candidate can still arrive. You can call it before or during `ConnectAsync`; a restart starts a generation whose candidates are open again. `WebRtcPeerConnection` calls it for an empty trickled candidate and for `a=end-of-candidates` in a remote description.
 
 ## Watch The Path
 
@@ -124,7 +130,7 @@ The path starts `Ready`. It sends a consent check every 0.8 to 1.2 times `KeepAl
 | `Failed` | No consent for `FailedTimeout`. Sends throw `InvalidOperationException` and receives complete. |
 | `Closed` | The path was disposed. |
 
-`WebRtcAudioCall` maps these to `Connected`, `Disconnected`, and `Failed`. Read the changes like this:
+`WebRtcPeerConnection` maps these to its `Connected`, `Disconnected`, and `Failed` states, and `WebRtcAudioCall` to the call's. Read the changes like this:
 
 ```csharp
 using HPD.Media.Transport;
@@ -175,7 +181,9 @@ public static class IceRestart
 }
 ```
 
-While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. With an `RtpAudioSession` running, call `RestartAsync` inside `ReplacePathAsync` instead, as [RTP Audio Session](/guides/rtp-audio-session) shows, so the session switches paths and disposes the old one.
+While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. A restart gathers server-reflexive and relay candidates again, from the servers in `IceServers`. With an `RtpAudioSession` running on a path of your own, call `RestartAsync` inside `ReplacePathAsync` instead, as [RTP Audio Session](/guides/rtp-audio-session#move-to-a-new-path) shows, so the session switches paths and disposes the old one.
+
+A `WebRtcPeerConnection` restarts for you, from either side: `CreateOfferAsync(iceRestart: true)` offers new credentials, and a remote offer with new credentials is restarted once answered. It keeps media on the old pair until the new one is selected, then releases the old path; its media streams stay the same. Before a restart, `SetIceServers` replaces its STUN and TURN servers, such as with fresh short-lived TURN credentials, and the restart gathers from the new ones. See [ICE Restart](/reference/peer-connection#ice-restart).
 
 `RestartAsync` throws `ArgumentException` for a blank ufrag, password, or `RestartId`, without rotating anything, and `InvalidOperationException` when `EnableIceRestart` is false.
 
@@ -242,8 +250,8 @@ public static class MdnsOptions
 | `Ports` | `UdpPortRange?` | null | The UDP ports the socket may use. The factory binds the first free port and throws `IOException`, naming the range, when every port is in use. |
 | `AdvertisedAddress` | `IPAddress?` | null | The host candidate's address. Same address family as `BindEndPoint`. |
 | `Role` | `IceRole` | `Controlled` | `Controlling` for the offerer, `Controlled` for the answerer. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate; the first `turn:` entry that allocates gives the relay. Only `FullIceDatagramPathFactory` uses them. |
-| `GatheringPolicy` | `IceGatheringPolicy` | `All` | `HostOnly` skips server-reflexive and relay; `RelayOnly` skips host and server-reflexive. See [TURN And Relay](/guides/turn-and-relay). |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate. `turn:` and `turns:` entries give relay candidates: the first relay that allocates over each transport to the server, UDP, TCP, and TLS, ranked in that order. Only `FullIceDatagramPathFactory` uses them. |
+| `GatheringPolicy` | `IceGatheringPolicy` | `All` | `HostOnly` skips server-reflexive and relay. `RelayOnly` gathers and pairs only relay candidates and never answers or learns from a direct check, even with no relay. See [TURN And Relay](/guides/turn-and-relay#relay-only-calls). |
 | `EnableMdnsCandidateResolution` | `bool` | true | False rejects `.local` candidates outright. |
 | `MdnsResolver` | `IIceMdnsResolver?` | null | Resolves `.local` candidates; null rejects them. |
 | `MdnsResolutionTimeout` | `TimeSpan` | 2 s | Per resolution attempt. |
@@ -253,8 +261,10 @@ public static class MdnsOptions
 | `KeepAliveInterval` | `TimeSpan` | 3 s | Mean interval between consent checks on the selected path. |
 | `DegradedTimeout` | `TimeSpan` | 8 s | Without consent, the path turns `Degraded`. Also how long one pair's check is retried. |
 | `FailedTimeout` | `TimeSpan` | 16 s | Without consent, the path turns `Failed`. Also how long `ConnectAsync` runs, unless the peer ended its candidates and every pair failed. Must exceed `DegradedTimeout`. |
+| `GatheringTimeout` | `TimeSpan` | 5 s | How long `FullIceDatagramPathFactory` may spend on STUN and TURN servers, all queried at once. Host candidates never wait for it. |
+| `LoggerFactory` | `ILoggerFactory?` | null | Logs gathering and relays under `HPD.Media.WebRTC.FullIceDatagramPathFactory`, events 5150-5199 and 5700-5799; see [Metrics And Events](/reference/metrics-and-events#hpd-media-webrtc). Null logs nothing. |
 
-The constructor throws `ArgumentException` for options it cannot use: a non-positive interval or timeout, `FailedTimeout` not above `DegradedTimeout`, a mismatched `AdvertisedAddress` family, `Ports` together with a nonzero `BindEndPoint` port, or a server URI that is not `stun:`, `stuns:`, `turn:`, or `turns:`. It throws `IOException` when every port in `Ports` is in use.
+The constructor throws `ArgumentException` for options it cannot use: a non-positive interval or timeout, `FailedTimeout` not above `DegradedTimeout`, a mismatched `AdvertisedAddress` family, `Ports` together with a nonzero `BindEndPoint` port, an `IceServers` URL that `IceServerUri` does not parse, or `Tls` on an entry that is not `turns:`. The message gives the reason, such as `The ICE server URL 'turn://turn.example.com' has '//' after the scheme, ...`; [URL Forms](/guides/turn-and-relay#url-forms) lists what parses. It throws `IOException` when every port in `Ports` is in use.
 
 ## Pitfalls
 
@@ -272,7 +282,7 @@ Only `FullIceDatagramPathFactory` allocates a relay or asks a STUN server. `Publ
 
 ## Next
 
-- [RTP Audio Session](/guides/rtp-audio-session): run DTLS, SRTP, and RTP on the path.
+- [RTP Audio Session](/guides/rtp-audio-session): run RTP and RTCP on the path.
+- [Peer Connection](/reference/peer-connection): the bundled connection that drives this factory.
 - [SDP Negotiation](/guides/sdp-negotiation): carry credentials and candidates in the offer and answer.
-- [Connecting](/concepts/connecting): how candidates, checks, and consent work.
 - [TURN And Relay](/guides/turn-and-relay): relay candidates and relay-only calls.

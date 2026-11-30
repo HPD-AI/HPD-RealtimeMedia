@@ -1,10 +1,10 @@
 # SDP Negotiation
 
-This guide runs the offer and answer yourself with `WebRtcSessionState`, `WebRtcSessionDescriptionBuilder`, `SdpAudioNegotiation`, and `RtpAudioMediaMap`, the types `WebRtcAudioCall` uses. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) by hand, or who need to read or shape the SDP.
+This guide runs the offer and answer yourself with `WebRtcSessionState`, `WebRtcSessionDescriptionBuilder`, `SdpAudioNegotiation`, and `RtpAudioMediaMap`, the types `WebRtcPeerConnection` builds on. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) on a path of their own, or who need to read or shape the SDP.
 
 ## When To Use This
 
-Use these types when you compose the layers below `WebRtcAudioCall`, or when you need what the call keeps to itself: negotiation ids, glare handling, a non-default `a=setup`, a direction other than `sendrecv`, extra attributes, or the parsed descriptions. [Signaling](/concepts/signaling) explains what an offer and answer carry.
+Use these types when you compose the layers below the peer connection for one audio m-line on an ICE path of your own, or when you need a non-default `a=setup`, extra attributes, or the parsed descriptions. For bundled descriptions with several audio m-lines, header extensions, `a=msid`, `a=ssrc`, and NACK, use [`WebRtcPeerConnection`](/reference/peer-connection#offers-and-answers), which also numbers offers and settles glare for you. [Signaling](/concepts/signaling) explains what an offer and answer carry.
 
 The four types split the work:
 
@@ -17,7 +17,7 @@ The four types split the work:
 
 ## Describe The Local Side
 
-Both offers and answers start from `WebRtcDescriptionOptions`. Its `Audio` member, an `SdpAudioOfferOptions`, holds the codecs, direction, and header extensions; the rest is the WebRTC profile. This builds the description `WebRtcAudioCall` writes, from a list of `RtpAudioCodec`, the ICE factory's credentials, the DTLS certificate, and the gathered candidates:
+Both offers and answers start from `WebRtcDescriptionOptions`. Its `Audio` member, an `SdpAudioOfferOptions`, holds the codecs, direction, and header extensions; the rest is the WebRTC profile. This builds a description with one audio m-line from a list of `RtpAudioCodec`, the ICE factory's credentials, the DTLS certificate, and the gathered candidates:
 
 ```csharp
 using System.Security.Cryptography.X509Certificates;
@@ -59,7 +59,7 @@ public static class LocalDescription
 
 `IsAvailable` leaves out a codec that cannot run, such as the defaults' Opus where libopus does not load, as the call does. Calling it on the defaults' Opus loads libopus.
 
-`WebRtcAudioCall` writes the same description plus RFC 4733 telephone events when `RtpAudioCallOptions.TelephoneEvents` is true (the default): `telephone-event/48000` on payload type 110 when Opus is listed, and `telephone-event/8000` on 126 when PCMU or PCMA is, each with `a=fmtp:... 0-15`. When a codec already uses that number, the first free dynamic payload type is taken. To match it, append those payload types, rtpmaps, and fmtps to `Audio`.
+`WebRtcAudioCall` offers the same codecs plus RFC 4733 telephone events when `RtpAudioCallOptions.TelephoneEvents` is true (the default): `telephone-event/48000` on payload type 110 when Opus is listed, and `telephone-event/8000` on 126 when PCMU or PCMA is, each with `a=fmtp:... 0-15`. When a codec already uses that number, the first free dynamic payload type is taken. To match it, append those payload types, rtpmaps, and fmtps to `Audio`.
 
 `localIce` is the ICE factory's `LocalCredentials` and `localCandidates` are its gathered candidates; [ICE Agent](/guides/ice-agent#create-a-factory-and-gather) shows both.
 
@@ -105,7 +105,7 @@ public static class Answering
 
 Create the state once per session: `new WebRtcSessionState(new WebRtcSessionStateOptions { SdpParser = new SdpParser() })`.
 
-`TryCreateAnswer` accepts the first live audio m-line whose DTLS setup it can resolve and whose codecs `SdpAudioNegotiation.TryAnswer` can negotiate, and answers every other m-line as rejected (port 0, `inactive`) in the offer's order. It fails with `SdpStatus.UnsupportedMediaProfile` when no audio m-line qualifies or an m-line has an unknown media type; `WebRtcAudioCall` reports that as `no_common_codec`. Within the accepted m-line:
+`TryCreateAnswer` accepts the first live audio m-line whose DTLS setup it can resolve and whose codecs `SdpAudioNegotiation.TryAnswer` can negotiate, and answers every other m-line as rejected (port 0, `inactive`) in the offer's order. It fails with `SdpStatus.UnsupportedMediaProfile` when no audio m-line qualifies or an m-line has an unknown media type. `WebRtcPeerConnection` answers differently: each further audio m-line gets a transceiver and is answered `inactive` unless you accept it, and only other media types are rejected. Within the accepted m-line:
 
 | Part | How the answer is chosen |
 | --- | --- |
@@ -392,11 +392,11 @@ Each completed exchange produces a new `WebRtcMediaGeneration`, also available a
 
 When `IceRestart` is true, restart ICE with `RemoteIceCredentials` (see [ICE Agent](/guides/ice-agent#restart)). Either way, build the next map from the session's current one and apply it with `UpdateMediaMap` (see [RTP Audio Session](/guides/rtp-audio-session)).
 
-`WebRtcAudioCall` compares the offer's ufrag itself before writing the answer, because the answer must carry the rotated local credentials. Do the same: when the parsed offer's credentials differ from the current ones, begin the ICE restart, then write the answer with the factory's new `LocalCredentials`.
+`WebRtcPeerConnection` compares the offer's credentials itself before writing the answer, because the answer must carry the new local credentials. Do the same: when the parsed offer's credentials differ from the current ones, begin the ICE restart, then write the answer with the factory's new `LocalCredentials`.
 
 ## Trickled Candidates
 
-`WebRtcAudioCall` passes trickled candidates straight to ICE. The session state can also sort them: it holds candidates that arrive before a remote description supplies ICE credentials, or while your own ICE restart offer awaits its answer, and drops candidates whose `ufrag` attribute names a retired ICE generation:
+`WebRtcPeerConnection` sorts trickled candidates through the session state, which you can use the same way: it holds candidates that arrive before a remote description supplies ICE credentials, or while your own ICE restart offer awaits its answer, and drops candidates whose `ufrag` attribute names a retired ICE generation:
 
 ```csharp
 using HPD.Media.WebRTC;
@@ -493,7 +493,7 @@ If you cannot answer an applied offer, call `ApplyRemoteRollback`. Otherwise the
 
 ### Candidates In The First M-Line
 
-`WebRtcAudioCall` reads remote candidates and the fingerprint from `RemoteDescription.MediaDescriptions.Span[0]`, as these samples do. That fits a bundled offer whose first m-line is audio. For other offers, find the audio m-line by `map.Mid`.
+These samples read remote candidates and the fingerprint from `RemoteDescription.MediaDescriptions.Span[0]`. That fits a bundled offer whose first m-line is audio. For other offers, find the audio m-line by `map.Mid`. `WebRtcPeerConnection` takes the fingerprint from the first m-line that is not rejected and the candidates from every one.
 
 ### Parsing Without State
 
@@ -501,7 +501,7 @@ To inspect SDP without changing any state, call `WebRtcSdpNegotiation.TryParse` 
 
 ## Next
 
-- [RTP Audio Session](/guides/rtp-audio-session): start DTLS, SRTP, and RTP with the generation and map.
+- [RTP Audio Session](/guides/rtp-audio-session): start RTP and RTCP with the generation and map.
 - [ICE Agent](/guides/ice-agent): the credentials and candidates the descriptions carry.
 - [Signaling](/concepts/signaling): what the offer and answer contain, and how they travel.
 - [Place A Call](/guides/place-a-call): the offering side with `WebRtcAudioCall`.

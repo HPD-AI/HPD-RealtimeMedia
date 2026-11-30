@@ -38,6 +38,7 @@ Local candidates are gathered before the description is written, so `LocalDescri
 | `RenegotiateAsync` | method | Answers a later offer from the peer, such as an ICE restart. |
 | `AddRemoteCandidateAsync` | method | Adds a trickled remote candidate. |
 | `LocalDescription` | property | The local SDP to send to the peer. |
+| `PeerConnection` | property | The call's bundled peer connection: ICE, DTLS, SRTP, and its one transceiver. |
 | `Session` | property | The running media session once connected, from `RtpAudioCall`. |
 | `Statistics` | property | Packet counts and round-trip time from the session, from `RtpAudioCall`. |
 
@@ -163,9 +164,8 @@ Adds a trickled remote candidate: the `candidate:` line from the peer, as `RTCIc
 | --- | --- |
 | `ArgumentNullException` | `candidate` is null. |
 | `ObjectDisposedException` | The call has ended or is ending. |
-| `ArgumentException` | The candidate could not be parsed, such as an unresolved mDNS name. |
 
-`WebRtcAudioCallEndpoint.HandleCandidatesAsync` catches the `ArgumentException` and skips that candidate.
+A candidate the call cannot use is ignored, not thrown: one whose transport is not UDP (such as ICE-TCP's `tcp` candidates, RFC 6544), one that does not parse, or an mDNS `.local` name, which the call does not resolve (RFC 8839 section 5.1). The call's peer connection logs it at Debug (event 5735), and the other candidates apply.
 
 ### LocalDescription
 
@@ -183,7 +183,15 @@ With default options it advertises one host candidate at `127.0.0.1`. Set `Adver
 public RtpAudioSession? Session { get; }
 ```
 
-The running media session once connected, for anything the call does not expose; null before. It carries the RTCP counters and the peer's reception report, `RemoteReceptionReport`, and its `Keying` is the `DtlsSrtpKeying` whose `Result` says which SRTP profile and DTLS role the handshake negotiated. See [RTP Audio Session](/guides/rtp-audio-session).
+The running media session once connected, for anything the call does not expose; null before. It carries the RTCP counters and the peer's reception report, `RemoteReceptionReport`, and its `Keying` is `RtpKeying.ProtectedByPath`: the session runs on the peer connection's stream, which applies SRTP. [`PeerConnection.Handshake`](#peerconnection) says which SRTP profile and DTLS role the handshake negotiated. See [RTP Audio Session](/guides/rtp-audio-session).
+
+### PeerConnection
+
+```csharp
+public WebRtcPeerConnection PeerConnection { get; }
+```
+
+The call's [`WebRtcPeerConnection`](/reference/peer-connection), with one audio transceiver. It runs ICE, the DTLS handshake, and SRTP, and the call's `Session` runs on its transceiver's stream. Read it for what the call does not expose: `Handshake` (a `SecureHandshakeResult?` with `LocalRole` and `NegotiatedSrtpProfile`, null until DTLS completes), `LocalEndPoint` and `RemoteEndPoint` of the selected pair, `RejectedSrtpPackets`, and, on `Transceivers[0].Stream`, `NacksReceived` and `RetransmittedPackets`. The call reads the connection's events itself; do not call `ReadEventAsync`, `CreateOfferAsync`, or `SetRemoteOfferAsync` on it, and do not dispose it. The call disposes it when it ends.
 
 ### Statistics
 
@@ -214,8 +222,8 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `Dtls` | `Func<DtlsRole, ISecureHandshake>` | required | Creates the DTLS-SRTP handshake for a call in the role the SDP gives it. `BouncyCastleDtlsSrtpHandshake.ForCalls()` is the implementation the defaults use. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry is asked from the call's own socket and gives a server-reflexive candidate when its mapped address differs from the host candidate's; the first `turn:` entry that allocates gives a relay candidate. |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` hides the host candidate. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry is asked from the call's own socket and gives a server-reflexive candidate when its mapped address differs from the host candidate's; `turn:` and `turns:` entries give relay candidates, the first that allocates over each transport to the server (UDP, TCP, TLS), ranked in that order. URLs follow RFC 7064 and RFC 7065; see [URL Forms](/guides/turn-and-relay#url-forms). |
+| `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` gathers and pairs only relay candidates: the host candidate is hidden and direct checks are never answered. |
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a fresh self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |

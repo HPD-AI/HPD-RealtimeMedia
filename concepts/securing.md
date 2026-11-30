@@ -27,7 +27,7 @@ A call uses DTLS-SRTP (RFC 5763, RFC 5764). Each side puts the SHA-256 fingerpri
                                           SRTP and SRTCP packets
 ```
 
-The fingerprint is what ties the encrypted media to the signaling. Peer certificates are not chain-validated; the fingerprint check is the identity check. The call runs the handshake through `DtlsSrtpKeying`, whose `ExpectedPeerIdentity` is required, so no call skips the check.
+The fingerprint is what ties the encrypted media to the signaling. Peer certificates are not chain-validated; the fingerprint check is the identity check. The call's [`WebRtcPeerConnection`](/reference/peer-connection) runs the handshake and always checks the peer's certificate against the `a=fingerprint` of its description before it derives keys, so no call skips the check.
 
 ### The Certificate
 

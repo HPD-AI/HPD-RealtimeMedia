@@ -16,9 +16,11 @@ RTP carries the media and RTCP the reports, protected by SRTP and SRTCP.
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs RTP and RTCP for one audio stream in each direction. Inside it, an
-[`RtpAudioSession`](/guides/rtp-audio-session) owns the path: one receive loop reads every
-datagram, and one send loop writes every packet. A pacer spaces outbound packets, and an optional
+`WebRtcAudioCall` runs RTP and RTCP for one audio stream in each direction. Inside it, a
+[`WebRtcPeerConnection`](/reference/peer-connection) owns the ICE path: one receive loop reads every
+datagram, unprotects SRTP and SRTCP with the sender's context, and hands the call's packets to its
+stream. An [`RtpAudioSession`](/guides/rtp-audio-session) reads that stream, and one send loop
+writes every packet. A pacer spaces outbound packets, and an optional
 jitter buffer with its playout loop smooths inbound ones. RTP and RTCP share the path (`a=rtcp-mux`,
 RFC 5761); a received datagram whose payload type byte falls in 64 to 95 is RTCP, anything else is
 RTP.

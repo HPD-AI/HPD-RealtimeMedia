@@ -44,6 +44,8 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **ICE restart**: Starting ICE again with new credentials to find a new path for a running call, for example after a network change. HPD restarts when a later offer carries a new `a=ice-ufrag`, keeps audio on the old path until the new one is selected, and keeps its DTLS keys. HPD cannot start a restart itself. See [Restart And Recovery](/guides/restart-and-recovery).
 
+**ICE-lite**: A reduced ICE agent that only answers checks and never sends its own, announced with `a=ice-lite` in its description (RFC 8445 section 2.5). Facing an ICE-lite peer, a call is controlling whatever its offer/answer role and selects a pair from its own checks. See [Connecting](/concepts/connecting#roles-and-nomination).
+
 **Jitter buffer**: A buffer that holds received packets briefly and releases them in order on a steady clock, so variable network delay and reordering do not reach playout. A call has one only when `JitterBuffer` is set on its options; it is off by default. See [Call Quality](/guides/call-quality#smooth-playout).
 
 **L16**: Uncompressed 16-bit linear PCM over RTP, in network byte order (RFC 3551). `RtpAudioCodec.L16` adds it to a call or session; it is not in the defaults. See [Codecs](/guides/codecs#l16).
@@ -68,7 +70,7 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **Peer-reflexive candidate**: A remote candidate learned from the source address of an incoming connectivity check rather than from signaling. HPD often reaches a browser this way, since Chrome hides its host address behind mDNS.
 
-**Relay candidate**: A candidate on a TURN server, through which traffic is relayed. A call gathers one when `IceServers` has a `turn:` entry that allocates; with `IceGatheringPolicy.RelayOnly` it is the only candidate. See [TURN And Relay](/guides/turn-and-relay).
+**Relay candidate**: A candidate on a TURN server, through which traffic is relayed. A call gathers one for each transport to the TURN server, UDP, TCP, and TLS, on which a `turn:` or `turns:` entry in `IceServers` allocates; with `IceGatheringPolicy.RelayOnly` relay candidates are the only candidates. See [TURN And Relay](/guides/turn-and-relay).
 
 **Renegotiation**: A new offer and answer for a call that is already running. A later offer goes to `RenegotiateAsync`, which applies most changes, restarts ICE on new credentials, and refuses a change of the sending codec with `renegotiation_rejected`. See [Signaling](/concepts/signaling#renegotiation-and-ice-restart).
 
@@ -96,7 +98,7 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **Trickle**: Sending candidates after the description, as they are gathered (RFC 8838). HPD accepts trickled remote candidates through `AddRemoteCandidateAsync` or `PATCH /offer`, but never trickles its own: its descriptions already carry every local candidate.
 
-**TURN**: Traversal Using Relays around NAT (RFC 8656), a server that relays traffic when the peers cannot reach each other directly. HPD's TURN client uses long-term credentials over UDP; `turns:` and TURN over TCP or TLS are not supported. See [TURN And Relay](/guides/turn-and-relay).
+**TURN**: Traversal Using Relays around NAT (RFC 8656), a server that relays traffic when the peers cannot reach each other directly. HPD's TURN client uses long-term credentials and reaches the TURN server over UDP (`turn:`), TCP (`turn:host?transport=tcp`), or TLS (`turns:`); the relay talks UDP to peers. See [TURN And Relay](/guides/turn-and-relay).
 
 **TwiML**: Twilio's XML for telling a call what to do. `TwilioCarrier` answers a webhook with TwiML that connects the call to a media stream, or rejects it. See [TwilioCarrier](/reference/twilio-carrier#connect-and-reject).
 

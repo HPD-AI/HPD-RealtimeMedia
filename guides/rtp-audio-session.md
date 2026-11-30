@@ -1,21 +1,22 @@
 # RTP Audio Session
 
-This guide runs RTP, RTCP, and the codecs over a datagram path you supply, by starting an `RtpAudioSession` yourself, with plain RTP or with DTLS-SRTP keying. It is for engineers who need a layer below `WebRtcAudioCall`: their own ICE or transport, their own keying, or control over a step the call fixes.
+This guide runs RTP, RTCP, and the codecs over a datagram path you supply, by starting an `RtpAudioSession` yourself: with plain RTP, with SDES keys, or on a stream of a `WebRtcPeerConnection`, which applies DTLS-SRTP for it. It is for engineers who need a layer below `WebRtcAudioCall`: their own transport, their own keying, several audio streams on one connection, or control over a step the call fixes.
 
 ## When To Use This
 
 An `RtpAudioSession` carries one audio stream over one `IDatagramPath`. It does not negotiate and does not find a path; it takes a negotiated media map and a connected path, gets packet protection from an `IRtpKeying`, and turns RTP into `InboundAudio` and `OutboundAudio`. Every RTP call kind runs on one, and `WebRtcAudioCall` composes it with the WebRTC layers like this:
 
 ```text:no-line-numbers
-WebRtcSessionState + WebRtcSessionDescriptionBuilder   offer and answer
-        |  WebRtcMediaGeneration
+WebRtcPeerConnection                         offer/answer, ICE, DTLS,
+  AddTransceiver -> WebRtcTransceiver        SRTP per SSRC, routing
+        |  Negotiation (local and remote m-line)
         v
-RtpAudioMediaMap.TryCreate                            negotiated audio
-        |
-FullIceDatagramPathFactory.ConnectAsync               ICE -> IDatagramPath
+RtpAudioMediaMap.TryCreate                   negotiated audio
         |
         v
-RtpAudioSession.StartAsync + DtlsSrtpKeying           DTLS, SRTP, RTP, RTCP
+RtpAudioSession.StartAsync                   RTP, RTCP, codecs
+  Path = transceiver.Stream                  plaintext stream path
+  Keying = RtpKeying.ProtectedByPath
         |
         +--> InboundAudio, OutboundAudio, counters, RTCP figures
 ```
@@ -23,8 +24,9 @@ RtpAudioSession.StartAsync + DtlsSrtpKeying           DTLS, SRTP, RTP, RTCP
 Start a session yourself when:
 
 - You have your own `IDatagramPath`: another ICE implementation, a TURN path you allocated, a plain UDP socket pair, or a test transport.
+- You run several audio streams on one [`WebRtcPeerConnection`](/reference/peer-connection): one session per transceiver.
 - You need plain RTP, with no protection, on a network where you control both ends. `RtpKeying.None` does that.
-- You bring your own keying or DTLS. `Keying` takes any `IRtpKeying`, and `DtlsSrtpKeying.Handshake` takes any `ISecureHandshake`.
+- You bring your own keying. `Keying` takes any `IRtpKeying`.
 - You want something the call fixes: the send payload type, the local SSRC, or the ICE timeouts on the factory.
 
 A running call already exposes its session as `Session` on `RtpAudioCall`, so read that instead when you only need the session's properties. [SDP Negotiation](/guides/sdp-negotiation) and [ICE Agent](/guides/ice-agent) cover the layers above the session.
@@ -37,9 +39,9 @@ A running call already exposes its session as `Session` on `RtpAudioCall`, so re
 | --- | --- | --- | --- |
 | `RtpKeying.None` | `IRtpKeying` | Plain RTP and RTCP, unprotected | Trusted networks, tests, and peers that speak plain RTP. |
 | `RtpKeying.Sdes(material)` | `IRtpKeying` | SRTP and SRTCP with keys exchanged in signaling (SDES, RFC 4568); no handshake | SIP peers that send `a=crypto`. See [SRTP With SDES](/guides/srtp-sdes). |
-| `DtlsSrtpKeying` | class, `HPD.Audio.WebRTC` | SRTP and SRTCP, keyed by a DTLS handshake on the path (RFC 5764) | WebRTC peers, and anything that negotiates `a=fingerprint` and `a=setup`. |
+| `RtpKeying.ProtectedByPath` | `IRtpKeying` | Plaintext at the session; the path's owner applies SRTP and SRTCP and delivers only packets that authenticated | A stream of a `WebRtcPeerConnection`, which keys SRTP from its DTLS handshake (RFC 5764). `Path` must be an `IRtpStreamPath` and `RtcpPath` null. |
 
-`IRtpKeying` has one method, `EstablishAsync(IDatagramPath keyingPath, CancellationToken)`, which returns the `IPacketProtectorFactory` the session protects packets with. `keyingPath` carries only DTLS-class datagrams (RFC 7983); keying that does not handshake ignores it.
+`IRtpKeying` has one method, `EstablishAsync(IDatagramPath keyingPath, CancellationToken)`, which returns the `IPacketProtectorFactory` the session protects packets with. `keyingPath` carries only DTLS-class datagrams (RFC 7983), so a keying of your own can run a handshake on it; keying that does not handshake ignores it.
 
 ## Run Plain RTP
 
@@ -101,92 +103,64 @@ Console.WriteLine($"b received {b.ReceivedRtpPackets} RTP packets");
 
 `SdpAudioNegotiation` and `RtpAudioMediaMap.TryCreate` are in [SDP Negotiation](/guides/sdp-negotiation). Plain RTP has no handshake, so `StartAsync` returns at once.
 
-## Key With DTLS-SRTP
+## Run On A Peer Connection Stream
 
-For a WebRTC peer, the keying is a `DtlsSrtpKeying`. It runs the handshake on the session's keying view of the path, checks the peer's certificate against the fingerprint from the remote description, and derives the SRTP keys. This is the session `WebRtcAudioCall` starts once ICE connects:
+For WebRTC, the session runs on a transceiver's stream. The [`WebRtcPeerConnection`](/reference/peer-connection) negotiates, connects ICE, runs the DTLS handshake, checks the peer's fingerprint, and protects every packet with the SSRC's SRTP context; the stream carries this transceiver's RTP and RTCP in plaintext. The session needs `RtpKeying.ProtectedByPath`, the transceiver's SSRC, and a media map built from the transceiver's negotiation. Its RTCP CNAME comes from the stream (`IRtpStreamPath.CanonicalName`), so RTCP SDES matches the description's `a=ssrc` lines. This is the session `WebRtcAudioCall` starts once its connection is keyed:
 
 ```csharp
-using System.Security.Cryptography.X509Certificates;
 using HPD.Audio.Codecs;
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
-using HPD.Media.Dtls.BouncyCastle;
-using HPD.Media.Srtp;
-using HPD.Media.Transport;
 using HPD.Media.WebRTC;
 
-public static class SecureSessionStart
+public static class StreamSessionStart
 {
-    public static ValueTask<RtpAudioSession> StartAsync(
-        IDatagramPath path,
-        WebRtcMediaGeneration generation,
-        RtpAudioMediaMap map,
-        X509Certificate2 certificate,
+    // Starts the media session of one negotiated transceiver once DTLS has keyed the connection.
+    public static async Task<RtpAudioSession> StartAsync(
+        WebRtcPeerConnection connection,
+        WebRtcTransceiver transceiver,
         IAudioCodecFactory codecs,
         CancellationToken cancellationToken = default)
     {
-        DtlsRole role = DtlsRoles.Resolve(generation);
-        return RtpAudioSession.StartAsync(new RtpAudioSessionOptions
+        await connection.WaitForConnectedAsync(cancellationToken);
+
+        WebRtcTransceiverNegotiation negotiated = transceiver.Negotiation
+            ?? throw new InvalidOperationException("No exchange has covered the transceiver.");
+
+        // RFC 3264 section 6.1: receive with the local m-line, send with the remote one.
+        if (RtpAudioMediaMap.TryCreate(
+                negotiated.LocalSection,
+                negotiated.RemoteSection,
+                negotiated.LocalRole == WebRtcNegotiationRole.Answerer ? RtpAudioNegotiationRole.Answerer : RtpAudioNegotiationRole.Offerer,
+                negotiated.Direction,
+                transceiver.Mid,
+                negotiated.Generation,
+                previous: null,
+                out RtpAudioMediaMap? map) != RtpAudioMediaMapStatus.Success)
         {
-            Path = path,
-            Keying = new DtlsSrtpKeying
-            {
-                Handshake = BouncyCastleDtlsSrtpHandshake.ForCalls()(role),
-                Certificate = new LocalCertificate { Certificate = certificate },
-                Options = new SecureHandshakeOptions
-                {
-                    PreferredLocalRole = role,
-                    SrtpProfiles = new[] { SrtpProtectionProfile.AeadAes128Gcm, SrtpProtectionProfile.Aes128CmHmacSha1_80 }
-                },
-                ExpectedPeerIdentity = generation.RemoteDescription.MediaDescriptions.Span[0].ExpectedPeerIdentity!.Value
-            },
-            MediaMap = map,
+            throw new InvalidOperationException("The negotiated audio has no usable codec.");
+        }
+
+        return await RtpAudioSession.StartAsync(new RtpAudioSessionOptions
+        {
+            Path = transceiver.Stream,
+            Keying = RtpKeying.ProtectedByPath,
+            LocalSsrc = transceiver.LocalSsrc,          // the SSRC in a=ssrc and the stream's SRTP context
+            MediaMap = map!,
             Codecs = codecs
         }, cancellationToken);
     }
 }
 ```
 
-The DTLS role follows `a=setup` in the two descriptions, as [Securing](/concepts/securing) explains:
-
-```csharp
-using HPD.Media.Transport;
-using HPD.Media.WebRTC;
-
-public static class DtlsRoles
-{
-    // a=setup:active is the DTLS client, passive the server; an offerer's actpass follows the answer.
-    public static DtlsRole Resolve(WebRtcMediaGeneration generation)
-    {
-        WebRtcDtlsSetup local = generation.LocalDescription.MediaDescriptions.Span[0].Setup;
-        WebRtcDtlsSetup remote = generation.RemoteDescription.MediaDescriptions.Span[0].Setup;
-        return local switch
-        {
-            WebRtcDtlsSetup.Active => DtlsRole.Client,
-            WebRtcDtlsSetup.Passive => DtlsRole.Server,
-            _ => remote == WebRtcDtlsSetup.Passive ? DtlsRole.Client : DtlsRole.Server
-        };
-    }
-}
-```
+With `ProtectedByPath` the session runs no handshake and treats every packet it receives as authenticated, because the stream delivers only packets that passed SRTP. When the stream carries the `ssrc-audio-level` extension, the session measures the level of each frame before encoding it and hands it to the stream with the packet; see [Header Extensions](/reference/peer-connection#header-extensions). [Peer Connection](/reference/peer-connection#create-a-connection) shows how to create the connection and negotiate the transceiver.
 
 `Codecs` must create a decoder and an encoder for whichever codec was negotiated. To support every codec your description offered, pass `RtpAudioCodec.Combine(codecs)`, one factory over the list; `RtpAudioCodec.Combine(RealtimeMediaDefaults.Codecs)` gives the same codecs as the defaults. `Combine` skips a codec whose `IsAvailable` returns false, so the defaults' Opus loads libopus when the session first creates a codec.
-
-| `DtlsSrtpKeying` member | Type | Default | Effect |
-| --- | --- | --- | --- |
-| `Handshake` | `ISecureHandshake` | required | The DTLS-SRTP handshake provider. |
-| `Certificate` | `LocalCertificate` | required | The local certificate; its fingerprint is in the local description. |
-| `Options` | `SecureHandshakeOptions` | required | `PreferredLocalRole` (the DTLS role) and `SrtpProfiles`. |
-| `ExpectedPeerIdentity` | `ExpectedPeerIdentity` | required | The fingerprint from the remote description that the peer's certificate must match. The check always runs. |
-| `Verifier` | `IPeerIdentityVerifier` | `CertificateFingerprintPeerIdentityVerifier` | Matches the peer's certificate to `ExpectedPeerIdentity`. |
-| `KeySchedule` | `ISrtpKeySchedule` | `WebRtcSrtpKeySchedule` | Derives the SRTP keys from the handshake. |
-| `Result` | `SecureHandshakeResult?` | null | The completed handshake, once it has completed. |
 
 ### What StartAsync Returns
 
 `StartAsync` starts reading the path at once, so the peer's ICE checks keep being answered and media that arrives early is kept, then runs the keying. It returns the running session once the keying has produced packet protection. It never returns null.
 
-When the keying fails, the session disposes itself and `StartAsync` throws what the keying threw; the path is not disposed. `DtlsSrtpKeying` throws `AudioCallException` with `DtlsFailed` when the handshake fails, the peer's certificate does not match `ExpectedPeerIdentity`, or the SRTP keys cannot be derived. `StartAsync` also throws `ArgumentNullException` when `Path`, `Keying`, `MediaMap`, or `Codecs` is null, `ArgumentOutOfRangeException` when `InboundFrameCapacity`, `RtcpInterval`, or `Pacing.MaxQueuedDuration` is not positive, or `JitterBuffer`, `Latching`, `Inactivity`, `Dtmf`, or `SendPacketTime` is out of range, `ArgumentException` when `RtcpPath` is the same object as `Path` or latching is on without `ILatchingDatagramPath` paths, and `OperationCanceledException` when the token is canceled.
+When the keying fails, the session disposes itself and `StartAsync` throws what the keying threw; the path is not disposed. `RtpKeying.None` and `RtpKeying.ProtectedByPath` run no handshake; on a peer connection, DTLS failures surface on the connection (`WebRtcPeerConnectionFailure.DtlsFailed`) before you start the session. `StartAsync` also throws `ArgumentNullException` when `Path`, `Keying`, `MediaMap`, or `Codecs` is null, `ArgumentOutOfRangeException` when `InboundFrameCapacity`, `RtcpInterval`, or `Pacing.MaxQueuedDuration` is not positive, or `JitterBuffer`, `Latching`, `Inactivity`, `Dtmf`, or `SendPacketTime` is out of range, `ArgumentException` when `RtcpPath` is the same object as `Path`, latching is on without `ILatchingDatagramPath` paths, or `Keying` is `RtpKeying.ProtectedByPath` with a `Path` that is not an `IRtpStreamPath` or with an `RtcpPath`, and `OperationCanceledException` when the token is canceled.
 
 ## Use The Session
 
@@ -194,7 +168,6 @@ When the keying fails, the session disposes itself and `StartAsync` throws what 
 
 ```csharp
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
 
 public static class SessionAudio
 {
@@ -215,11 +188,6 @@ public static class SessionAudio
             $"rtt {session.RoundTripTime?.TotalMilliseconds.ToString() ?? "-"} ms; " +
             $"peer saw {session.RemoteReceptionReport?.CumulativePacketsLost.ToString() ?? "-"} lost; " +
             $"path {session.Path.State} to {session.Path.RemoteEndPoint}");
-
-        if ((session.Keying as DtlsSrtpKeying)?.Result is { } handshake)
-        {
-            Console.WriteLine($"srtp {handshake.NegotiatedSrtpProfile}, dtls {handshake.LocalRole}");
-        }
     }
 }
 ```
@@ -237,11 +205,11 @@ public static class SessionAudio
 | `JitterBufferStatistics` | The jitter buffer's delay and counters, or null without `JitterBuffer`. Counters start afresh when the remote stream's RTP clock rate changes. |
 | `ReceivedRtcpPackets`, `RejectedRtcpPackets`, `SentRtcpPackets` | RTCP packets accepted, failed protection or parsing, and sent. |
 | `RoundTripTime`, `RemoteReceptionReport` | From the peer's reports about the local stream; null until one arrives, which needs the session to have sent RTP. |
-| `Keying` | The `IRtpKeying` the session was started with. With DTLS, cast it to `DtlsSrtpKeying`: its `Result` is the `SecureHandshakeResult`, whose `NegotiatedSrtpProfile` and `LocalRole` say what the handshake negotiated. |
+| `Keying` | The `IRtpKeying` the session was started with, or the latest one after `UpdateKeyingAsync`. On a peer connection stream it is `RtpKeying.ProtectedByPath`; the DTLS result is on the connection. |
 | `Path`, `RtcpPath` | The path the session reads and sends on now, and the separate RTCP path or null. |
 | `MediaMap` | The media map in force. |
 
-From a call handler, the same keying is one cast away: `((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result`.
+From a call handler, what DTLS negotiated is on the call's connection: `(call as WebRtcAudioCall)?.PeerConnection.Handshake` gives `NegotiatedSrtpProfile` and `LocalRole`.
 
 Inbound packets are unprotected once per remote SSRC and then classified by payload type (`MediaMap.Classify`): audio goes to a decoder chosen by codec, RFC 4733 telephone events to `TelephoneEventReceived`, RFC 3389 comfort noise to a noise generator, and anything else is counted in `UnknownPayloadPackets` and dropped. A payload type switch on the same SSRC swaps decoders without restarting the stream; one remote SSRC plays at a time, and a new SSRC restarts the inbound stream. Outbound frames must match `OutboundAudio.PreferredFormat`; [RTP And RTCP](/guides/rtp-and-rtcp) covers the reports the session sends every `RtcpInterval`, and [Realtime Networking](/concepts/realtime-networking) the figures they produce.
 
@@ -396,7 +364,7 @@ Mid-call, `UpdateRemote(rtp, rtcp)` applies a new signaled remote, as a re-INVIT
 
 ## Move To A New Path
 
-`ReplacePathAsync` moves the session to another path without new keying: the DTLS association and SRTP keys carry on (RFC 8445 section 2.4). It runs your function to produce the new path, keeps reading the old one meanwhile, then switches and disposes the old path. It returns `false`, still on the old path, when your function throws.
+`ReplacePathAsync` moves the session to another path without new keying: the SRTP keys carry on (RFC 8445 section 2.4). A session on a peer connection stream never needs it: the connection restarts ICE itself and the stream stays the same (see [ICE Restart](/reference/peer-connection#ice-restart)). Use it for a path you own. It runs your function to produce the new path, keeps reading the old one meanwhile, then switches and disposes the old path. It returns `false`, still on the old path, when your function throws.
 
 To answer a peer's ICE restart, run the ICE factory's `RestartAsync` inside it. Your answer needs the rotated local credentials, which exist once `RestartAsync` has begun:
 
@@ -491,11 +459,12 @@ public static class SessionShutdown
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `Path` | `IDatagramPath` | required | The selected path. The session is its only reader from start to dispose. |
-| `Keying` | `IRtpKeying` | required | How the session gets its packet protection: `RtpKeying.None` or a `DtlsSrtpKeying`. |
+| `Keying` | `IRtpKeying` | required | How the session gets its packet protection: `RtpKeying.None`, `RtpKeying.Sdes(material)`, `RtpKeying.ProtectedByPath` for a peer connection stream, or a keying of your own. |
 | `MediaMap` | `RtpAudioMediaMap` | required | The negotiated audio of the current media generation. |
 | `Codecs` | `IAudioCodecFactory` | required | Creates decoders and encoders for negotiated formats; `RtpAudioCodec.Combine(codecs)` makes one from a codec list. |
 | `SendPayloadType` | `byte?` | null | The payload type to send, in `MediaMap.SendFormats` numbering; null sends `MediaMap.PrimarySendPayloadType`. |
-| `LocalSsrc` | `uint?` | null | The local RTP SSRC; null picks a random one. |
+| `LocalSsrc` | `uint?` | null | The local RTP SSRC; null picks a random one. On a peer connection stream, pass `transceiver.LocalSsrc`. |
+| `CanonicalName` | `string?` | null | The RTCP CNAME sent in SDES (RFC 3550 section 6.5.1): 1 to 255 bytes of UTF-8, with no whitespace or control characters; `StartAsync` throws `ArgumentException` for `options.CanonicalName` otherwise. Null uses the path's `IRtpStreamPath.CanonicalName` (a peer connection stream's CNAME of `a=ssrc`), else a random one per session (RFC 7022). Set it when other signaling names the source. |
 | `InboundFrameCapacity` | `int` | 50 | Frames `InboundAudio` buffers before dropping. |
 | `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded frames directly on the session's media loop: the receive loop, or the playout loop with `JitterBuffer`. `InboundAudio` is then null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
 | `EarlyMediaCapacity` | `int` | 64 | RTP and RTCP datagrams kept and replayed when they arrive before keying completes. |
@@ -526,7 +495,11 @@ The session must be the only reader of `Path`. An ICE path answers connectivity 
 
 ### Expecting Null From StartAsync
 
-A failed keying throws; it does not return null. Catch `AudioCallException` around `StartAsync` to handle `DtlsFailed`, and dispose the path yourself.
+A failed keying throws; it does not return null. Catch the keying's exception around `StartAsync`, and dispose the path yourself.
+
+### A Stream Session With Its Own SSRC
+
+On a peer connection stream, the SSRC the session sends with must be `transceiver.LocalSsrc`: the description announces it in `a=ssrc`, and the stream protects RTP with that SSRC's SRTP context. A session left with a random `LocalSsrc` sends packets the peer cannot match to the m-line.
 
 ### No Path State From The Session
 

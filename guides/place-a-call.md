@@ -247,7 +247,7 @@ Open the page in Chrome on the same machine, wear headphones, and click **Answer
 
 On the answering side, `WebRtcAudioCall.AnswerAsync(offerSdp, options)` answers the offer and starts connecting at once; send `LocalDescription` back. Later candidates from the peer go to `AddRemoteCandidateAsync(candidate, sdpMid)`, and later offers to `RenegotiateAsync`. [Signaling](/concepts/signaling#bring-your-own-signaling) has the basic sample. Two details matter in practice:
 
-- `AddRemoteCandidateAsync` treats an empty candidate as the end-of-candidates marker: once every candidate pair has failed, the call fails with `ice_failed` at once. It throws `ArgumentException` for a candidate it cannot parse, such as Chrome's mDNS `.local` names. Catch it and go on, as the endpoint does.
+- `AddRemoteCandidateAsync` treats an empty candidate as the end-of-candidates marker: once every candidate pair has failed, the call fails with `ice_failed` at once. A candidate the call cannot use, such as Chrome's mDNS `.local` names, a `tcp` candidate, or a line that does not parse, is ignored rather than thrown.
 - `ReadStateChangesAsync` can be read by any number of readers at once. Each reader starts with the current state, sees every later change, and ends after `Closed`.
 
 ```csharp
@@ -268,14 +268,8 @@ public static class Answering
     // Your transport delivered a trickled candidate.
     public static async Task AddCandidateAsync(WebRtcAudioCall call, string candidate, string? sdpMid)
     {
-        try
-        {
-            await call.AddRemoteCandidateAsync(candidate, sdpMid);
-        }
-        catch (ArgumentException)
-        {
-            // A candidate the call cannot parse, such as an mDNS .local name: skip it.
-        }
+        // A candidate the call cannot use, such as an mDNS .local name, is ignored.
+        await call.AddRemoteCandidateAsync(candidate, sdpMid);
     }
 
     // Prints each state until the call closes.

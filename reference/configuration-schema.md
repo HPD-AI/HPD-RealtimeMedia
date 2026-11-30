@@ -217,14 +217,14 @@ Present turns real-time playout on.
 | `Pattern` | text | The route pattern, such as `/offer`; default the `webRtcPattern` of `MapAudioCalls`. |
 | `OpenApi` | text | Whether the signaling operations are published in the OpenAPI document. Default false. |
 | `GatheringTimeout` | text | How long candidate gathering may take before an answer is sent. Default 00:00:05. |
-| `IcePolicy` | text | Which local candidates are gathered: `All`, `HostOnly`, or `RelayOnly`. |
+| `IcePolicy` | text | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly` (only relay candidates, so the host address is never sent). |
 | `IceServers` | list | The STUN and TURN servers. |
 
 ### WebRtc:IceServers:n
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `Url` | text | The server's URI, such as `stun:stun.example.com:3478` or `turn:turn.example.com:3478?transport=udp`. |
+| `Url` | text | The server's URL: `stun:host[:port]`, `turn:host[:port]` with an optional `?transport=udp` or `?transport=tcp`, or `turns:host[:port]` with an optional `?transport=tcp` (RFC 7064, RFC 7065). An IPv6 address goes in brackets. The port defaults to 3478, or 5349 for `turns:`. Any other form is refused with the reason, such as `WebRtc:IceServers:0:Url: 'turn://turn.example.com' has '//' after the scheme, ...`. |
 | `UserName` | text | The TURN user name. |
 | `Credential` | text | The TURN credential. A secret. |
 

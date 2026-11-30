@@ -15,7 +15,7 @@ There are three ways around both: publish a UDP port range and advertise the hos
 | --- | --- | --- |
 | Published port range | A UDP range published to the same port numbers on the host; a published HTTP port | `Ports` set to that range, `AdvertisedAddress` set to the host's reachable address |
 | Host networking | The host's network namespace; inbound UDP on the host's ephemeral range, or on `Ports` | `AdvertisedAddress` set to the host's reachable address |
-| TURN for every call | Outbound UDP to the TURN server; a published HTTP port | `IceServers` with a `turn:` entry, `IcePolicy = IceGatheringPolicy.RelayOnly` |
+| TURN for every call | Outbound UDP to the TURN server, or outbound TCP for `turn:host?transport=tcp` and `turns:`; a published HTTP port | `IceServers` with a `turn:` entry, `IcePolicy = IceGatheringPolicy.RelayOnly` |
 
 ## Read The Settings From Configuration
 
@@ -84,7 +84,7 @@ docker run -p 8080:8080 \
   my-call-server
 ```
 
-The container needs outbound UDP to the TURN server, 3478 unless the URI names another port. The TURN server must be reachable from both the container and the browser, and the browser needs a TURN server in its `iceServers` too. [TURN And Relay](/guides/turn-and-relay) explains why, and covers running coturn.
+The container needs outbound UDP to the TURN server, 3478 unless the URL names another port. With `turn:host?transport=tcp` it needs outbound TCP to that port instead, and with `turns:` outbound TCP to 5349 unless the URL names another port. The TURN server must be reachable from both the container and the browser, and the browser needs a TURN server in its `iceServers` too. [TURN And Relay](/guides/turn-and-relay) explains why, and covers running coturn.
 
 Relay-only also keeps the container's private address out of the SDP: the relay candidate carries `raddr 0.0.0.0 rport 0`, and no host candidate is written.
 
@@ -102,7 +102,7 @@ Chrome on the macOS host calling a server inside Docker Desktop has not been ver
 The same options apply:
 
 - **`hostNetwork: true`** in the pod spec puts the pod on the node's network. Set `WebRtc__AdvertisedAddress` to the node's reachable address, and open the node's ephemeral UDP range, or set `Ports` and open that range. Only one pod per node can then listen on the web port.
-- **TURN for every call** keeps the pod on the cluster network. It needs egress UDP to the TURN server, which a `NetworkPolicy` must allow if one restricts egress. The HTTP port goes through a normal `Service` or ingress.
+- **TURN for every call** keeps the pod on the cluster network. It needs egress UDP to the TURN server, or egress TCP for a relay over TCP or TLS, which a `NetworkPolicy` must allow if one restricts egress. The HTTP port goes through a normal `Service` or ingress.
 
 A UDP `Service` maps fixed ports, so it cannot expose ports the operating system picks. None of these options has been run on Kubernetes by the project; the pod settings above are general Kubernetes behavior.
 
@@ -144,7 +144,7 @@ Without `AdvertisedAddress`, a call bound to the wildcard advertises `127.0.0.1`
 
 ### Relay-Only With No Outbound UDP
 
-If the container cannot send UDP to the TURN server, the call gathers no candidate and the `POST` returns HTTP 500 with `ice_failed`. Check the network policy, the URI, and the credentials.
+If the container cannot send UDP to the TURN server, a `turn:` entry over UDP allocates nothing; with no other relay the call gathers no candidate and the `POST` returns HTTP 500 with `ice_failed`. Check the network policy, the URL, and the credentials, or add `turn:host?transport=tcp` or `turns:host:443` so the relay is reached over TCP.
 
 ## Next
 

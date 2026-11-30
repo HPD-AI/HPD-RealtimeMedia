@@ -126,7 +126,7 @@ The states are `New`, `Connecting`, `Connected`, `Disconnected`, `Failed`, and `
 
 ## The Layers And Their Packages
 
-Each layer is a separate package: `HPD-Audio.Calls` holds the call model and host, `HPD-Audio.WebRTC`, `HPD-Audio.Carriers`, and `HPD-Audio.Sip` the call kinds, and `HPD-RealtimeMedia` brings them all with DTLS and Opus wired in. `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMedia.AspNetCore` add hosting. To bring your own datagram path or keying, use `RtpAudioSession`, which `Session` on an `RtpAudioCall` exposes ([RTP Audio Session](/guides/rtp-audio-session)). The [package map](/reference/) shows the whole graph.
+Each layer is a separate package: `HPD-Audio.Calls` holds the call model and host, `HPD-Audio.WebRTC`, `HPD-Audio.Carriers`, and `HPD-Audio.Sip` the call kinds, and `HPD-RealtimeMedia` brings them all with DTLS and Opus wired in. `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMedia.AspNetCore` add hosting. To bring your own datagram path or keying, use `RtpAudioSession`, which `Session` on an `RtpAudioCall` exposes ([RTP Audio Session](/guides/rtp-audio-session)). A WebRTC call runs on a `WebRtcPeerConnection` in `HPD-Media.WebRTC`, which you can also drive yourself for several audio streams on one connection ([Peer Connection](/reference/peer-connection)). The [package map](/reference/) shows the whole graph.
 
 ## Where To Learn More
 

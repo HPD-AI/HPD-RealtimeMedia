@@ -13,12 +13,12 @@ Read this before you deploy, or when a call that works on your machine fails els
 | Server with a public IP on its interface | `AdvertisedAddress` or `BindAddress` set to the public IP | None |
 | Cloud VM with a private and a public address | `AdvertisedAddress` set to the public IP | None |
 | Server behind a home router | STUN or TURN in `IceServers`; or a forwarded `Ports` range with `AdvertisedAddress` | STUN or TURN |
-| Strict or symmetric NAT, UDP blocked | TURN in `IceServers`, optionally `IcePolicy = IceGatheringPolicy.RelayOnly` | TURN; over TCP or TLS where UDP is blocked |
+| Strict or symmetric NAT, UDP blocked | TURN in `IceServers`, optionally `IcePolicy = IceGatheringPolicy.RelayOnly`; `turn:host?transport=tcp` or `turns:` where the server's UDP is blocked | TURN; over TCP or TLS where UDP is blocked |
 | Server in a container | `Ports` published with `AdvertisedAddress`, `AdvertisedAddress` on the host network, or TURN | None, or STUN with TURN |
 | Caller on a mobile or VPN network | What the server's own network needs | STUN; TURN if the network blocks UDP |
 
 ::: info What each `IceServers` entry gives the server
-`WebRtcAudioCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` entry adds a relay candidate. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
+`WebRtcAudioCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` or `turns:` entry adds a relay candidate, at most one per transport to the TURN server: UDP, TCP, or TLS. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
 :::
 
 All the samples below use these namespaces:
@@ -162,7 +162,7 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 
 Every relay candidate is written with `raddr 0.0.0.0 rport 0`, so it does not reveal the host behind it. With relay-only, the SDP also leaves out the host candidate and carries the relay candidate alone. The call answers nothing that arrives directly. The tests verify that a relay-only call connects through a TURN server and that its SDP has no `typ host` candidate.
 
-The browser needs a TURN server in `iceServers`, for the same permission reason as above. The server's TURN client speaks UDP only. If the browser's network blocks UDP, give the browser a TURN server it reaches over TCP or TLS; the relay then reaches the server over UDP. Chrome in relay mode against a TURN server has not been verified.
+The browser needs a TURN server in `iceServers`, for the same permission reason as above. The server reaches its TURN server over UDP, TCP (`turn:host?transport=tcp`), or TLS (`turns:`); see [TURN Over TCP And TLS](/guides/turn-and-relay#turn-over-tcp-and-tls). If the browser's network blocks UDP, give the browser a TURN server it reaches over TCP or TLS too. Whichever transport each side uses to its TURN server, the relays talk UDP to each other. Chrome in relay mode against a TURN server has not been verified.
 
 ## Server In A Container
 
@@ -174,11 +174,11 @@ Docker Desktop on macOS puts NAT between the host and its containers. The relay 
 
 The server's settings follow from its own network, from the sections above. When the server is publicly reachable, a caller behind a carrier NAT needs nothing more: its checks reach the server, and HPD learns its address from them.
 
-Give the browser a STUN server so it signals a usable address, and a TURN server if the VPN or network blocks UDP. A caller who changes networks mid-call drops the path; the client's reconnect policy restarts ICE on the same call. ICE restart over a relay has not been verified.
+Give the browser a STUN server so it signals a usable address, and a TURN server if the VPN or network blocks UDP. A caller who changes networks mid-call drops the path; the client's reconnect policy restarts ICE on the same call. ICE restart through a relay over TCP is verified in the tests, not in Chrome.
 
 ## Which Ports Does A Call Use
 
-Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port per call. With `Ports = new UdpPortRange(first, last)`, the call binds the first free port in that range instead, and a call that finds every port in use fails at creation with `IceFailed`, naming the range. ICE checks, STUN requests, DTLS, RTP, RTCP, and TURN traffic all use that one socket. Open inbound UDP on your OS's ephemeral range or on `Ports`, or use TURN. See [Firewalls And Ports](/guides/firewalls-and-ports).
+Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port per call. With `Ports = new UdpPortRange(first, last)`, the call binds the first free port in that range instead, and a call that finds every port in use fails at creation with `IceFailed`, naming the range. ICE checks, STUN requests, DTLS, RTP, RTCP, and TURN traffic over UDP all use that one socket. A relay over TCP or TLS has its own outbound TCP connection. Open inbound UDP on your OS's ephemeral range or on `Ports`, or use TURN. See [Firewalls And Ports](/guides/firewalls-and-ports).
 
 ## Options
 
@@ -187,11 +187,11 @@ Each call binds one UDP socket to `BindAddress`. By default the operating system
 | `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to. |
 | `Ports` | `UdpPortRange?` | `null` | The UDP ports a call may bind; the first free one is used. Null lets the operating system pick an ephemeral port. |
 | `AdvertisedAddress` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate. The first `turn:` entry that allocates gives the relay candidate; one relay per call. |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` hides the host candidate. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate. `turn:` and `turns:` entries give relay candidates: the first relay that allocates over each transport to the server, UDP, TCP, and TLS, ranked in that order. |
+| `IcePolicy` | `IceGatheringPolicy` | `All` | `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` gathers and pairs only relay candidates, so the host candidate is hidden and direct checks are never answered. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering may take before the description is written without the rest. |
 
-`IceServerOptions` takes `Uri`, `Username`, `Credential`, and optionally `Realm` and `Nonce`. A STUN entry needs only `Uri`, written as `stun:host:port`, with the port defaulting to 3478; `stuns:` entries are skipped. A STUN server that does not answer within 3 seconds adds nothing. TURN uses long-term credentials over UDP and relays media as ChannelData. Write the URI as `turn:host:port`; the port defaults to 3478. `turns:` URIs and TURN over TCP or TLS are not supported, and a TURN entry without a username and credential allocates nothing.
+`IceServerOptions` takes `Uri`, `Username`, `Credential`, and optionally `Realm`, `Nonce`, and `Tls`. The URL follows RFC 7064 and RFC 7065: `stun:host[:port]`, `turn:host[:port]` with an optional `?transport=udp` or `?transport=tcp`, or `turns:host[:port]` with an optional `?transport=tcp`, with an IPv6 address in brackets. The port defaults to 3478, or 5349 for `turns:`. Any other form, such as `turn://host`, is refused when the options are validated, with the reason; see [URL Forms](/guides/turn-and-relay#url-forms). A STUN entry needs only `Uri`; `stuns:` entries are skipped. A STUN server that does not answer within 3 seconds adds nothing. TURN uses long-term credentials over UDP, TCP, or TLS to the server and relays media as ChannelData; the relayed transport is UDP. A TURN entry without a username and credential allocates nothing.
 
 ## Pitfalls
 
@@ -205,11 +205,11 @@ Chrome hides its host address behind a `.local` name. HPD does not resolve it, a
 
 ### Relay-Only Without A Working TURN Server
 
-With `RelayOnly` and no TURN server that allocates, the call gathers no candidate and fails at creation with `IceFailed`. Check the URI, the credentials, and that the server reaches the TURN server over UDP.
+With `RelayOnly` and no TURN server that allocates, the call gathers no candidate and fails at creation with `IceFailed`. Check the URL, the credentials, and that the server reaches the TURN server over the URL's transport.
 
 ### UDP Blocked Entirely On The Server
 
-The server's TURN client uses UDP only, and TURN over TCP or TLS is not available. A server with no outbound UDP at all cannot make calls.
+A server with no outbound UDP connects only through a relay it reaches over TCP or TLS. Add `turn:host?transport=tcp` or `turns:host:443` to `IceServers`; the TURN server still needs UDP to the browser's candidates or its relay. See [Firewalls And Ports](/guides/firewalls-and-ports#outbound-udp-blocked).
 
 ## Next
 

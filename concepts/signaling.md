@@ -71,7 +71,7 @@ The candidate's address follows `BindAddress` and `AdvertisedAddress`, as [Netwo
 
 HPD does not trickle its own candidates. They are all in the description it writes, and no later message carries more.
 
-Remote candidates can arrive either way. The ones in the offer apply when the call answers. Later ones go to `AddRemoteCandidateAsync`, which the endpoint calls for each candidate in a `PATCH /offer`. An empty candidate marks the end of the browser's candidates (RFC 8838), as `a=end-of-candidates` does in a description. After it, the call fails with `ice_failed` as soon as every candidate pair has failed, rather than waiting the full 16 seconds. A candidate the call cannot parse throws `ArgumentException`; the endpoint ignores it and applies the rest of the batch. Chrome's mDNS `.local` candidates are not resolved, which [Connecting](/concepts/connecting) covers.
+Remote candidates can arrive either way. The ones in the offer apply when the call answers. Later ones go to `AddRemoteCandidateAsync`, which the endpoint calls for each candidate in a `PATCH /offer`. An empty candidate marks the end of the browser's candidates (RFC 8838), as `a=end-of-candidates` does in a description. After it, the call fails with `ice_failed` as soon as every candidate pair has failed, rather than waiting the full 16 seconds. A candidate the call cannot use, one that does not parse or whose transport is not UDP, is ignored, and the rest of the batch applies (RFC 8839 section 5.1). Chrome's mDNS `.local` candidates are not resolved, which [Connecting](/concepts/connecting) covers.
 
 ### Renegotiation And ICE Restart
 

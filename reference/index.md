@@ -54,7 +54,8 @@ HPD-RealtimeMedia
  |                           Resampling
  +--> HPD-Audio.Sip       (below)
  +--> HPD-Audio.WebRTC
- |     +--> HPD-Media.WebRTC --> Rtcp, Rtp, Sdp, Stun, Transport
+ |     +--> HPD-Media.WebRTC --> Rtcp, Rtcp.Feedback, Rtp, Rtp.Repair,
+ |     |                         Sdp, Stun, Transport
  |     +--> HPD-Media.Srtp ----> Transport, Diagnostics
  |     +--> HPD-Audio.Rtp ------> Srtp
  |     |     +--> HPD-Media.Rtp.Audio.Sdp --> Rtp.Audio, Sdp, Codecs
@@ -85,8 +86,8 @@ Short names drop the `HPD-Media.`, `HPD-Audio.`, or `HPD-` prefix. `HPD-Audio.Ca
 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting` (extension methods in `Microsoft.Extensions.DependencyInjection`) | Audio calls on the .NET generic host, with no web server: `AddAudioCalls` with a dependency injection scope per call, `AddSip` from configuration with the Twilio and Telnyx trunk presets, one `IAudioCallDialer` across every route, start and stop with the application, health checks, and logs and metrics through the application's factories. Configuration binds through the source generator. See [Hosting Extensions](/reference/hosting-extensions) and [Generic Host](/guides/generic-host). | `HPD-Audio.Calls`, `HPD-Audio.Sip`, `HPD-RealtimeMedia`; `Microsoft.Extensions.DependencyInjection.Abstractions`, `Hosting.Abstractions`, `Options`, `Options.ConfigurationExtensions`, `Configuration.Abstractions`, `Logging.Abstractions`, `Diagnostics.HealthChecks.Abstractions`, and `Diagnostics.HealthChecks` (10.0.13) |
 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore` (extension methods in `Microsoft.Extensions.DependencyInjection` and `Microsoft.AspNetCore.Builder`) | Browser and carrier calls in ASP.NET Core: `AddWebRtc`, `AddTwilio`, and `AddCarriers` on `AddAudioCalls`, and one `MapAudioCalls` that maps `POST`, `PATCH`, and `DELETE /offer` (with `AudioCallProblem` bodies and the OpenAPI document clients are generated from) and the carrier webhooks and media WebSockets under `/phone`. See [ASP.NET Core](/guides/aspnet-core). | `HPD-Audio.Calls`, `HPD-Audio.Carriers`, `HPD-Audio.Sip`, `HPD-Audio.WebRTC`, `HPD-RealtimeMedia`, `HPD-RealtimeMedia.Hosting`; the `Microsoft.AspNetCore.App` framework; `Microsoft.AspNetCore.OpenApi` (10.0.15 on `net10.0`, 11.0.0 on `net11.0`) |
 | `HPD-Audio.Calls` | `HPD.Audio.Calls` | The call model every call kind shares: `AudioCall` with its identity (`AudioCallParty`), playback (`AudioCallPlayback`, `PlayAsync`), and DTMF types; `AudioCallHost`, `IAudioCallHandler`, `IAudioCallDialer`, `PhoneNumber`, and the `HPD.RealtimeMedia` meter and activity source (`AudioCallDiagnostics`, `AudioCallMetrics`). See [AudioCall](/reference/audio-call), [AudioCallHost](/reference/audio-call-host), and [IAudioCallDialer](/reference/audio-call-dialer). | `HPD-Audio.Primitives`, `HPD-Audio.Resampling`; `Microsoft.Extensions.Logging.Abstractions` |
-| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying` with `None` and `Sdes`), `RtpAudioMediaMap`, pacing, latching, media timeout, idle fill, DTMF options, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Audio.Resampling`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
-| `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, and `DtlsSrtpKeying`: an RTP audio call over ICE and DTLS-SRTP, and the signaling JSON types. | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport`, `HPD-Media.WebRTC` |
+| `HPD-Audio.Rtp` | `HPD.Audio.Rtp` | RTP audio calls without a WebRTC transport: `RtpAudioCall`, `RtpAudioCodec`, `RtpAudioSession` and its keying (`IRtpKeying`, `RtpKeying` with `None`, `Sdes`, and `ProtectedByPath`), `RtpAudioMediaMap`, pacing, latching, media timeout, idle fill, DTMF options, and the inbound and outbound pumps. | `HPD-Audio.Calls`, `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Primitives`, `HPD-Audio.Resampling`, `HPD-Media.Rtcp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
+| `HPD-Audio.WebRTC` | `HPD.Audio.WebRTC` | `WebRtcAudioCall` and `WebRtcAudioCallEndpoint`: an RTP audio call on a `WebRtcPeerConnection` with one audio transceiver, and the signaling JSON types. | `HPD-Audio.Calls`, `HPD-Audio.Primitives`, `HPD-Audio.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp`, `HPD-Media.Srtp`, `HPD-Media.Transport`, `HPD-Media.WebRTC` |
 
 `@hpd/realtime-media-client` is the browser client, an npm package. It is described in [TypeScript Client API](/reference/typescript-client-api).
 
@@ -103,7 +104,7 @@ Short names drop the `HPD-Media.`, `HPD-Audio.`, or `HPD-` prefix. `HPD-Audio.Ca
 
 | Package | Namespace | What it is for | Direct dependencies |
 | --- | --- | --- | --- |
-| `HPD-Media.WebRTC` | `HPD.Media.WebRTC` | SDP offer and answer negotiation, ICE, STUN, and TURN, including `IceServerOptions` and `IceGatheringPolicy`. | `HPD-Media.Rtcp`, `HPD-Media.Rtp`, `HPD-Media.Sdp`, `HPD-Media.Stun`, `HPD-Media.Transport` |
+| `HPD-Media.WebRTC` | `HPD.Media.WebRTC` | `WebRtcPeerConnection`, the bundled peer connection (transceivers, offers and answers, trickle ICE, DTLS, SRTP per SSRC, header extensions, NACK retransmission; see [Peer Connection](/reference/peer-connection)); SDP offer and answer negotiation, ICE, STUN, and TURN, including `IceServerOptions` and `IceGatheringPolicy`. | `HPD-Media.Rtcp`, `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtp`, `HPD-Media.Rtp.Repair`, `HPD-Media.Sdp`, `HPD-Media.Stun`, `HPD-Media.Transport` |
 | `HPD-Media.Sip` | `HPD.Media.Sip` | SIP signaling: `SipStack` over UDP, TCP, and TLS, RFC 3263 DNS, transactions, dialogs, `SipInviteSession` with offer/answer over opaque bodies, digest authentication, `SipRegistration`, and `SipOptionsPinger`. See [SipStack](/reference/sip-stack). | `HPD-Buffers`, `HPD-Media.Diagnostics`, `HPD-Media.Stun` |
 | `HPD-Media.Stun` | `HPD.Media.Stun` | The STUN message codec (RFC 5389) ICE, TURN, and SIP share: `StunMessage`, `StunMessageWriter`, `StunBindingMessage`, and `StunSaslPrep`. | None |
 | `HPD-Media.Dtls.BouncyCastle` | `HPD.Media.Dtls.BouncyCastle` | The DTLS 1.2 handshake with the `use_srtp` extension (RFC 5764), backed by BouncyCastle. | `HPD-Media.Transport`; `BouncyCastle.Cryptography` 2.6.2 |
@@ -115,9 +116,9 @@ Short names drop the `HPD-Media.`, `HPD-Audio.`, or `HPD-` prefix. `HPD-Audio.Ca
 | `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | RTP audio packetization and depacketization; RFC 4733 telephone events (`RtpTelephoneEvent`, `RtpEventSet`, `RtpTelephoneEventSender`, `RtpTelephoneEventReceiver`) and RFC 3389 comfort noise (`RtpComfortNoisePayload`). | `HPD-Audio.Codecs`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtp.Audio.Sdp` | `HPD.Media.Rtp.Audio.Sdp` | Maps SDP payload descriptions to RTP audio formats. | `HPD-Audio.Codecs`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp` |
 | `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | RTCP packet parsing and writing, including sender and receiver reports. | `HPD-Media.Diagnostics`, `HPD-Media.Rtp` |
-| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | RTCP feedback packets. A call does not use it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
+| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | RTCP feedback packets. `WebRtcPeerConnection` reads generic NACKs (RFC 4585) with it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtcp.Twcc` | `HPD.Media.Rtcp.Twcc` | RTCP transport-wide congestion control feedback. A call does not use it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
-| `HPD-Media.Rtp.Repair` | `HPD.Media.Rtp.Repair` | RTP repair and RTX packet handoff. A call does not use it. | `HPD-Media.Rtp`, `HPD-Media.Rtcp.Feedback` |
+| `HPD-Media.Rtp.Repair` | `HPD.Media.Rtp.Repair` | RTP repair and RTX packet handoff. `WebRtcPeerConnection` turns NACK entries into resends with it. | `HPD-Media.Rtp`, `HPD-Media.Rtcp.Feedback` |
 
 ## Audio And Codecs
 
@@ -151,5 +152,6 @@ Every package sets `IsAotCompatible`, `EnableTrimAnalyzer`, and `EnableSingleFil
 
 - [How A Call Works](/concepts/how-a-call-works): what each layer does during a call.
 - [AudioCall](/reference/audio-call) and [AudioCallHost](/reference/audio-call-host): the call model in `HPD-Audio.Calls`.
+- [Peer Connection](/reference/peer-connection): `WebRtcPeerConnection`, the bundled connection under every WebRTC call.
 - [WebRtcAudioCall](/reference/webrtc-audio-call), [CarrierAudioCall](/reference/carrier-audio-call), and [SipAudioCall](/reference/sip-audio-call): the WebRTC, carrier, and SIP calls.
 - [Compatibility](/reference/compatibility): the browsers, platforms, and .NET versions verified.

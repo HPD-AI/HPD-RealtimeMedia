@@ -18,7 +18,7 @@ Read this before a deployment, so calls that fail leave a trace and callers see 
 | An HTTP response from a WebRTC route `MapAudioCalls` maps | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected`, `dtls_failed`, and `media_timeout`. |
 | `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`; `sendDtmf()` throws `dtmf_unavailable`. |
 
-A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` throws `ArgumentException` for a candidate it cannot parse. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when no codec in `Codecs` is available, an empty list included. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
+A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` ignores a candidate it cannot use instead of throwing. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when no codec in `Codecs` is available, an empty list included. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
 
 ## How A Call Ends
 

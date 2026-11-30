@@ -259,16 +259,32 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `WebRtcAudioCallOptions`.
 - **Relay candidates.** Every relay candidate is written with `raddr 0.0.0.0 rport 0`; relay-only
   additionally drops the host candidate.
+- **TURN transports and URLs** (code and tests). `IceServerUri` parses RFC 7064 and RFC 7065 URLs: `stun:host[:port]`,
+  `turn:host[:port]` with optional `?transport=udp|tcp`, `turns:host[:port]` with optional `?transport=tcp`; IPv6 in
+  brackets; default ports 3478 and 5349. Any other form (`turn://...`, user information, a path, `turns:` over UDP)
+  is refused at options validation with the reason; `stuns:` is accepted and skipped. The TURN client reaches the
+  server over UDP, TCP, or TLS (SNI and platform certificate validation, or `IceServerOptions.Tls`
+  `TurnTlsOptions.RemoteCertificateValidation`); the relayed transport is always UDP; no TURN over DTLS, no RFC 6062,
+  no Send or Data indications. One relay per client-to-server transport, ranked UDP over TCP over TLS. Relay-only
+  (`IceGatheringPolicy.RelayOnly`, setting `WebRtc:IcePolicy`) gathers and pairs only relays and never answers or
+  learns from direct checks, even with no relay. Never write that TURN is UDP only or that `turns:` or `?transport=`
+  is unsupported outside `changelog/`. Media through coturn over TCP or TLS, and Chrome in relay mode, are not verified.
+- **Remote ICE-lite** (code and tests). A peer with session-level `a=ice-lite` makes the call controlling whatever
+  its offer/answer role (`IIceDatagramPathFactory.SetRemoteIceLiteAsync`, `WebRtcMediaGeneration.RemoteIceLite`);
+  pairs become valid from its own checks. Verified only against the test suite's ICE-lite agent.
 - **Handler exceptions** (code and tests). A handler that throws before its call ends is reported through
   `AudioCallHostOptions.HandlerFailed`, or logged at Error by the host (event 1004) when it is unset, and the call ends
   with `AudioCallEnd.HandlerFaulted`. An exception after the call already ended is not reported.
 - **Observability** (code and tests). Every component logs through `ILogger` with `[LoggerMessage]` events: Calls
   1000-1199, Media.Sip 2000-2999, Audio.Sip 3000-3299, Carriers 4000-4199, Twilio 4200-4399, WebRTC 5000-5199, RTP
-  5200-5399, Hosting 6000-6099, AspNetCore 6100-6199; categories are type names such as `HPD.Audio.Calls.AudioCallHost`.
+  5200-5399, `HPD-Media.WebRTC` 5700-5799 (TURN relays over TCP and TLS and relay removal 5700-5709 in
+  `HPD.Media.WebRTC.FullIceDatagramPathFactory`, the peer connection 5710-5799 in `HPD.Media.WebRTC.WebRtcPeerConnection`),
+  Hosting 6000-6099, AspNetCore 6100-6199; categories are type names such as `HPD.Audio.Calls.AudioCallHost`.
   The host's call scope is `CallId`, `Route`, `Direction`. Numbers and URIs only at Debug unless `LogCallerIdentity`;
   secrets never. One meter and one activity source, both `HPD.RealtimeMedia`: `hpd.calls.active`, `.admitted`,
   `.refused`, `.ended`, `hpd.call.setup.duration`, `hpd.call.duration`, `hpd.call.audio.packets.lost`,
-  `hpd.sip.trunk.registered`, `hpd.sip.authentication.refused`, `hpd.carrier.webhooks.rejected`; one span per call,
+  `hpd.sip.trunk.registered`, `hpd.sip.authentication.refused`, `hpd.carrier.webhooks.rejected`,
+  `hpd.webrtc.unknown_ssrc.dropped` (Counter, `{packet}`, no tags); one span per call,
   `call.setup`. Health checks `audio-calls-host` and `sip-{name}`. Startup warnings: 3050-3054 (SIP) and 4001/4002
   (carriers). Hosting fills the logger and meter factories from DI; without hosting pass `LoggerFactory` on each options
   record. Never write that the library has no logs or metrics, or mention `Trace.TraceError` outside `changelog/`.
@@ -429,10 +445,25 @@ from the code and tests. Use them as stated, and keep pages consistent with them
 - **Media timeout.** `SipAudioCall` sets `Inactivity` by default (30 s, 15 s, suspended while either side holds)
   and fails with `media_timeout` after BYE `Reason: Q.850;cause=102`. `WebRtcAudioCall` sets none and relies on ICE
   consent. Raw sessions and `SipRtpMedia` report `RtpSessionAlert.MediaTimeout` through `Alert` without failing anything.
-- **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws
-  (`AudioCallException` with `DtlsFailed` from `DtlsSrtpKeying`). `session.Keying` is the keying
-  it started with; with DTLS, `(session.Keying as DtlsSrtpKeying)?.Result` gives
-  `NegotiatedSrtpProfile` and `LocalRole`.
+- **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws.
+  `session.Keying` is the keying it started with: `RtpKeying.None`, `RtpKeying.Sdes(material)`, or
+  `RtpKeying.ProtectedByPath` (plaintext at the session; the path, an `IRtpStreamPath`, applies SRTP; `RtcpPath`
+  must be null). A `WebRtcAudioCall`'s session runs on its peer connection's stream with `ProtectedByPath`; what
+  DTLS negotiated is `call.PeerConnection.Handshake` (`SecureHandshakeResult?`: `LocalRole`,
+  `NegotiatedSrtpProfile`). Never write `DtlsSrtpKeying` outside `changelog/`.
+- **Peer connection** (code and tests). `WebRtcPeerConnection` (`HPD.Media.WebRTC`) is the bundled connection every
+  `WebRtcAudioCall` runs on (`call.PeerConnection`): one ICE path, one DTLS association, SRTP per SSRC, audio
+  transceivers with mids `"0"`, `"1"`, ... never reused, Unified Plan with BUNDLE, rtcp-mux, trickle, `a=msid`,
+  `a=ssrc` cname, `ssrc-audio-level` (id 1) and `sdes:mid` (id 4) extensions, generic NACK (last 512 packets, each
+  resent at most once per 100 ms). Offers are numbered (`OfferId`); stale answers are ignored. Glare follows
+  `Polite` (default true). Unknown SSRCs are held `UnknownSsrc.HoldTime` 1 s, at most 64 packets, then dropped and
+  counted. Trickle end to end: checks start as soon as pairs exist; candidates found after ICE connected are still
+  trickled. ICE restart: `CreateOfferAsync(iceRestart: true)` or a remote restart offer; media stays on the old pair
+  until the new one is selected; `SetIceServers` applies at the next restart. Unusable remote candidates (not UDP, such as ICE-TCP
+  `tcp`, or unparsable) are ignored in descriptions (`IgnoredCandidateCount`, event 5737) and in
+  `AddRemoteCandidateAsync` (event 5735), never thrown or refused. A session on a stream takes its RTCP CNAME from
+  `IRtpStreamPath.CanonicalName` when `RtpAudioSessionOptions.CanonicalName` is null. Verified between HPD peers in the test
+  suite; the peer connection on its own is not verified against a browser or a media server by these docs.
 
 ## Pages already written
 
@@ -465,7 +496,7 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `clients/pipecat`.
 - Reference: `index` (packages), `audio-call` (including DTMF, identity, `PlayAsync`, and playback), `audio-call-host`,
   `audio-call-dialer`, `hosting-extensions` (every hosting method), `configuration-schema` (every key),
-  `metrics-and-events` (every instrument, log event, and health check), `webrtc-audio-call`,
+  `metrics-and-events` (every instrument, log event, and health check), `peer-connection` (`WebRtcPeerConnection`), `webrtc-audio-call`,
   `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
   `ICarrierProtocol`, and dialing), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`, `sip-stack`, `sip-invite-session`,
@@ -536,7 +567,7 @@ Paths below are absolute. `FW` is
 | RTP calls, RTP options, codec presets, keying | `RM/src/HPD-Audio.Rtp/RtpAudioCall.cs` |
 | The RTP audio session (lower level) and its media map | `RM/src/HPD-Audio.Rtp/RtpAudioSession.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMap.cs` |
 | The WebRTC call and its options | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCall.cs` |
-| DTLS-SRTP keying | `RM/src/HPD-Audio.WebRTC/DtlsSrtpKeying.cs` |
+| The bundled peer connection | `RM/src/HPD-Media.WebRTC/PeerConnection/` (`WebRtcPeerConnection.cs`, `.Negotiation.cs`, `WebRtcPeerConnectionTypes.cs`, `WebRtcMediaStream.cs`, `WebRtcHeaderExtensions.cs`, `WebRtcPeerConnectionLog.cs`), `RM/src/HPD-Audio.Rtp/RtpAudioCall.cs` (`RtpKeying.ProtectedByPath`) |
 | The endpoint and its JSON types | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCallEndpoint.cs` |
 | Defaults (DTLS, codecs, Opus version) | `RM/src/HPD-RealtimeMedia/RealtimeMediaDefaults.cs` |
 | SDP audio offer/answer | `RM/src/HPD-Media.Sdp/SdpAudioNegotiation.cs` |

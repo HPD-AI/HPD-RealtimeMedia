@@ -49,6 +49,8 @@ Not verified in Chrome:
 
 No other browser has been run against HPD-RealtimeMedia.
 
+A remote ICE-lite peer (`a=ice-lite` in its description), against which the call is controlling, is verified in the test suite only, with the test suite's own ICE-lite agent and descriptions. No other ICE-lite implementation has been run.
+
 ## Carriers
 
 `HPD-Audio.Carriers.Twilio` is built from Twilio's documented wire formats and the request-validation tests of Twilio's own SDK. The test suite runs it against a fake Twilio: an in-process peer that speaks Media Streams over a loopback WebSocket, plays out what it receives in real time, echoes marks, drops its buffer on a clear, and records REST requests. The package's tests also run 63 Twilio conformance fixtures: media-stream messages in each direction, webhook and media-socket signatures, and TwiML answers.
@@ -159,14 +161,15 @@ Not verified: SIP trunks from a carrier, SBCs, SIP phones, any other PBX or prox
 
 ## TURN Servers
 
-The server's TURN client speaks UDP with long-term credentials. TURN over TCP or TLS, `turns:` URLs, and Send and Data indications are not supported.
+The server's TURN client uses long-term credentials and reaches the TURN server over UDP (`turn:`), TCP (`turn:host?transport=tcp`), or TLS (`turns:`, with SNI and certificate validation); the relayed transport is UDP. TURN over DTLS (`turns:` with `?transport=udp`), TCP relayed transport (RFC 6062), and Send and Data indications are not supported.
 
 | Server | Where it ran | What passed |
 | --- | --- | --- |
 | coturn (`coturn/coturn:latest`) | A Docker network on Linux arm64, with every peer inside it | Allocate, refresh, CreatePermission, ChannelBind, ChannelData both ways (coturn sends it unpadded), the stale-nonce retry, a refused wrong password, a DTLS-SRTP PCMU call through a relay, and a relay-only call between two HPD peers in which each relay permitted only the other relay |
-| The test suite's TURN server | In process, in the test suite | A relay-only `WebRtcAudioCall` with no `typ host` in either SDP, audio both ways, and every packet the relay saw coming from the other relay |
+| coturn over TCP and TLS | Docker Desktop on macOS, through published ports | Allocate, CreatePermission, ChannelBind, refresh, and delete over each stream, and a refused wrong password |
+| The test suite's TURN server | In process, in the test suite | A relay-only `WebRtcAudioCall` with no `typ host` in either SDP, audio both ways, and every packet the relay saw coming from the other relay; over TCP and TLS, relay-only connections through each, padded ChannelData both ways, an ICE restart through a TCP relay, the UDP relay chosen when all three transports allocate, a refused untrusted certificate, and the relay removed when its connection drops |
 
-Not verified: Chrome through either server, an ICE restart over a relay, and any TURN server other than these two. Docker Desktop on macOS puts NAT between the host and its containers, which breaks TURN permissions; see [TURN And Relay](/guides/turn-and-relay).
+Not verified: Chrome through either server, media through coturn over TCP or TLS, an ICE restart over a UDP or TLS relay, and any TURN server other than these two. Docker Desktop on macOS puts NAT between the host and its containers, which breaks TURN permissions; see [TURN And Relay](/guides/turn-and-relay).
 
 ## .NET
 

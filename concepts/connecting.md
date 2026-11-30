@@ -12,7 +12,7 @@ Once media flows, each side must keep checking that the other still wants it, or
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port, or on the first free port in `Ports` when you set a range. ICE checks, STUN requests to `stun:` servers, DTLS, RTP, RTCP, and TURN traffic all share it.
+`WebRtcAudioCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port, or on the first free port in `Ports` when you set a range. ICE checks, STUN requests to `stun:` servers, DTLS, RTP, RTCP, and TURN traffic over UDP all share it. A relay reached over TCP or TLS has its own connection to the TURN server.
 
 ### Candidates
 
@@ -22,7 +22,7 @@ A candidate is one address the call can be reached at. A call gathers its own ca
 | --- | --- |
 | Host (`typ host`) | The bound address, or `AdvertisedAddress` when set. When the bound address is the wildcard `IPAddress.Any` and no `AdvertisedAddress` is set, the call advertises `127.0.0.1`. |
 | Server-reflexive (`typ srflx`) | The public address and port a NAT maps the call's socket to, learned by sending a STUN Binding request to each `stun:` entry in `IceServers` from that same socket. One per server that answers within 3 seconds. Gathered only with `IcePolicy` `All`, and left out when the mapped address and port equal the host candidate's. |
-| Relay (`typ relay`) | An allocation on the first `turn:` entry in `IceServers` that succeeds. One relay per call. |
+| Relay (`typ relay`) | An allocation on a `turn:` or `turns:` entry in `IceServers`. The call keeps the first relay that allocates over each transport to the TURN server, so it holds at most three: UDP, TCP, and TLS. |
 
 Because the STUN request leaves from the ICE socket, datagrams the browser sends to the server-reflexive candidate reach the socket that runs checks and media. Whether they get through the NAT depends on the NAT; [Network Scenarios](/guides/network-scenarios) lists what each deployment needs.
 
@@ -73,7 +73,9 @@ One side of the call is controlling and decides which pair to use; the other is 
 - **Controlling.** Once a pair's check succeeds, the call checks the best succeeded pair again with `USE-CANDIDATE`, and selects it when that check succeeds.
 - **Controlled.** The call selects the pair the peer nominated with `USE-CANDIDATE`, once its own check on that pair has also succeeded.
 
-"Best" means a direct pair before a relayed one, then the higher remote priority. If both sides claim the same role, a random tie-breaker settles it and one side switches, answering with a 487 role-conflict error where needed. When no pair is selected within 16 seconds, the call fails with `ice_failed`. It fails sooner when the browser has ended its candidates (RFC 8838), with `a=end-of-candidates` in its description or an empty trickled candidate, and every candidate pair has failed: there is nothing left to try. With no pair at all it still waits the 16 seconds, because a peer-reflexive candidate can arrive.
+An ICE-lite peer, one whose description carries `a=ice-lite`, sends no checks and only answers them. Facing one, the call is controlling whatever its offer/answer role, nominates as above, and treats a pair as working from its own checks alone (RFC 8445 sections 6.1.1 and 8.1).
+
+"Best" means a direct pair before a relayed one, a relay over UDP before one over TCP and TCP before TLS, then the higher remote priority. If both sides claim the same role, a random tie-breaker settles it and one side switches, answering with a 487 role-conflict error where needed. When no pair is selected within 16 seconds, the call fails with `ice_failed`. It fails sooner when the browser has ended its candidates (RFC 8838), with `a=end-of-candidates` in its description or an empty trickled candidate, and every candidate pair has failed: there is nothing left to try. With no pair at all it still waits the 16 seconds, because a peer-reflexive candidate can arrive.
 
 ### Consent Freshness
 
@@ -91,17 +93,17 @@ Failed is final: the call stops sending and its inbound audio completes. This is
 
 A restart moves a running call to a new path. The peer sends a new offer with new ICE credentials, for example after Chrome's `pc.restartIce()`. Through the endpoint that offer is a `POST` with the same `pc_id`; on a bare call it goes to `RenegotiateAsync`.
 
-The call rotates its own credentials, answers with them, and runs ICE again on the same socket while media keeps flowing on the old pair. When a new pair is selected, the session moves to it without a new DTLS handshake, so the SRTP keys carry on. The call reports `Connecting` during the restart and `Connected` after it. If the restart finds no pair, the call stays on the old path while consent holds.
+The call rotates its own credentials, answers with them, and runs ICE again on the same socket while media keeps flowing on the old pair. When a new pair is selected, the call's peer connection moves media to it without a new DTLS handshake, so the SRTP keys carry on. The call reports `Connecting` during the restart and `Connected` after it. If the restart finds no pair, the call stays on the old path while consent holds.
 
-The call starts no restart on its own; the peer's new offer drives it. A restart over a TURN relay has not been verified. See [Restart And Recovery](/guides/restart-and-recovery).
+The call starts no restart on its own; the peer's new offer drives it. The tests verify a restart through a TURN relay over TCP; a restart over a relay in Chrome has not been verified. See [Restart And Recovery](/guides/restart-and-recovery).
 
 ### TURN
 
-When a `turn:` entry is set, the call allocates a relay on its own ICE socket, so checks and media really go through it. The TURN client speaks UDP only, with long-term credentials from `Username` and `Credential`; `turns:` and TURN over TCP or TLS are not supported. It refreshes the allocation in the background and relays media as ChannelData.
+When a `turn:` entry is set, the call allocates a relay on its own ICE socket, so checks and media really go through it. With `turn:host?transport=tcp` the call reaches the TURN server over its own TCP connection, and with `turns:` over TLS, which validates the server's certificate against the URL's host name (SNI). Only the leg to the TURN server changes: the relay talks UDP to the browser's candidates (RFC 5766 section 2.1). The TURN client uses long-term credentials from `Username` and `Credential`, refreshes the allocation in the background, and relays media as ChannelData. A relay whose TCP or TLS connection drops, or whose refreshes keep failing until it expires, is removed, and the call stops using its pairs.
 
 The client binds a ChannelData channel to each remote candidate, which also installs the TURN permission for that address. So the relay forwards only from candidates the browser signaled, and nothing is learned peer-reflexively through it. The browser must signal a server-reflexive or relay candidate, which takes an entry in its `iceServers`.
 
-The relay candidate carries `raddr 0.0.0.0 rport 0`, so it does not reveal the host behind it. With `IcePolicy = IceGatheringPolicy.RelayOnly`, the call also leaves out its host candidate and answers nothing that arrives directly:
+The relay candidate carries `raddr 0.0.0.0 rport 0`, so it does not reveal the host behind it. With `IcePolicy = IceGatheringPolicy.RelayOnly`, the call gathers and pairs only relay candidates: it leaves out its host candidate and never answers or learns from anything that arrives directly, even when no relay allocated:
 
 ```csharp
 using HPD.Audio.WebRTC;
@@ -125,6 +127,7 @@ The tests verify that such a call connects through a TURN server with no `typ ho
 - [RFC 8445](https://www.rfc-editor.org/rfc/rfc8445): Interactive Connectivity Establishment (ICE).
 - [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489): Session Traversal Utilities for NAT (STUN).
 - [RFC 8656](https://www.rfc-editor.org/rfc/rfc8656): Traversal Using Relays around NAT (TURN).
+- [RFC 7064](https://www.rfc-editor.org/rfc/rfc7064) and [RFC 7065](https://www.rfc-editor.org/rfc/rfc7065): the `stun:`, `turn:`, and `turns:` URL forms.
 - [RFC 7675](https://www.rfc-editor.org/rfc/rfc7675): STUN usage for consent freshness.
 - [RFC 8838](https://www.rfc-editor.org/rfc/rfc8838): Trickle ICE.
 

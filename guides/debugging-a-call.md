@@ -106,7 +106,7 @@ To watch packet counts during the call, add the reporting task from [Call Qualit
 - **macOS firewall.** A newly built app can ask "Do you want the application to accept incoming network connections?". Until you click **Allow**, Chrome's checks get no response. Missed it? Allow the app under System Settings, Network, Firewall, Options.
 - **The advertised address.** For a browser on another machine, set `AdvertisedAddress` to an address it can reach, or add TURN. See [Network Scenarios](/guides/network-scenarios).
 - **STUN on the server.** Behind NAT, a `stun:` entry in `IceServers` adds a `typ srflx` candidate with the public address and port, when `IcePolicy` is `All`. Look for it in the answer. No `srflx` line means the STUN server did not answer within 3 seconds, or the mapped address equals the host candidate's. A symmetric NAT gives a `srflx` candidate the browser cannot use; use TURN there.
-- **Blocked UDP.** Use TURN, over TCP or TLS on the browser side.
+- **Blocked UDP.** Use TURN over TCP or TLS: `turn:host?transport=tcp` or `turns:` in the server's `IceServers` when the server's UDP is blocked, and the same in the browser's `iceServers` when the browser's is.
 
 A call that connected and later fails with `ice_failed` lost ICE consent: the browser closed without hanging up, or lost its path. The browser client's `close()` sends `DELETE /offer`, so its hang-ups end with `RemoteHungUp` instead; a client that sends no hang-up ends this way.
 
@@ -118,7 +118,7 @@ ICE connected, but the call ends `Failed (DtlsFailed)` and the call logs a Warni
 
 **In Chrome.** The transport report in `chrome://webrtc-internals` shows the DTLS state. Compare the `a=fingerprint` line in the remote description with the one in the `POST /offer` response; they must match.
 
-**On the server.** Once the call connects, its session's keying holds the handshake result: `((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result` gives `NegotiatedSrtpProfile` and `LocalRole`. At Debug, event 5055 logs the role too. Answering Chrome's offer, the server is the DTLS client. A handshake that fails never produces a session; to see the role it was attempted in, wrap the `Dtls` factory in `WebRtcAudioCallOptions` and log the role it is called with.
+**On the server.** Once DTLS completes, the call's peer connection holds the handshake result: `(call as WebRtcAudioCall)?.PeerConnection.Handshake` gives `NegotiatedSrtpProfile` and `LocalRole`. At Debug, event 5055 logs the role too. Answering Chrome's offer, the server is the DTLS client. A handshake that fails leaves `Handshake` null; `PeerConnection.LocalDtlsRole` is the role it was attempted in, and the peer connection logs the role and the reason at Warning (event 5722).
 
 **Fixes.** Carry the SDP between the peers byte for byte; anything that rewrites it can break the fingerprint check. If you set `WebRtcAudioCallOptions.Certificate`, use the same certificate the description was written with. If you narrowed `SrtpProfiles`, check that the browser supports one of them. See [Securing](/concepts/securing).
 

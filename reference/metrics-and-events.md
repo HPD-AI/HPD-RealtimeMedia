@@ -14,10 +14,11 @@ Every metric instrument, the call setup span, every log event, and every health 
 | `hpd.sip.trunk.registered` | ObservableGauge | `1` | `endpoint`, `trunk` | Observed: 1 while a registration trunk of a running endpoint is registered, else 0. |
 | `hpd.sip.authentication.refused` | Counter | `{request}` | `endpoint`, `limited` | When an INVITE is refused for failed credentials or a rate-limited source. |
 | `hpd.carrier.webhooks.rejected` | Counter | `{request}` | `carrier`, `reason` | When the carrier endpoint refuses a webhook or media socket. |
+| `hpd.webrtc.unknown_ssrc.dropped` | Counter | `{packet}` | none | When a `WebRtcPeerConnection` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
 
 ## The Meter
 
-Every instrument is on the meter `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `AudioCallMetrics.Get(meterFactory)` returns the host's instruments, and `AudioCallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own.
+Every instrument is on the meter `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `AudioCallMetrics.Get(meterFactory)` returns the host's instruments, and `AudioCallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` comes from `WebRtcPeerConnectionOptions.MeterFactory`, or the process-wide meter when it is null; a `WebRtcAudioCall` passes none, so a listener on the meter name `HPD.RealtimeMedia` sees it either way.
 
 The histograms advise these bucket boundaries:
 
@@ -75,6 +76,8 @@ The span never becomes the parent of what runs after the admission.
 | 4200-4399 | `HPD-Audio.Carriers.Twilio` | `HPD.Audio.Carriers.Twilio.TwilioCarrier` |
 | 5000-5199 | `HPD-Audio.WebRTC`, `HPD-Media.WebRTC` | `HPD.Audio.WebRTC.WebRtcAudioCallEndpoint`, `HPD.Audio.WebRTC.WebRtcAudioCall`, `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
 | 5200-5399 | `HPD-Audio.Rtp` | `HPD.Audio.Rtp.RtpAudioSession` |
+| 5700-5709 | `HPD-Media.WebRTC` (TURN over TCP and TLS) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
+| 5710-5799 | `HPD-Media.WebRTC` (peer connection) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
 | 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.AudioCalls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
 
@@ -280,7 +283,6 @@ Ids 5000 to 5063, 24 events.
 | 5003 | `WebRtcOfferRenegotiated` | Debug | WebRTC call {CallId}: a new offer renegotiated the running call. |
 | 5004 | `WebRtcOfferRefused` | Debug | WebRTC offer for {CallId} refused: {Failure}. |
 | 5005 | `WebRtcOfferAfterStop` | Debug | WebRTC offer refused: the endpoint is stopped. |
-| 5006 | `WebRtcCandidateIgnored` | Debug | WebRTC call {CallId}: a trickled candidate is ignored ({Reason}). |
 | 5007 | `WebRtcHangUpReceived` | Debug | WebRTC call {CallId}: the client hung up. |
 | 5008 | `WebRtcEndpointStopped` | Information | WebRTC endpoint stopped; {CallCount} running calls ended. |
 | 5009 | `WebRtcCallAdmittedAfterStop` | Debug | WebRTC call {CallId} finished setting up after the endpoint stopped; it is ended. |
@@ -301,7 +303,7 @@ Ids 5000 to 5063, 24 events.
 
 ### HPD-Media.WebRTC
 
-Ids 5150 to 5156, 7 events.
+Ids 5150 to 5157 and 5700 to 5706, 15 events, all in the category `HPD.Media.WebRTC.FullIceDatagramPathFactory`. Ids 5150 to 5157 report candidate gathering; ids 5700 to 5706 report TURN relays over TCP and TLS and relays that are removed. Servers appear as scheme, host, and port; TURN user names and credentials never appear.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -312,10 +314,57 @@ Ids 5150 to 5156, 7 events.
 | 5154 | `IceServerRefused` | Warning | The ICE server {Server} answered with an error; for a TURN server, check its credentials. |
 | 5155 | `IceServersUnanswered` | Warning | Candidate gathering ended after {ElapsedMilliseconds:F0} ms without an answer from {Servers}; it goes on with {GatheredCount} server candidates besides its host candidates. |
 | 5156 | `IceTurnServerWithoutCredentials` | Warning | The TURN server {Server} has no username or credential; it is skipped. |
+| 5157 | `IceServerFailed` | Warning | Querying the ICE server {Server} failed; gathering goes on without it. |
+| 5700 | `TurnStreamRelayAllocated` | Debug | The TURN server {Server} allocated the relay {RelayEndPoint} over {Transport}. |
+| 5701 | `TurnStreamConnectFailed` | Warning | Connecting to the TURN server {Server} over {Transport} failed ({Reason}); no relay comes from it. |
+| 5702 | `TurnTlsAuthenticationFailed` | Warning | The TLS handshake with the TURN server {Server} failed; check its certificate, or trust a private CA with TurnTlsOptions.RemoteCertificateValidation. |
+| 5703 | `TurnStreamRelayRefused` | Warning | The TURN server {Server} refused an allocation over {Transport}; check its credentials. |
+| 5704 | `TurnStreamConnectionLost` | Warning | The {Transport} connection to the TURN server {Server} was lost ({Reason}); its relay {RelayEndPoint} and its candidate are removed. |
+| 5705 | `TurnRelayExpired` | Warning | The relay {RelayEndPoint} on the TURN server {Server}, used by the selected pair, expired after its refreshes failed; its candidate is removed. |
+| 5706 | `TurnUnusedRelayExpired` | Debug | The relay {RelayEndPoint} on the TURN server {Server}, which no selected pair uses, expired; its candidate is removed. |
+
+`{Transport}` is `Udp`, `Tcp`, or `Tls`, the `IceServerTransport` between the call and the TURN server. Event 5702 carries the TLS exception.
+
+### HPD-Media.WebRTC Peer Connection
+
+Ids 5710 to 5737, 28 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, and unknown SSRCs. Nothing is logged per packet: an unknown SSRC is logged once when its first packet is held (event 5727) and once per expiry sweep when its packets are dropped (event 5728). ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5710 | `WebRtcTransceiverAdded` | Debug | Peer connection: transceiver {Mid} added ({Direction}, local SSRC {LocalSsrc}). |
+| 5711 | `WebRtcTransceiverStopped` | Debug | Peer connection: transceiver {Mid} stopped; its m-line is rejected from the next description on. |
+| 5712 | `WebRtcRemoteTransceiverOffered` | Debug | Peer connection: the remote offer adds audio m-line {Mid}; it is answered {Direction} unless accepted (common codec: {Acceptable}). |
+| 5713 | `WebRtcOfferCreated` | Debug | Peer connection: offer {OfferId} created with {SectionCount} m-lines (ICE restart: {IceRestart}). |
+| 5714 | `WebRtcPeerAnswerApplied` | Debug | Peer connection: the answer to offer {OfferId} is applied (media generation {Generation}). |
+| 5715 | `WebRtcAnswerIgnored` | Debug | Peer connection: an answer to offer {OfferId} is ignored ({Status}); the latest offer is {LatestOfferId}. |
+| 5716 | `WebRtcRemoteOfferApplied` | Debug | Peer connection: a remote offer with {SectionCount} m-lines is applied (ICE restart: {IceRestart}). |
+| 5717 | `WebRtcAnswerCreated` | Debug | Peer connection: answer created (media generation {Generation}, {AcceptedCount} audio m-lines accepted). |
+| 5718 | `WebRtcRemoteOfferGlare` | Debug | Peer connection: a remote offer collided with local offer {OfferId}; {Outcome}. |
+| 5719 | `WebRtcNegotiationNeeded` | Debug | Peer connection: negotiation needed ({PendingRequests} requests coalesced). |
+| 5720 | `WebRtcPeerIceConnected` | Debug | Peer connection: ICE connected from {LocalEndPoint} to {RemoteEndPoint} as the {Role} agent. |
+| 5721 | `WebRtcDtlsConnected` | Debug | Peer connection: DTLS connected as the {Role} with {Profile}; SRTP keyed for every stream. |
+| 5722 | `WebRtcPeerDtlsFailed` | Warning | Peer connection: DTLS failed as the {Role}: {Reason} |
+| 5723 | `WebRtcPeerIceFailed` | Debug | Peer connection: ICE found no working candidate pair. |
+| 5724 | `WebRtcPeerIceRestartStarted` | Information | Peer connection: ICE restart started by the {Initiator} side; media stays on the old path until the new one is selected. |
+| 5725 | `WebRtcPeerIceRestartCompleted` | Debug | Peer connection: the ICE restart selected {RemoteEndPoint}; media moved to the new path. |
+| 5726 | `WebRtcPeerIceRestartFailed` | Warning | Peer connection: the ICE restart found no working path; media stays on the old path while its consent holds. |
+| 5727 | `WebRtcUnknownSsrcHeld` | Debug | Peer connection: RTP from unknown SSRC {Ssrc} (payload type {PayloadType}) is held until a description or mapping names it. |
+| 5728 | `WebRtcUnknownSsrcDropped` | Debug | Peer connection: {Count} RTP packets of unknown SSRC {Ssrc} were dropped; nothing named the SSRC in time. |
+| 5729 | `WebRtcHeldRtpReplayed` | Debug | Peer connection: {Count} held RTP packets of SSRC {Ssrc} replayed to m-line {Mid}. |
+| 5730 | `WebRtcRemoteSsrcMapped` | Debug | Peer connection: remote SSRC {Ssrc} mapped to m-line {Mid} by signaling. |
+| 5731 | `WebRtcPeerConsentDegraded` | Debug | Peer connection: ICE consent checks are failing; disconnected until they recover. |
+| 5732 | `WebRtcPeerConsentRecovered` | Debug | Peer connection: ICE consent recovered. |
+| 5733 | `WebRtcPeerConsentExpired` | Debug | Peer connection: ICE consent expired; the connection failed. |
+| 5734 | `WebRtcPeerConnectionClosed` | Debug | Peer connection closed: {TransceiverCount} transceivers, {DroppedUnknown} RTP packets of unknown SSRCs dropped, {Retransmitted} packets retransmitted. |
+| 5735 | `WebRtcRemoteCandidateIgnored` | Debug | Peer connection: a remote candidate is ignored ({Reason}). |
+| 5736 | `WebRtcIceServersReplaced` | Information | Peer connection: ICE servers replaced ({ServerCount} servers); the next ICE restart gathers from them. |
+| 5737 | `WebRtcRemoteCandidatesIgnored` | Debug | Peer connection: {Count} candidate lines of the remote description are ignored (a transport other than UDP, or they do not parse); the rest applies. |
+
+`{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: its transport is not UDP, it does not parse, or it belongs to a retired ICE generation. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored.
 
 ### HPD-Audio.Rtp
 
-Ids 5200 to 5210, 11 events.
+Ids 5200 to 5210 and 5300, 12 events. Ids 5200 to 5299 report the session's lifecycle, keying, and path; ids 5300 to 5399 report its media pipeline. Nothing is logged per packet: event 5300 is written once per resynchronization.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -330,6 +379,7 @@ Ids 5200 to 5210, 11 events.
 | 5208 | `RtpSessionKeysUpdated` | Debug | RTP audio session switched to new SRTP keys. |
 | 5209 | `RtpSessionMediaTimeout` | Warning | RTP audio session: no RTP arrived for {Timeout}; the peer is presumably gone. |
 | 5210 | `RtpSessionKeyExpired` | Warning | RTP audio session: an SRTP master key reached its lifetime; new keys must be exchanged. |
+| 5300 | `RtpSessionStreamResynchronized` | Debug | RTP audio session: the remote stream restarted its sequence numbers or timestamps on the same SSRC; the jitter buffer resynchronized ({Resyncs} so far). |
 
 ### HPD-RealtimeMedia.Hosting
 

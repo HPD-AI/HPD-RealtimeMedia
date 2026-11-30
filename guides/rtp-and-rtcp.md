@@ -177,11 +177,23 @@ Each step is one of four `RtpPlayoutKind` values:
 first step after a reset, restart, or idle pause. `Payload` and `NextPayload` point into the
 buffer's storage and are valid only until the next call on it.
 
-`Insert` returns an `RtpJitterBufferInsertResult`: `Buffered`; `Late`, after its playout step;
-`Duplicate`; or `Restarted`, for a new SSRC or a sequence jump beyond the buffer, which resets it
-first. Call `ReportFecRecovered` after recovering a `Loss` step from FEC so `Statistics` counts it,
-and `Reset` to start a new stream. [Call Quality](/guides/call-quality#smooth-playout) lists the
-options and statistics.
+`Insert` returns an `RtpJitterBufferInsertResult`:
+
+| Result | Meaning |
+| --- | --- |
+| `Buffered` | The packet is held for playout. |
+| `Late` | It arrived after its playout step and is dropped. |
+| `Duplicate` | Its sequence number is already held and it is dropped. |
+| `Restarted` | A new SSRC, or a forward jump past the buffer's capacity but within 3000: the buffer reset, then took the packet. |
+| `OutOfRange` | Its sequence number is more than 3000 ahead of the highest or more than 100 behind it (RFC 3550 appendix A.1), or its timestamp is out of step with its arrival by more than the larger of `MaxDelay` and 100 ms. The buffer holds it as the possible first packet of a restarted space. |
+| `Resynchronized` | It continues a held `OutOfRange` packet: the sender restarted its sequence numbers or timestamps on the same SSRC. Both packets play after the ones already held, and the first step of the new space is a discontinuity. |
+
+A held `OutOfRange` packet that the next packet does not continue is a stray: the buffer drops it
+and counts it in `StrayPackets`. Validation applies while playout runs; after `IdleTimeout` the next
+packet starts a fresh timeline whatever its sequence number and timestamp. Call
+`ReportFecRecovered` after recovering a `Loss` step from FEC so `Statistics` counts it, and `Reset`
+to start a new stream. [Call Quality](/guides/call-quality#smooth-playout) lists the options and
+statistics.
 
 ## Read And Write RTCP
 
@@ -338,21 +350,33 @@ if (reporter.TryCreateReceiverReport(localSsrc, remoteSsrc, srReceivedAt.AddMill
 It prints:
 
 ```text:no-line-numbers
-fraction lost 64/256, cumulative 1, highest 13, jitter 3, LSR A5101234, DLSR 16384
+fraction lost 85/256, cumulative 1, highest 13, jitter 3, LSR A5101234, DLSR 16384
 RR: Success, 32 bytes
 ```
 
 How it counts:
 
 - It follows the first SSRC it sees and ignores packets and Sender Reports from any other.
-- A repeated packet counts once, and a packet more than 64 behind the newest is ignored. A late
-  packet that fills a recent gap counts as received.
+- It validates sequence numbers as RFC 3550 appendix A.1 does. The source is valid after two
+  packets in sequence; the first of them is on probation and is not counted, so the sample counts
+  from sequence 11, and one of the three packets 11 to 13 is lost (85/256).
+- A packet up to 3000 ahead of the highest sequence number advances it, and a wrap past 65535 adds
+  a cycle to the extended highest sequence number. A packet up to 100 behind is a reordered packet
+  and counts as received.
+- A packet further away is held as the possible first packet of a restarted sequence space. When
+  the next packet continues it, the sender restarted on the same SSRC, and the statistics start
+  afresh there: the extended highest sequence number, cumulative loss, and fraction lost describe the
+  new space. A far packet that nothing continues is a stray and changes nothing.
+- A repeat of one of the 64 most recent sequence numbers counts once, so duplicates do not hide
+  loss.
 - Fraction lost covers the interval since the previous report; the cumulative count clamps to the
   24-bit range of the report block (RFC 3550 appendix A.3).
-- Jitter follows RFC 3550 in RTP timestamp units, so arrival times must use the stream's clock.
+- Jitter follows RFC 3550 in RTP timestamp units, so arrival times must use the stream's clock. It
+  is updated for every counted packet and never compares transit times across a restart.
 - `DelaySinceLastSenderReport` is in 1/65536 seconds: 16384 is the 250 ms in the sample.
 
-`TryCreateReceiverReport` returns false until a packet from `remoteSsrc` has arrived. To report
+`TryCreateReceiverReport` returns false until two packets in sequence from `remoteSsrc` have
+arrived. To report
 while sending, put the block in `RtcpSenderReport.Reports` instead. `WebRtcAudioCall` does this,
 and starts a new reporter when the remote SSRC changes.
 

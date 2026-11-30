@@ -116,7 +116,7 @@ ICE could not find, or lost, a working path between the peers.
 
 The secure channel could not be set up.
 
-**Where it surfaces.** On a running call. After ICE connects, a failed DTLS-SRTP handshake or certificate fingerprint check sets `Failure` to `DtlsFailed`, moves the call to `Failed`, and makes `WaitForConnectedAsync` throw. The endpoint never returns it over HTTP; the `POST` that started the call has already answered 200. If you key an `RtpAudioSession` yourself with `DtlsSrtpKeying`, `RtpAudioSession.StartAsync` throws an `AudioCallException` with this reason.
+**Where it surfaces.** On a running call. After ICE connects, a failed DTLS-SRTP handshake or certificate fingerprint check sets `Failure` to `DtlsFailed`, moves the call to `Failed`, and makes `WaitForConnectedAsync` throw. The endpoint never returns it over HTTP; the `POST` that started the call has already answered 200. On a [`WebRtcPeerConnection`](/reference/peer-connection) of your own, the same causes fail the connection with `WebRtcPeerConnectionFailure.DtlsFailed`, and `WaitForConnectedAsync` throws a `WebRtcPeerConnectionException` carrying it.
 
 **Causes.** The peer's certificate does not match the `a=fingerprint` in its SDP. The tests reach this reason by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers can do the same.
 

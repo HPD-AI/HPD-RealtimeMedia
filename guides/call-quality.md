@@ -14,7 +14,7 @@ Every call has `Statistics`, an `AudioCallStatistics` snapshot. Read the propert
 | --- | --- | --- |
 | `Statistics.RoundTripTime` | `TimeSpan?` | Server to browser and back, from the browser's RTCP reports. Null before the first one. |
 | `Statistics.ReceivedPackets` | `long` | RTP packets from the browser that were received and decoded (with a jitter buffer, accepted on arrival). |
-| `Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure; with a jitter buffer also duplicates and packets that arrived after their playout time. |
+| `Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure; with a jitter buffer also duplicates, packets that arrived after their playout time, and stray packets out of the stream's range. |
 | `Session?.RemoteReceptionReport` | `RtcpReceptionReportBlock?` | The browser's latest report about the audio the server sends. Null before the first one. |
 
 `Session` is on `RtpAudioCall`, the base of `WebRtcAudioCall`. A handler receives an `AudioCall`, so match it first: `if (call is RtpAudioCall { Session: { } session })`.
@@ -56,7 +56,7 @@ Opus uses a 48000 Hz RTP clock, so 48 units are 1 ms. PCMU and PCMA use 8000 Hz,
 | `SentRtcpPackets` | `long` | SRTCP reports the server sent. |
 | `Path.RemoteEndPoint` | `IPEndPoint` | The browser address media flows to. |
 | `MediaMap` | `RtpAudioMediaMap` | The negotiated media in force, including its `Version`. |
-| `Keying` | `IRtpKeying` | The call's `DtlsSrtpKeying`. Its `Result` is the completed handshake: `NegotiatedSrtpProfile` and `LocalRole`. |
+| `Keying` | `IRtpKeying` | `RtpKeying.ProtectedByPath`: the call's peer connection applies SRTP, so the session sees plaintext. The completed handshake, with `NegotiatedSrtpProfile` and `LocalRole`, is `WebRtcAudioCall.PeerConnection.Handshake`. |
 | `JitterBufferStatistics` | `RtpJitterBufferStatistics?` | The jitter buffer's delay and counters; null when the call has no jitter buffer. See [Smooth Playout](#smooth-playout). |
 
 ## Log Quality While Echoing
@@ -232,7 +232,12 @@ after an idle pause, carries `AudioFrameFlags.Discontinuity` in `Flags`. With th
 | `SilenceFrames` | Frames played inside a gap in the stream. |
 | `DiscardedPackets` | Packets dropped to bring the delay down to the target. |
 | `Underruns` | Frames that stretched playout because a packet had not arrived yet. |
-| `Restarts` | Times a new SSRC or a large sequence jump restarted the buffer. |
+| `Restarts` | Times a new SSRC, or a forward sequence jump past the buffer's capacity but within 3000, restarted the buffer. |
+| `Resyncs` | Times the remote stream restarted its sequence numbers or timestamps on the same SSRC and the buffer moved the new space onto its playout timeline. |
+| `StrayPackets` | Packets out of the stream's range that no later packet continued; they are dropped without playing. |
+
+Each resynchronization writes the Debug event `RtpSessionStreamResynchronized` (id 5300) once; see
+[Metrics And Events](/reference/metrics-and-events#hpd-audio-rtp).
 
 ## Read Quality In The Browser
 

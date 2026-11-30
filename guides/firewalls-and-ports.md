@@ -15,12 +15,14 @@ A call uses two kinds of traffic: signaling over HTTP, and media over UDP.
 | Signaling: `POST`, `PATCH`, and `DELETE /offer` | HTTP or HTTPS (TCP) | Your web app's port | Inbound from browsers |
 | ICE checks, DTLS, SRTP, SRTCP | UDP | One port per call: ephemeral, or from `Ports` | Inbound and outbound, to and from browsers |
 | STUN, when `IceServers` has a `stun:` entry | UDP | The same port | Outbound to the STUN server, 3478 unless the URI names a port |
-| TURN, when `IceServers` has a `turn:` entry | UDP | The same port | Outbound to the TURN server, 3478 unless the URI names a port |
+| TURN over UDP, for a `turn:` entry | UDP | The same port | Outbound to the TURN server, 3478 unless the URI names a port |
+| TURN over TCP, for `turn:host?transport=tcp` | TCP | An ephemeral port per relay | Outbound to the TURN server, 3478 unless the URI names a port |
+| TURN over TLS, for a `turns:` entry | TCP (TLS) | An ephemeral port per relay | Outbound to the TURN server, 5349 unless the URI names a port |
 | SIP media: RTP and RTCP | UDP | An even/odd port pair per call, from `SipRtpMedia.Bind` | Inbound and outbound, to and from the SIP peer |
 
 Signaling uses whatever port ASP.NET Core listens on, the same as the rest of your app. It is ordinary request and response traffic. See [Signaling](/concepts/signaling).
 
-Media is different. Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port for that call. Every packet of the call uses that one socket: STUN connectivity checks and consent checks, Binding requests to `stun:` servers, the DTLS handshake, SRTP audio, SRTCP reports multiplexed on the same port, and TURN messages and ChannelData when the call relays.
+Media is different. Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port for that call. Every UDP packet of the call uses that one socket: STUN connectivity checks and consent checks, Binding requests to `stun:` servers, the DTLS handshake, SRTP audio, SRTCP reports multiplexed on the same port, and TURN messages and ChannelData when the call relays over UDP. A relay over TCP or TLS has its own outbound TCP connection from an ephemeral port, and the checks and media through that relay travel on it.
 
 Two calls at once use two different ports, and the next call uses another. To keep every call inside ports you open, set `Ports`; see [Limit Calls To A Port Range](#limit-calls-to-a-port-range).
 
@@ -35,6 +37,7 @@ Two calls at once use two different ports, and the next call uses another. To ke
 
   With TURN:
   Browser <--UDP--> TURN server:3478 <--UDP--> port C
+  Browser <--UDP--> TURN server:443  <--TLS--> outbound TCP
 ```
 
 ## Open The Server For Direct Calls
@@ -127,14 +130,15 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 
 Then the server's media rules shrink to:
 
-- **Outbound UDP** from the call ports to the TURN server's address and port.
-- **Inbound UDP** only for the TURN server's replies. A stateful firewall allows these as return traffic. A stateless filter, such as a network ACL, needs a rule allowing UDP from the TURN server's address to the call ports.
+- **Outbound UDP** from the call ports to the TURN server's address and port, for a `turn:` entry over UDP.
+- **Outbound TCP** to the TURN server's port, for `turn:host?transport=tcp` and `turns:` entries.
+- **Inbound** traffic only for the TURN server's replies. A stateful firewall allows these as return traffic. A stateless filter, such as a network ACL, needs a rule allowing UDP from the TURN server's address to the call ports, and TCP return traffic.
 
 Relay-only calls send no Binding requests to `stun:` servers.
 
 No inbound UDP from browsers is needed at all. The TURN server's own firewall is where browsers connect: its listening port and its relay port range. [TURN And Relay](/guides/turn-and-relay#run-coturn-for-development) covers configuring it.
 
-The server's TURN client speaks UDP only. `turns:` URIs and TURN over TCP or TLS are not supported, so outbound UDP to the TURN server is required.
+A server whose network allows no outbound UDP can still make relay-only calls through `turn:host?transport=tcp` or `turns:host:443`: the relay reaches browsers over UDP from the TURN server, not from the call server. With all three transports configured, the call prefers the UDP relay, then TCP, then TLS; see [TURN And Relay](/guides/turn-and-relay#turn-over-tcp-and-tls).
 
 ## Find Your Ephemeral Port Range
 
@@ -165,7 +169,8 @@ A cloud VM usually sits behind a security group or network firewall rule set as 
 | Inbound TCP, web port | Yes | Yes |
 | Inbound UDP, call ports, any source | Yes | No |
 | Outbound UDP to the STUN server | When `IceServers` has a `stun:` entry | No |
-| Outbound UDP to the TURN server | When `IceServers` has a `turn:` entry | Yes |
+| Outbound UDP to the TURN server | When `IceServers` has a `turn:` entry over UDP | Yes, for a `turn:` entry over UDP |
+| Outbound TCP to the TURN server | When `IceServers` has a `?transport=tcp` or `turns:` entry | Yes, for those entries |
 
 A VM with a private interface address and a public address also needs `AdvertisedAddress` set to the public address. See [Network Scenarios](/guides/network-scenarios#cloud-vm-with-a-private-and-a-public-address).
 
@@ -176,8 +181,8 @@ A VM with a private interface address and a public address also needs `Advertise
 | `BindAddress` | `IPAddress` | `IPAddress.Any` | The local address each call's UDP socket binds to. |
 | `Ports` | `UdpPortRange?` | `null` | The UDP ports a call may bind; the first free one is used. Null lets the operating system pick an ephemeral port. |
 | `AdvertisedAddress` | `IPAddress?` | `null` | The address in the host candidate, which browsers send their checks to. |
-| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. A `stun:host` or `turn:host` URI without a port uses 3478. |
-| `IcePolicy` | `IceGatheringPolicy` | `All` | `RelayOnly` leaves out the host candidate, so no inbound UDP from browsers is needed. |
+| `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. A `stun:host` or `turn:host` URI without a port uses 3478, `turns:host` uses 5349. |
+| `IcePolicy` | `IceGatheringPolicy` | `All` | `RelayOnly` gathers and pairs only relay candidates, so no inbound UDP from browsers is needed. |
 
 ## Pitfalls
 
@@ -195,7 +200,7 @@ The `POST /offer` succeeds and the browser gets an answer, so signaling looks fi
 
 ### Outbound UDP Blocked
 
-A server that cannot send UDP cannot make calls, even through TURN. With relay-only, the call gathers no candidate and the `POST` fails with HTTP 500 and `ice_failed`.
+A server that cannot send UDP connects only through a relay over TCP or TLS. With relay-only and no such entry, the call gathers no candidate and the `POST` fails with HTTP 500 and `ice_failed`. Add `turn:host?transport=tcp` or `turns:host:443`.
 
 ### The Wrong Address Advertised
 
