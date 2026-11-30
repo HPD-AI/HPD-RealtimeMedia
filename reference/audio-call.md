@@ -1,10 +1,15 @@
 # AudioCall
 
-Every public member of `AudioCall`, the base class of every call, and the types it uses: states, failures, the exception, how a call ends, its statistics, DTMF, and the options every call kind shares. This page is for developers who write call handlers or need the exact behavior behind them.
+Every public member of `AudioCall`, the base class of every call, and the types it uses: identity, states, failures, the exception, how a call ends, its statistics, playback, DTMF, and the options every call kind shares. This page is for developers who write call handlers or need the exact behavior behind them.
 
 | Type | Kind | Namespace | Summary |
 | --- | --- | --- | --- |
 | `AudioCall` | abstract class | `HPD.Audio.Calls` | One audio call of any kind: its audio, state, failure, end, and statistics. |
+| `AudioCallParty` | record | `HPD.Audio.Calls` | One side of a call: number, URI, display name, or application identity. |
+| `AudioCallIdentity` | record | `HPD.Audio.Calls` | The route, caller, and called party a call kind passes to the base constructor. |
+| `AudioCallPlayback` | class | `HPD.Audio.Calls` | What the listener has heard of the outbound audio: played, queued, marks, events. |
+| `AudioPlaybackMark`, `AudioPlaybackClear`, `AudioPlaybackResult`, `AudioPlaybackEvent` | class, record structs | `HPD.Audio.Calls` | A point in the outbound audio, a clear's cut, a playback's result, and one playback change. |
+| `AudioPlaybackAccuracy`, `AudioPlaybackOutcome`, `AudioPlaybackMarkOutcome`, `AudioPlaybackEventKind` | enums | `HPD.Audio.Calls` | How playback is known, and how playbacks, marks, and events end. |
 | `AudioCallOptions` | abstract record | `HPD.Audio.Calls` | Options every call kind shares. |
 | `AudioCallDirection` | enum | `HPD.Audio.Calls` | Which side placed a call. |
 | `AudioCallState` | enum | `HPD.Audio.Calls` | The call's state, named as `RTCPeerConnectionState` names it. |
@@ -20,7 +25,7 @@ Every public member of `AudioCall`, the base class of every call, and the types 
 | `DtmfToneDetector`, `DtmfDetectorOptions` | class, record | `HPD.Audio.Calls` | Finds Q.23 digits in decoded mono 16-bit PCM. |
 | `DtmfDeduplicator` | class | `HPD.Audio.Calls` | Merges in-band and out-of-band digits so a key sent both ways is delivered once. |
 
-All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Audio.Primitives`. `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call), a [`CarrierAudioCall`](/reference/carrier-audio-call), and a [`SipAudioCall`](/reference/sip-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
+All of them are in the `HPD-Audio.Calls` package, which depends on `HPD-Audio.Primitives` and `HPD-Audio.Resampling` (for `PlayAsync`). `HPD-RealtimeMedia` brings it in. A [`WebRtcAudioCall`](/reference/webrtc-audio-call), a [`CarrierAudioCall`](/reference/carrier-audio-call), and a [`SipAudioCall`](/reference/sip-audio-call) are `AudioCall`s, and an [`AudioCallHost`](/reference/audio-call-host) hands every handler one typed `AudioCall`.
 
 ## AudioCall
 
@@ -28,25 +33,32 @@ All of them are in the `HPD-Audio.Calls` package, which depends only on `HPD-Aud
 public abstract class AudioCall : IAsyncDisposable
 ```
 
-One audio call of any kind. `InboundAudio` and `OutboundAudio` carry the audio, `State` follows the connection, and `HangUpAsync` or disposal ends it. Both audio endpoints exist before the call connects and stay the same objects for the whole call, so a handler or an `AudioBridge` can wire them up front. Inbound audio arrives once media flows; outbound frames are dropped, not queued, until the call kind opens its outbound path: when the call connects, or earlier for early media the call kind starts on purpose.
+One audio call of any kind. `From`, `To`, and `Route` say who it is between, `InboundAudio` and `OutboundAudio` carry the audio, `State` follows the connection, and `HangUpAsync` or disposal ends it. Both audio endpoints exist before the call is admitted, are never null, and stay the same objects for the whole call, so a handler or an `AudioBridge` can wire them up front. Inbound audio arrives once media flows; outbound frames are dropped, not queued, until the call kind opens its outbound path: when the call connects, or earlier for early media the call kind starts on purpose.
 
-Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescription` and renegotiation, `RtpAudioCall` for `Session`, [`CarrierAudioCall`](/reference/carrier-audio-call) for `Info` and `CarrierStatistics`.
+Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescription` and renegotiation, `RtpAudioCall` for `Session`, [`CarrierAudioCall`](/reference/carrier-audio-call) for `Info` and `CarrierStatistics`, [`SipAudioCall`](/reference/sip-audio-call) for `Info`, hold, and transfer. Identity needs no cast.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
 | `Id` | property | The call id, such as `pc_3f9a0c51d2e87b46` for a WebRTC call, or the carrier's call id for a phone call. |
 | `Direction` | property | Which side placed the call. |
+| `From`, `To` | property | The caller and the called party, or null when the route does not know them. |
+| `Route` | property | The route that carries the call, such as `webrtc`, `twilio`, or `sip:telnyx`. |
+| `SetupActivityContext` | property | The context of the call's `call.setup` span. |
 | `State` | property | The call's state. |
 | `Failure` | property | Why the call failed, or null. |
 | `End` | property | Why the call ended, or null while it runs. |
 | `InboundAudio` | property | Decoded audio from the peer. |
 | `OutboundAudio` | property | The sink for audio to send. |
+| `CanReceiveAudio`, `CanSendAudio` | property | Which directions the call carries, as negotiated. |
 | `Statistics` | property | A snapshot of the media counters. |
+| `Playback` | property | What the listener has heard of the outbound audio. |
 | `CanSendDtmf` | property | Whether `SendDtmfAsync` can send digits on this call. |
+| `ReadAudioAsync` | method | Reads the peer's audio until the inbound side completes. |
+| `PlayAsync` | method | Plays a source or samples in real time and returns how far it got. |
 | `ReadStateChangesAsync` | method | Reads the current state and every later change until the call closes. |
 | `ReadDtmfAsync` | method | Reads the DTMF digits received from the peer until the call closes. |
 | `SendDtmfAsync` | method | Sends DTMF digits, when the call kind can. |
-| `ClearOutboundAudioAsync` | method | Drops outbound audio written but not yet sent. |
+| `ClearOutboundAudioAsync` | method | Drops outbound audio written but not yet played and returns the cut. |
 | `WaitForConnectedAsync` | method | Waits until the call connects, or throws why it could not. |
 | `WaitForEndAsync` | method | Waits until the call has failed or closed. |
 | `HangUpAsync` | method | Ends the call with a reason. |
@@ -67,6 +79,39 @@ public AudioCallDirection Direction { get; }
 ```
 
 Which side placed the call, set by the call kind when it creates the call: `Inbound` when the peer called and this side answered, `Outbound` when this side placed it. A WebRTC call from `AnswerAsync` (and so every call `WebRtcAudioCallEndpoint` admits) is `Inbound`, and one from `OfferAsync` is `Outbound`. A `CarrierAudioCall` takes the carrier's direction, `CarrierCallInfo.Direction`. A `SipAudioCall` is `Inbound` for an INVITE a `SipEndpoint` accepted and `Outbound` for one it placed with `PlaceCallAsync`, including a call placed for an accepted transfer. See [AudioCallDirection](#audiocalldirection).
+
+### From And To
+
+```csharp
+public AudioCallParty? From { get; }
+public AudioCallParty? To { get; }
+```
+
+`From` is the caller, whatever the direction, and `To` the called party; for an outbound call `From` is this side. Each is null when the route does not know the party. The call kind fixes both when it creates the call, from what its route knows:
+
+| Call kind | `From` and `To` |
+| --- | --- |
+| `SipAudioCall` | `Number` in E.164 from the caller and called numbers, `Uri` from the SIP URIs, `DisplayName` from the caller's display name. A trusted P-Asserted-Identity wins; a private caller has `DisplayName` `Anonymous` and no number or URI. |
+| `CarrierAudioCall` | `Number` from the carrier's from and to, normalized to E.164; text that is not a phone number, such as `client:alice`, goes in `Uri`. |
+| `WebRtcAudioCall` | Null, unless the application identifies the caller: `WebRtcRouteOptions.IdentifyCaller` in ASP.NET Core, or the `caller` argument of `WebRtcAudioCallEndpoint.HandleOfferAsync`, becomes `From`. |
+
+See [AudioCallParty](#audiocallparty) and [Call Identity](/guides/call-identity).
+
+### Route
+
+```csharp
+public string Route { get; }
+```
+
+The route that carries the call: `webrtc` (`WebRtcAudioCall.RouteName`), a carrier name such as `twilio` (`TwilioCarrier.CarrierName`), `sip:` and a trunk name, or `sip` for a SIP call without a trunk (`SipAudioCall.RouteName(trunk)`). Route names come from configuration, so they are safe in logs and metric tags.
+
+### SetupActivityContext
+
+```csharp
+public ActivityContext SetupActivityContext { get; }
+```
+
+The context of the call's `call.setup` span, for linking the application's own spans to it. It is default when nothing listened to the `HPD.RealtimeMedia` activity source or the call was not admitted to a host. See [Metrics And Events](/reference/metrics-and-events).
 
 ### State
 
@@ -95,17 +140,17 @@ Why the call ended, or null while it runs. A failure sets it to `Failed`. Otherw
 ### InboundAudio
 
 ```csharp
-public IAudioSource? InboundAudio { get; }
+public IAudioSource InboundAudio { get; }
 ```
 
-Decoded audio from the peer, as 16-bit PCM frames in the negotiated codec's sample rate and channel count. It buffers up to `InboundFrameCapacity` frames and drops frames beyond that. It completes when the call closes, so a reader takes the frames that already arrived and then sees `HasFrame` false. A host closes a call as soon as it fails, so under a host the read loop also finishes on failure.
+Decoded audio from the peer, as 16-bit PCM frames in the call's format. It buffers up to `InboundFrameCapacity` frames and drops frames beyond that. It completes when the call closes, so a reader takes the frames that already arrived and then sees `HasFrame` false. A host closes a call as soon as it fails, so under a host the read loop also finishes on failure. `ReadAudioAsync` reads it as an `await foreach`.
 
-Null when `AudioCallOptions.InboundAudioSink` is set, or when the call does not receive. See [Audio Frames](/concepts/audio-frames).
+It is never null. When `AudioCallOptions.InboundAudioSink` is set, or the call does not receive (`CanReceiveAudio` false), it is a source that is already completed. It throws `InvalidOperationException` only for a call kind that has not created its endpoints; every call kind creates them before the call is admitted. See [Audio Frames](/concepts/audio-frames).
 
 ### OutboundAudio
 
 ```csharp
-public IAudioSink? OutboundAudio { get; }
+public IAudioSink OutboundAudio { get; }
 ```
 
 The sink for audio to send, in the same PCM format as `InboundAudio`; `PreferredFormat` gives it. The format stays the same for the whole call, even when the call kind's media changes codec underneath. Frames written before the call kind opens its outbound path (on connect for WebRTC and carrier calls; on connect, or when early media starts on an incoming call, for SIP calls) are dropped and `TryWrite` returns true. Once the call closes, `TryWrite` returns false.
@@ -120,7 +165,16 @@ Once the path is open, the call kind's outbound path decides queuing. An RTP cal
 
 The sink also implements `IClearableAudioSink` (from `HPD.Audio.Primitives`): `QueuedDuration` is the audio waiting to be sent, and `ClearAsync` drops it, as `ClearOutboundAudioAsync` does. Without a queue, `QueuedDuration` is zero and clearing does nothing.
 
-Null when the call does not send.
+It is never null. When the call does not send (`CanSendAudio` false), it is completed and drops what is written.
+
+### CanReceiveAudio And CanSendAudio
+
+```csharp
+public bool CanReceiveAudio { get; }
+public bool CanSendAudio { get; }
+```
+
+Whether the call receives and sends audio, as negotiated. A one-way negotiation, such as an answer that only receives, sets one of them false; the endpoint for that direction stays and is completed. A direction never widens again during the call.
 
 ### Statistics
 
@@ -129,6 +183,55 @@ public abstract AudioCallStatistics Statistics { get; }
 ```
 
 A snapshot of the call's media counters. Every field is zero or null before media runs. Read it as often as you like; each read builds a new snapshot. See [AudioCallStatistics](#audiocallstatistics) and [Call Quality](/guides/call-quality).
+
+### Playback
+
+```csharp
+public AudioCallPlayback Playback { get; }
+```
+
+What the listener has heard of `OutboundAudio`: the audio played and still queued, marks in the audio, and playback events, with the accuracy the route allows. See [AudioCallPlayback](#audiocallplayback).
+
+### ReadAudioAsync
+
+```csharp
+public IAsyncEnumerable<AudioFrame> ReadAudioAsync(CancellationToken cancellationToken = default)
+```
+
+Reads `InboundAudio` until the call's inbound side completes: when the call ends, or at once when `CanReceiveAudio` is false. Each frame is valid until the next `MoveNextAsync`. One reader at a time. It throws `InvalidOperationException` when `InboundAudioSink` is set, since the sink receives the frames.
+
+```csharp
+await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+{
+    call.OutboundAudio.TryWrite(frame); // echo
+}
+```
+
+### PlayAsync
+
+```csharp
+public Task<AudioPlaybackResult> PlayAsync(IAudioSource source, CancellationToken cancellationToken = default)
+public Task<AudioPlaybackResult> PlayAsync(ReadOnlyMemory<short> samples, AudioFormat format, CancellationToken cancellationToken = default)
+```
+
+Plays a source, or interleaved PCM16 samples, to the peer in real time. The audio is converted to `OutboundAudio.PreferredFormat`, resampled and mixed to its channel count, and written as 20 ms frames on the call's clock, with at most 200 ms queued so that `ClearOutboundAudioAsync` takes effect at once. Input is PCM16 at 8, 16, 24, 32, 44.1, or 48 kHz; mono and stereo convert to the call's channels, and more channels are averaged into mono. The caller keeps the source: playing neither completes nor disposes it. Audio written before the outbound path opens is dropped. One playback at a time. It allocates nothing per frame once it runs.
+
+| Exception | When |
+| --- | --- |
+| `ArgumentNullException` | `source` is null. |
+| `ArgumentException` | `samples` does not hold whole sample frames of `format`. |
+| `NotSupportedException` | The format cannot be converted, such as an unsupported rate; the message names it. |
+| `AudioCallException` with `InvalidState` | The call ended before the playback started, or `CanSendAudio` is false. |
+
+The result is an [`AudioPlaybackResult`](#audioplaybackresult): how much of this playback's audio played, and how it ended. `AudioSources.Tone`, `AudioSources.Silence`, and `WavAudioSource` (in `HPD.Audio.Primitives`) make sources to play. [Play Audio](/guides/play-audio) shows them.
+
+```csharp
+AudioPlaybackResult result = await call.PlayAsync(new WavAudioSource("greeting.wav"), ct);
+if (result.Outcome == AudioPlaybackOutcome.Cleared)
+{
+    Console.WriteLine($"The caller heard {result.Played.TotalSeconds:F1} s of the greeting");
+}
+```
 
 ### ReadStateChangesAsync
 
@@ -195,14 +298,17 @@ A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCor
 ### ClearOutboundAudioAsync
 
 ```csharp
-public ValueTask ClearOutboundAudioAsync(CancellationToken cancellationToken = default)
+public ValueTask<AudioPlaybackClear> ClearOutboundAudioAsync(CancellationToken cancellationToken = default)
 ```
 
-Drops the outbound audio written but not yet sent, such as speech the listener interrupted. `OutboundAudio` stays open and accepts new frames, and the next frame starts a new talkspurt. It completes at once when the call does not send, has not connected, or keeps no queue (an RTP call with `Pacing` null).
+Drops the outbound audio written but not yet played, such as speech the listener interrupted, and returns where the cut fell on the playback timeline. `OutboundAudio` stays open and accepts new frames, and the next frame starts a new talkspurt. A running `PlayAsync` stops with `Cleared`, and pending marks resolve as `Cleared`.
+
+On an RTP call `PlayedAt` is the exact position sent. On a carrier the call also tells the carrier to drop what it buffered, and `PlayedAt` is the last position the carrier confirmed plus the time since, at most what was sent. It completes at once, with nothing discarded, when the call does not send or keeps no queue (an RTP call with `Pacing` null).
 
 ```csharp
 // The caller started speaking over the reply: stop it now.
-await call.ClearOutboundAudioAsync();
+AudioPlaybackClear cut = await call.ClearOutboundAudioAsync();
+Console.WriteLine($"Heard up to {cut.PlayedAt}; {cut.Discarded} never played");
 ```
 
 ### WaitForConnectedAsync
@@ -250,20 +356,149 @@ The same as `HangUpAsync()`: ends the call with `HungUp`.
 A call kind derives from `AudioCall` and uses its protected members to run the audio endpoints:
 
 ```csharp
-protected AudioCall(string id, AudioCallDirection direction, AudioCallOptions options);
+protected AudioCall(string id, AudioCallDirection direction, AudioCallIdentity identity, AudioCallOptions options);
 protected AudioFormat? AudioEndpointFormat { get; }
+protected virtual TimeProvider TimeProvider { get; }
 protected void CreateAudioEndpoints(AudioFormat pcm, bool canReceive, bool canSend);
-protected void AttachOutbound(IAudioSink? sink);
+protected void RestrictAudioDirections(bool canReceive, bool canSend);
+protected void AttachOutbound(IAudioSink? sink, IAudioPlaybackTracker? playback = null);
 protected void OpenOutbound();
 ```
 
 | Member | Behavior |
 | --- | --- |
-| Constructor | Sets `Id`, `Direction`, and the options. Throws `ArgumentOutOfRangeException` for an undefined direction or a non-positive `InboundFrameCapacity`. |
+| Constructor | Sets `Id`, `Direction`, `Route`, `From`, `To`, and the options; identity is fixed for the life of the call. Throws `ArgumentException` for an empty id or route, and `ArgumentOutOfRangeException` for an undefined direction or a non-positive `InboundFrameCapacity`. |
 | `AudioEndpointFormat` | The PCM format of both endpoints, or null before `CreateAudioEndpoints`. |
-| `CreateAudioEndpoints` | Creates `InboundAudio` (or wires `InboundAudioSink`) and `OutboundAudio` in one PCM format. A call kind may call it from its constructor, before any media is negotiated. It runs once per call; a second call throws `InvalidOperationException`. |
-| `AttachOutbound` | Sets where `OutboundAudio` frames go once the outbound path is open, or null for nowhere. A later call replaces the target, such as a replacement media session, and keeps the gate's state. |
+| `TimeProvider` | The clock `PlayAsync` paces with; `TimeProvider.System` unless the call kind returns its own. |
+| `CreateAudioEndpoints` | Creates `InboundAudio` (or wires `InboundAudioSink`) and `OutboundAudio` in one PCM format, before the call is admitted. A direction the call does not carry gets a completed endpoint. It runs once per call; a second call throws `InvalidOperationException`. |
+| `RestrictAudioDirections` | Narrows the directions once negotiation shows fewer, such as an answer that only receives. The stopped direction's endpoint completes; the endpoints stay the same objects. A direction cannot be widened again. |
+| `AttachOutbound` | Sets where `OutboundAudio` frames go once the outbound path is open, or null for nowhere. A later call replaces the target, such as a replacement media session, and keeps the gate's state. `Playback` follows the sink's timeline when it implements `IAudioPlaybackTracker` (or `playback`, when the sink wraps the tracking sink in a conversion); otherwise audio counts as played when handed to the sink. Replacing or detaching the sink resolves pending marks as `Cleared`. |
 | `OpenOutbound` | Opens the outbound path. Before it, frames are dropped even with a sink attached, so a call kind can attach its media early (to receive early media, say) without the application being heard. Opening an open path does nothing. `WebRtcAudioCall` and `CarrierAudioCall` open it when they connect; `SipAudioCall` opens it when it connects or starts early media, so an outbound SIP call never sends audio before the 200 OK. |
+
+## AudioCallParty
+
+```csharp
+public sealed record AudioCallParty
+{
+    public string? Number { get; init; }
+    public string? Uri { get; init; }
+    public string? DisplayName { get; init; }
+    public string? UserId { get; init; }
+    public override string ToString();
+}
+```
+
+One side of a call, as the route knows it. Every member is optional.
+
+| Member | Meaning |
+| --- | --- |
+| `Number` | The phone number in E.164 with its plus, such as `+15551234567`, or null. |
+| `Uri` | A URI such as `sip:alice@example.com`, or carrier text that is not a number, such as `client:alice`. |
+| `DisplayName` | The display name, or null. |
+| `UserId` | An application identity, such as the authenticated user of a browser call. |
+| `ToString` | `Number`, else `Uri`, else `UserId`, else `DisplayName`, else `unknown`. |
+
+A number or URI identifies a person; the library logs them only at Debug unless `LogCallerIdentity` is on. See [Observability](/guides/observability).
+
+## AudioCallIdentity
+
+```csharp
+public sealed record AudioCallIdentity(string Route, AudioCallParty? From = null, AudioCallParty? To = null);
+```
+
+What a call kind passes to the `AudioCall` constructor: the route and both parties.
+
+## AudioCallPlayback
+
+```csharp
+public sealed class AudioCallPlayback
+{
+    public const int MaxPendingMarks = 256;
+    public TimeSpan Played { get; }
+    public TimeSpan Queued { get; }
+    public AudioPlaybackAccuracy Accuracy { get; }
+    public long DroppedEvents { get; }
+    public AudioPlaybackMark Mark(string? name = null);
+    public IAsyncEnumerable<AudioPlaybackEvent> ReadEventsAsync(CancellationToken cancellationToken = default);
+}
+```
+
+What the listener has heard of a call's outbound audio. The playback timeline starts at zero when the call opens its outbound path (on connect, or for early media) and counts only the call's own audio: silence a call kind sends on its own, and DTMF an RTP call sends as telephone events, do not count. A clear drops the queued audio and the timeline continues from the cut. When the call kind replaces or detaches its outbound path, the timeline continues from what had played and pending marks resolve as `Cleared`. Reading and marking are thread-safe; tracking allocates nothing per frame, and each mark allocates once.
+
+| Member | Behavior |
+| --- | --- |
+| `Played` | The audio played since the outbound path opened: sent to the network, or confirmed by the carrier, per `Accuracy`. |
+| `Queued` | Written but not yet played: queued locally, or sent and not yet confirmed. |
+| `Accuracy` | How the call knows what played; `Sent` while it has no outbound path. |
+| `Mark` | Places a mark at the end of the queued audio. Throws `InvalidOperationException` when 256 marks are already waiting. A mark at an empty queue resolves `Played` at once; a mark placed after the call ended resolves `CallEnded`. The name stays local; it is not sent to the peer. |
+| `ReadEventsAsync` | Reads playback changes until the call closes, per change, never per frame. Any number of readers; each holds 128 unread events and drops its oldest beyond that, counted in `DroppedEvents`. |
+
+| Route | `Accuracy` | What `Played` means |
+| --- | --- | --- |
+| SIP, WebRTC (RTP) | `Sent` | Audio handed to the network. The far end's network and jitter buffer, typically 40-200 ms, are not visible. |
+| Twilio (carrier with marks) | `CarrierConfirmed` | Audio the carrier confirmed by echoing a mark. The call places a mark every 200 ms of audio and at each user mark, so `Played` lags by at most about 200 ms. |
+| Carriers without marks | `Sent` | As RTP. |
+
+```csharp
+AudioPlaybackMark endOfSentence = call.Playback.Mark("sentence-1");
+AudioPlaybackMarkOutcome outcome = await endOfSentence.Reached;
+Console.WriteLine($"{endOfSentence}: {outcome}");
+```
+
+### AudioPlaybackMark
+
+```csharp
+public sealed class AudioPlaybackMark
+{
+    public string? Name { get; }
+    public TimeSpan Position { get; }
+    public Task<AudioPlaybackMarkOutcome> Reached { get; }
+}
+```
+
+A point in the outbound audio. `Reached` completes in mark order with `Played` once the audio before it played, `Cleared` when a clear dropped it or the outbound path was replaced first, or `CallEnded` when the call ended first. It never faults or cancels.
+
+### AudioPlaybackClear
+
+```csharp
+public readonly record struct AudioPlaybackClear(TimeSpan PlayedAt, TimeSpan Discarded);
+```
+
+Where a clear cut the audio: `PlayedAt` had played, and `Discarded` was written but never plays.
+
+### AudioPlaybackResult
+
+```csharp
+public readonly record struct AudioPlaybackResult(TimeSpan Played, AudioPlaybackOutcome Outcome);
+```
+
+How far a `PlayAsync` got: how much of its own audio played, per `Accuracy`, and how it ended.
+
+| `AudioPlaybackOutcome` | Meaning |
+| --- | --- |
+| `Completed` | The whole source played. |
+| `Cleared` | A clear cut it off; `Played` is up to the cut. |
+| `CallEnded` | The call ended while it played. |
+| `Canceled` | The caller's token stopped it; what was queued still plays unless cleared. |
+
+### AudioPlaybackEvent
+
+```csharp
+public readonly record struct AudioPlaybackEvent
+{
+    public AudioPlaybackEventKind Kind { get; init; }
+    public TimeSpan Position { get; init; }
+    public AudioPlaybackMark? Mark { get; init; }
+    public AudioPlaybackClear Clear { get; init; }
+}
+```
+
+| `Kind` | `Position` | Also set |
+| --- | --- | --- |
+| `Started` | Where audio began after silence. | |
+| `MarkReached` | The mark's position. | `Mark` |
+| `Cleared` | Where the clear cut the audio. | `Clear` |
+| `Drained` | Where everything written had played and the audio stopped. | |
 
 ## AudioCallOptions
 
@@ -280,7 +515,7 @@ The options every call kind shares. Each kind derives its own record: `RtpAudioC
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded inbound frames directly on the call's media loop, with no copy and no queue. Frames are valid only during the call. When set, `InboundAudio` is null. See [Allocation-Free Audio](/guides/allocation-free-audio). |
+| `InboundAudioSink` | `IAudioFrameViewSink?` | null | Receives decoded inbound frames directly on the call's media loop, with no copy and no queue. Frames are valid only during the call. When set, `InboundAudio` is a completed source and `ReadAudioAsync` throws. See [Allocation-Free Audio](/guides/allocation-free-audio). |
 | `InboundFrameCapacity` | `int` | 50 | How many decoded frames `InboundAudio` buffers before dropping. Must be positive. |
 | `DetectInBandDtmf` | `bool` | false | Runs a `DtmfToneDetector` on the decoded inbound audio and publishes the digits it finds with `DtmfSource.InBand`. An in-band digit is delivered 200 ms after its tone ends, and dropped when the same key arrives out-of-band within 200 ms. Costs CPU on every inbound frame. Call kinds without decoded inbound audio ignore it. |
 
@@ -557,6 +792,7 @@ Merges in-band digits with out-of-band ones (`Rfc4733` or `Carrier`) of the same
 ## Related
 
 - [AudioCallHost](/reference/audio-call-host): runs a handler for every call and ends it.
+- [Play Audio](/guides/play-audio) and [Call Identity](/guides/call-identity): `PlayAsync`, the sources, barge-in, and `From`, `To`, and `Route` in use.
 - [WebRtcAudioCall](/reference/webrtc-audio-call) and [SipAudioCall](/reference/sip-audio-call): the WebRTC and SIP calls and their options.
 - [Failure Reasons](/reference/failure-reasons): every reason, where it surfaces, and how to respond.
 - [How A Call Works](/concepts/how-a-call-works): the layers behind these members.

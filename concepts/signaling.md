@@ -10,7 +10,7 @@ WebRTC defines what the descriptions contain, but not how they travel. Before th
 
 ## How HPD-RealtimeMedia Solves It
 
-The descriptions are SDP text. `WebRtcAudioCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcAudioCallEndpoint` and `MapWebRtcAudioCalls` supply one transport, HTTP, for the common case of a browser calling a server. The endpoint admits each new call to an `AudioCallHost`, which runs your handler for it:
+The descriptions are SDP text. `WebRtcAudioCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcAudioCallEndpoint`, added with `AddWebRtc` and mapped with `MapAudioCalls`, supplies one transport, HTTP, for the common case of a browser calling a server. The endpoint admits each new call to an `AudioCallHost`, which runs your handler for it:
 
 ```text:no-line-numbers
 Browser                        Endpoint              WebRtcAudioCall
@@ -146,7 +146,7 @@ public static class Placing
 }
 ```
 
-You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`. To keep HTTP but use another web framework, call `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
+You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`, as [AudioCallHost](/reference/audio-call-host#admitasync) shows. To keep HTTP but use another web framework, call `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
 
 ## Where To Learn More
 

@@ -4,11 +4,10 @@ Every public member of `TwilioCarrier`, its options, the dialing and status type
 
 | Type | Kind | Summary |
 | --- | --- | --- |
-| `TwilioCarrier` | sealed class | Twilio as a `Carrier`: webhooks, TwiML, the status callback, REST hang-up and dialing. |
-| `TwilioCarrierOptions` | sealed class | The account, its secrets, REST settings, and signature checks. |
+| `TwilioCarrier` | sealed class | Twilio as a `Carrier` and an `IAudioCallDialer`: webhooks, TwiML, the status callback, REST hang-up and dialing. |
+| `TwilioCarrierOptions` | sealed record | The account, its secrets, REST settings, signature checks, the default caller ID, and logging. |
 | `TwilioSignatureAlgorithm` | enum | The HMAC a webhook signature uses. |
 | `TwilioDialRequest` | sealed class | An outbound call to place. |
-| `TwilioOutboundCall` | sealed record | A call `DialAsync` placed. |
 | `TwilioCallStatus` | sealed record | A call-status callback from Twilio. |
 | `TwilioRestException` | sealed class | A REST request Twilio refused. |
 | `TwilioProtocol` | sealed class | Twilio Media Streams messages, as an `ICarrierProtocol`. |
@@ -26,12 +25,32 @@ dotnet add package HPD-Audio.Carriers.Twilio
 public static TwilioCarrier AddTwilio(this CarrierCallsBuilder builder, TwilioCarrierOptions options)
 ```
 
-Creates a `TwilioCarrier`, adds it to the builder, and returns it, so you can dial out and end calls through it. Throws `ArgumentException` when the options are invalid or a carrier named `twilio` was already added. With `MapCarrierCalls(host, pattern, configure)`, the carrier is disposed when the application stops; otherwise dispose it yourself.
+Creates a `TwilioCarrier`, adds it to the builder, and returns it, so you can dial out and end calls through it. Throws `ArgumentException` when the options are invalid or a carrier named `twilio` was already added. Dispose the carrier yourself when the application stops.
+
+In ASP.NET Core, add Twilio to the application's audio calls instead, with `AddTwilio(builder.Configuration.GetSection("Twilio"))` or `AddTwilio(provider => new TwilioCarrierOptions { ... })` on the builder `AddAudioCalls` returns. The application creates the carrier, serves it under `/phone/twilio` once `MapAudioCalls` maps it, resolves it as `TwilioCarrier`, places calls on it through `IAudioCallDialer`, and disposes it when it stops. See [Hosting Extensions](/reference/hosting-extensions) and the `Twilio` keys on [Configuration Schema](/reference/configuration-schema).
+
+```csharp
+using HPD.Audio.Calls;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+{
+    Console.WriteLine($"{call.Direction} call {call.Id} from {call.From} on {call.Route}");
+    await foreach (var frame in call.ReadAudioAsync(ct))
+        call.OutboundAudio.TryWrite(frame);
+})
+.AddTwilio(builder.Configuration.GetSection("Twilio"));
+
+var app = builder.Build();
+app.UseWebSockets();
+app.MapAudioCalls(); // POST /phone/twilio, its media socket, and /phone/twilio/status
+app.Run();
+```
 
 ## TwilioCarrier
 
 ```csharp
-public sealed partial class TwilioCarrier : Carrier, IDisposable
+public sealed partial class TwilioCarrier : Carrier, IAudioCallDialer, IDisposable
 ```
 
 | Member | Kind | Summary |
@@ -39,6 +58,8 @@ public sealed partial class TwilioCarrier : Carrier, IDisposable
 | `TwilioCarrier(options)` | constructor | A carrier for one Twilio account. |
 | `CarrierName` | constant | `"twilio"`: the name and path segment. |
 | `StatusPath` | constant | `"status"`: the extra path for call-status callbacks. |
+| `DefaultRingingTimeout` | static field | 60 s: how long Twilio lets a dialed call ring when the request names no ringing timeout. |
+| `Routes` | property | `["twilio"]`: the route `IAudioCallDialer` places calls on. |
 | `Name` | property | `CarrierName`. |
 | `AccountSid` | property | The account SID. |
 | `ExtraWebhookPaths` | property | `[StatusPath]`. |
@@ -52,7 +73,7 @@ public sealed partial class TwilioCarrier : Carrier, IDisposable
 | `Matches` | method | Checks that a stream is on this account and for the announced call. |
 | `HandleExtraWebhookAsync` | method | Handles the call-status callback. |
 | `HangUpAsync` | method | Ends a call through the REST API. |
-| `DialAsync` | method | Places an outbound call. |
+| `DialAsync` | methods | Places an outbound call and returns it, connecting. |
 | `Dispose` | method | Disposes the REST client. |
 
 The carrier owns an `HttpClient` for its REST requests; dispose the carrier when the application stops.
@@ -65,7 +86,7 @@ public TwilioCarrier(TwilioCarrierOptions options)
 
 | Exception | When |
 | --- | --- |
-| `ArgumentException` | `AccountSid` is not `AC` followed by 32 lowercase hex digits; `AuthToken` is empty; only one of `ApiKeySid` and `ApiKeySecret` is set; or `ApiBaseUrl` is not an absolute `http` or `https` URL. |
+| `ArgumentException` | `AccountSid` is not `AC` followed by 32 lowercase hex digits; `AuthToken` is empty; only one of `ApiKeySid` and `ApiKeySecret` is set; `ApiBaseUrl` is not an absolute `http` or `https` URL; or `CallerId` is empty. |
 | `ArgumentOutOfRangeException` | `RestTimeout` is not positive. |
 
 ### Signatures
@@ -171,7 +192,17 @@ True when the stream is Twilio's, its `AccountId` equals `AccountSid`, and, when
 public override ValueTask<CarrierHttpResponse> HandleExtraWebhookAsync(string path, CarrierHttpRequest request, CancellationToken cancellationToken)
 ```
 
-Handles a call-status callback on `status`: reads `CallSid`, `CallStatus`, and `Direction`, calls `CallStatusChanged` with a `TwilioCallStatus`, and answers 204. A form without `CallSid` or `CallStatus` gets 400; another path, 404. An exception from `CallStatusChanged` is written with `Trace.TraceWarning`. The endpoint checks the callback's signature first.
+Handles a call-status callback on `status`: reads `CallSid`, `CallStatus`, and `Direction`, ends a dialed call still waiting for its stream when the status is final, calls `CallStatusChanged` with a `TwilioCallStatus`, and answers 204. A form without `CallSid` or `CallStatus` gets 400; another path, 404. An exception from `CallStatusChanged` is logged as a Warning (event 4200). The endpoint checks the callback's signature first.
+
+| Final status | A dialed call that has no stream yet |
+| --- | --- |
+| `busy` | Fails with `RemoteBusy` |
+| `no-answer` | Fails with `NoAnswer` |
+| `failed` | Fails with `Unreachable` |
+| `canceled` | Fails with `Declined` |
+| `completed` | Ends with `RemoteHungUp` |
+
+Twilio already ended such a call, so no REST hang-up follows.
 
 ### HangUpAsync
 
@@ -179,30 +210,62 @@ Handles a call-status callback on `status`: reads `CallSid`, `CallStatus`, and `
 public ValueTask<bool> HangUpAsync(string callSid, CancellationToken cancellationToken = default)
 ```
 
-Ends a call: `POST /2010-04-01/Accounts/{AccountSid}/Calls/{CallSid}.json` with `Status=completed`, or `Status=canceled` for a call this carrier dialed that has not been answered. Returns true on 200, and on 404 with Twilio error code 20404, which means the call had already ended. A 5xx response or a network failure is retried once after 500 ms. Returns false when Twilio refused or could not be reached, and writes a `Trace.TraceWarning`. Throws `ArgumentException` when `callSid` is not `CA` followed by 32 lowercase hex digits.
+Ends a call: `POST /2010-04-01/Accounts/{AccountSid}/Calls/{CallSid}.json` with `Status=completed`, or `Status=canceled` for a call this carrier dialed that has not been answered. Returns true on 200, and on 404 with Twilio error code 20404, which means the call had already ended. A 5xx response or a network failure is retried once after 500 ms. Returns false when Twilio refused or could not be reached, and logs a Warning (event 4201 or 4202). Throws `ArgumentException` when `callSid` is not `CA` followed by 32 lowercase hex digits.
 
 `CarrierAudioCall` calls it through `CallControl` when it hangs up, unless Twilio already stopped the stream.
 
 ### DialAsync
 
 ```csharp
-public Task<TwilioOutboundCall> DialAsync(TwilioDialRequest request, CancellationToken cancellationToken = default)
+public Task<CarrierAudioCall> DialAsync(TwilioDialRequest request, CancellationToken cancellationToken = default)
+public ValueTask<AudioCall> DialAsync(AudioCallDialRequest request, CancellationToken cancellationToken = default)
 ```
 
-Places an outbound call: `POST /2010-04-01/Accounts/{AccountSid}/Calls.json` with `To`, `From`, `Url` (the webhook URL with `Parameters` in its query), `Method=POST`, and, when set, `Timeout` and the status callback fields. Expects 201 with the call's SID. Not retried. Once answered, the call posts `WebhookUrl` and reaches the host like an incoming call, with direction `Outbound`. See [Outbound Phone Calls](/guides/outbound-phone-calls).
+Places an outbound call: `POST /2010-04-01/Accounts/{AccountSid}/Calls.json` with `To`, `From` (the request's, else `CallerId`), `Url` (the endpoint's webhook `{PublicBaseUrl}{Path}/twilio`, with `Parameters` in its query), `Timeout` when `RingingTimeout` is set, `SendDigits` when `DigitsAfterAnswer` is set, and `StatusCallback` at the carrier's `status` path, with `StatusCallbackEvent` for `initiated`, `ringing`, and `answered` when `ReportProgress` is set. Expects 201 with the call's SID. Not retried.
+
+It returns the call admitted to the endpoint's host, in `Connecting`, with `Id` its CallSid, `Direction` `Outbound`, `Route` `twilio`, `From` the caller ID, and `To` the dialed party. Under the default `AudioCallHandlerStart.Connected`, the host's handler runs once the call connects. Twilio posts the webhook once the call is answered, and the call connects when its media stream starts. A busy, unanswered, failed, or canceled call ends through the status callback, as the table above shows. A call that sees neither a stream nor a final status within the ringing timeout plus 30 seconds fails with `NoAnswer` and is cancelled through the REST API.
+
+The second overload is the `IAudioCallDialer` method for the `twilio` route: it maps `To`, `From`, `RingingTimeout`, `DigitsAfterAnswer`, and `Parameters` to a `TwilioDialRequest`. It throws `ArgumentException` when the request names another route or sets `Id`, since Twilio assigns the id.
+
+The waiting call lives in this process. Behind a load balancer, keep the dial and the media on the same instance, or share `TokenKey`; see [Dialing](/reference/carrier-call-endpoint#dialing). See [Outbound Phone Calls](/guides/outbound-phone-calls).
 
 | Exception | When |
 | --- | --- |
-| `ArgumentException` | `To` or `From` is empty, a URL is not absolute `http` or `https`, or a parameter name is empty or starts with `hpd_`. |
-| `ArgumentOutOfRangeException` | `RingTimeout` is not whole seconds from 5 to 600. |
+| `ArgumentException` | `To` is empty; neither `From` nor `CallerId` gives a caller ID; a parameter name is empty or starts with `hpd_`; or `DigitsAfterAnswer` is not 1 to 32 of `0`-`9`, `A`-`D`, `#`, and `*`. |
+| `ArgumentOutOfRangeException` | `RingingTimeout` is not whole seconds from 5 to 600. |
+| `InvalidOperationException` | No `CarrierCallEndpoint` serves the carrier, or it has no `PublicBaseUrl`. |
+| `AudioCallException` | The host is full (`Busy`); nothing was placed, or the placed call was cancelled again. |
 | `TwilioRestException` | Twilio did not create the call, or answered 201 without a valid SID. |
 | `HttpRequestException` | Twilio could not be reached. |
 | `TimeoutException` | Twilio did not answer within `RestTimeout`. |
 
+```csharp
+using HPD.Audio.Calls;
+using HPD.Audio.Carriers;
+using HPD.Audio.Carriers.Twilio;
+
+static class Dialing
+{
+    public static async Task CallAsync(TwilioCarrier twilio, string number, CancellationToken ct)
+    {
+        CarrierAudioCall call = await twilio.DialAsync(new TwilioDialRequest { To = number, RingingTimeout = TimeSpan.FromSeconds(30) }, ct);
+        try
+        {
+            await call.WaitForConnectedAsync(ct);
+            Console.WriteLine($"{call.Id} answered");
+        }
+        catch (AudioCallException e)
+        {
+            Console.WriteLine($"{call.Id} ended: {e.Reason}"); // RemoteBusy, NoAnswer, Unreachable, Declined
+        }
+    }
+}
+```
+
 ## TwilioCarrierOptions
 
 ```csharp
-public sealed class TwilioCarrierOptions
+public sealed record TwilioCarrierOptions
 ```
 
 | Option | Type | Default | Effect |
@@ -219,7 +282,11 @@ public sealed class TwilioCarrierOptions
 | `MediaSocketSignature` | `CarrierSignatureMode` | `Required` | How the media socket upgrade's signature is checked. The path token is always required. |
 | `HttpHandler` | `HttpMessageHandler?` | null | The handler REST requests go through; null creates a `SocketsHttpHandler`. The carrier does not dispose a handler you give it. |
 | `RestTimeout` | `TimeSpan` | 10 s | How long one REST request may take. Must be positive. |
-| `CallStatusChanged` | `Action<TwilioCallStatus>?` | null | Told about each call-status callback posted to the `status` path. |
+| `CallStatusChanged` | `Action<TwilioCallStatus>?` | null | Told about each call-status callback posted to the `status` path. Dialed calls report their final status there, and their progress too with `ReportProgress`. |
+| `CallerId` | `string?` | null | The caller ID of dialed calls whose request names none, such as one of the account's numbers in E.164; null requires it on each request. Must not be empty. |
+| `LoggerFactory` | `ILoggerFactory?` | null | The carrier's logger (category `HPD.Audio.Carriers.Twilio.TwilioCarrier`, event ids 4200-4399). Null logs nothing. Logs never include the auth token, the API key secret, the SharedKey secret, or signatures; numbers appear only at Debug. |
+
+The options are a record: change one with `options with { ... }`. `ToString` names which secrets are present, never the secrets.
 
 REST requests use HTTP Basic authentication, with the account SID and auth token or the API key SID and secret, and go to:
 
@@ -251,19 +318,11 @@ public sealed class TwilioDialRequest
 | Property | Type | Description |
 | --- | --- | --- |
 | `To` | `string` | Required. The number, SIP address, or client to call, such as `+15551234567`. |
-| `From` | `string` | Required. A Twilio number or verified caller id on the account. |
-| `WebhookUrl` | `string` | Required. The public URL of this carrier's webhook, such as `https://example.ngrok.app/phone/twilio`. |
-| `Parameters` | `IReadOnlyDictionary<string, string>?` | Fields added to the webhook URL's query. With the endpoint's default answer they arrive in `CarrierCallInfo.CustomParameters`. Names starting with `hpd_` are reserved. |
-| `RingTimeout` | `TimeSpan?` | How long Twilio lets the call ring, whole seconds from 5 to 600; null for Twilio's default (60 s). |
-| `StatusCallbackUrl` | `string?` | The public URL Twilio posts progress to (`initiated`, `ringing`, `answered`, `completed`), usually the `status` path. |
-
-## TwilioOutboundCall
-
-```csharp
-public sealed record TwilioOutboundCall(string CallSid, string Status);
-```
-
-`CallSid` is the call's SID; once the call is answered it is the `AudioCall.Id`. `Status` is Twilio's status when the call was created, usually `queued`.
+| `From` | `string?` | A Twilio number or verified caller ID on the account; null for `CallerId`. It is the call's `From`. |
+| `Parameters` | `IReadOnlyDictionary<string, string>?` | Fields added to the query of the webhook Twilio posts once the call is answered. Until the stream starts they are the call's `CarrierCallInfo.CustomParameters`, and with the endpoint's default answer they stay so. Names starting with `hpd_` are reserved. They travel in a URL, so keep personal data out of them. |
+| `RingingTimeout` | `TimeSpan?` | How long Twilio lets the call ring, whole seconds from 5 to 600; null for `DefaultRingingTimeout` (60 s, Twilio's default). |
+| `DigitsAfterAnswer` | `string?` | DTMF digits Twilio sends once the call is answered, such as an extension: up to 32 of `0`-`9`, `A`-`D`, `#`, and `*` (Twilio's `SendDigits`). |
+| `ReportProgress` | `bool` | Also reports `initiated`, `ringing`, and `answered` to `CallStatusChanged`. False by default: only the final status is reported, which is all the call needs. |
 
 ## TwilioCallStatus
 
@@ -320,5 +379,6 @@ Writing reuses one `Utf8JsonWriter`, so media in either direction allocates noth
 
 - [Answer A Phone Call](/getting-started/answer-a-phone-call): Twilio calls end to end.
 - [Outbound Phone Calls](/guides/outbound-phone-calls): `DialAsync` and the status callback.
+- [IAudioCallDialer](/reference/audio-call-dialer): placing calls the same way on every route.
 - [Carrier Security](/guides/carrier-security): signatures and the public URL.
 - [CarrierCallEndpoint](/reference/carrier-call-endpoint): the `Carrier` base class and the endpoint.

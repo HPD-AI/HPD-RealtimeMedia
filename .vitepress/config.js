@@ -12,6 +12,8 @@ const plan = [
     ['Call From The Browser', 'getting-started/call-from-the-browser'],
     ['Work With Audio', 'getting-started/work-with-audio'],
     ['Answer A Phone Call', 'getting-started/answer-a-phone-call'],
+    ['Answer A SIP Trunk', 'getting-started/answer-a-sip-trunk'],
+    ['Place A Phone Call', 'getting-started/place-a-phone-call'],
     ['Troubleshooting', 'getting-started/troubleshooting']
   ]],
   ['Concepts', [
@@ -25,20 +27,28 @@ const plan = [
   ]],
   ['Calls', [
     ['Call Options', 'guides/call-options'],
+    ['Play Audio', 'guides/play-audio'],
+    ['Playback Progress', 'guides/playback-progress'],
+    ['Call Identity', 'guides/call-identity'],
     ['Place A Call', 'guides/place-a-call'],
     ['Restart And Recovery', 'guides/restart-and-recovery'],
     ['Failures And Errors', 'guides/failures-and-errors'],
     ['Multiple Endpoints', 'guides/multiple-endpoints'],
-    ['DTMF', 'guides/dtmf']
+    ['DTMF', 'guides/dtmf'],
+    ['DTMF Tones And RTP Events', 'guides/dtmf-tones-and-rtp']
   ]],
   ['Phone Calls', [
+    ['Choose A Route', 'guides/choose-a-route'],
     ['Bridge Calls', 'guides/bridge-calls'],
+    ['Bridge Audio And Latency', 'guides/bridge-audio-and-latency'],
     ['Outbound Phone Calls', 'guides/outbound-phone-calls'],
     ['Carrier Security', 'guides/carrier-security'],
     ['Answer SIP Calls', 'guides/sip-calls'],
+    ['Ring And Answer SIP Calls', 'guides/sip-ring-and-answer'],
     ['Place SIP Calls', 'guides/sip-outbound-calls'],
     ['SIP Transfer And Hold', 'guides/sip-transfer-and-hold'],
     ['SIP Trunk Providers', 'guides/sip-trunk-providers'],
+    ['Other SIP Providers', 'guides/sip-other-providers'],
     ['SIP Media', 'guides/sip-media'],
     ['SRTP With SDES', 'guides/srtp-sdes']
   ]],
@@ -57,6 +67,11 @@ const plan = [
   ]],
   ['Hosting', [
     ['ASP.NET Core', 'guides/aspnet-core'],
+    ['ASP.NET Core Routes', 'guides/aspnet-core-routes'],
+    ['Generic Host', 'guides/generic-host'],
+    ['Configuration', 'guides/configuration'],
+    ['Observability', 'guides/observability'],
+    ['Deploy A Phone Service', 'guides/deploy-a-phone-service'],
     ['Other Web Frameworks', 'guides/other-web-frameworks'],
     ['Debugging A Call', 'guides/debugging-a-call']
   ]],
@@ -78,6 +93,10 @@ const plan = [
     ['Packages', 'reference/index'],
     ['AudioCall', 'reference/audio-call'],
     ['AudioCallHost', 'reference/audio-call-host'],
+    ['IAudioCallDialer', 'reference/audio-call-dialer'],
+    ['Hosting Extensions', 'reference/hosting-extensions'],
+    ['Configuration Schema', 'reference/configuration-schema'],
+    ['Metrics And Events', 'reference/metrics-and-events'],
     ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
     ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
     ['CarrierAudioCall', 'reference/carrier-audio-call'],
@@ -104,6 +123,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Developer Experience', 'changelog/2026-11-29-developer-experience'],
     ['SIP Calls', 'changelog/2026-11-29-sip-calls'],
     ['SIP Signaling And STUN', 'changelog/2026-11-29-sip-signaling'],
     ['DTMF, SIP Media, And SDES', 'changelog/2026-11-28-dtmf-sip-media-and-sdes'],

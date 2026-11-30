@@ -31,11 +31,11 @@ The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProble
 
 A reason reaches you in one of three ways:
 
-- **An exception.** A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, or `AudioCallHost` method throws `AudioCallException`, whose `Reason` property holds the value.
-- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way on a running call, and the seven outcome reasons from `remote_busy` to `not_acceptable` on an outgoing SIP call that does not connect, or a SIP call whose media can no longer be negotiated.
-- **An HTTP refusal.** `MapWebRtcAudioCalls` turns an exception from `HandleOfferAsync` or `HandleCandidatesAsync` into an `application/problem+json` response, described in [The Problem Body](#the-problem-body).
+- **An exception.** A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `AudioCallHost`, or dialer method throws `AudioCallException`, whose `Reason` property holds the value.
+- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way on a running call, and the seven outcome reasons from `remote_busy` to `not_acceptable` on a placed call that does not connect (SIP, or through a carrier), or a SIP call whose media can no longer be negotiated. A call that fails before it connects never runs the host's handler under the default `AudioCallHandlerStart.Connected`; it reaches `AudioCallHostOptions.CallEnded`, the logs, and the metrics.
+- **An HTTP refusal.** The WebRTC routes `MapAudioCalls` maps turn an exception from `HandleOfferAsync`, `HandleCandidatesAsync`, or `HandleHangUpAsync` into an `application/problem+json` response, described in [The Problem Body](#the-problem-body).
 
-| Wire name | HTTP refusal from `MapWebRtcAudioCalls` | On a running call (`call.Failure`) |
+| Wire name | HTTP refusal from the WebRTC routes | On a running call (`call.Failure`) |
 | --- | --- | --- |
 | `offer_rejected` | `POST` | No |
 | `answer_rejected` | Never | No |
@@ -43,20 +43,20 @@ A reason reaches you in one of three ways:
 | `ice_failed` | `POST`, when every port in `Ports` is in use or no local candidate is gathered | Yes |
 | `dtls_failed` | Never | Yes |
 | `renegotiation_rejected` | `POST` that renegotiates | No |
-| `invalid_state` | `POST` that renegotiates a call not yet connected, or that restarts an id another endpoint runs | No |
+| `invalid_state` | `POST` that renegotiates a call not yet connected, that restarts an id another endpoint runs, or that reaches a stopped endpoint | No |
 | `unknown_call` | `POST`, `PATCH`, and `DELETE` | No |
 | `busy` | `POST` | No |
 | `invalid_request` | `POST`, `PATCH`, and `DELETE` | No |
 | `media_timeout` | Never | Yes, on a call kind that sets a media timeout |
-| `remote_busy` | Never | Yes, on an outgoing SIP call |
-| `no_answer` | Never | Yes, on an outgoing SIP call |
-| `declined` | Never | Yes, on an outgoing SIP call |
+| `remote_busy` | Never | Yes, on a call placed through SIP or a carrier |
+| `no_answer` | Never | Yes, on a call placed through SIP or a carrier |
+| `declined` | Never | Yes, on a call placed through SIP or a carrier |
 | `not_found` | Never | Yes, on an outgoing SIP call |
-| `unreachable` | Never | Yes, on an outgoing SIP call |
+| `unreachable` | Never | Yes, on a call placed through SIP or a carrier |
 | `authentication_failed` | Never | Yes, on an outgoing SIP call |
 | `not_acceptable` | Never | Yes, on an outgoing SIP call, or a SIP call whose renegotiation removes or cannot carry its audio |
 
-`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eighteen the same way. The seven outcome reasons are never HTTP refusals from `MapWebRtcAudioCalls`; the contract lists them so every client knows every reason.
+`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eighteen the same way. The seven outcome reasons are never HTTP refusals from the WebRTC routes; the contract lists them so every client knows every reason.
 
 ## offer_rejected
 
@@ -142,6 +142,7 @@ The operation does not fit the call's current state.
 - `AcceptAnswerAsync` throws it when no offer is waiting for an answer, for example on a second answer.
 - `WaitForConnectedAsync` throws it when the call was disposed before it connected. `State` is `Closed` and `Failure` stays null.
 - `OfferAsync` and `AnswerAsync` throw it if the local description could not be written or applied.
+- `WebRtcAudioCallEndpoint.HandleOfferAsync` throws it once the endpoint or its host is stopped; through the endpoint, a `POST /offer` then returns 409.
 - `AudioCallHost.AdmitAsync` throws it for an id the host already runs. Through the endpoint, a `POST /offer` with `restart_pc: true` whose `pc_id` names a call another endpoint on the same host runs returns 409.
 
 **Causes.** A renegotiation or ICE restart sent before the first connection completed, a duplicate answer, a call ended while something still waited on it, or two signaling front ends using the same call id.
@@ -162,7 +163,7 @@ The request named a call the endpoint does not have.
 
 The host already runs as many calls as it allows.
 
-**Where it surfaces.** `AudioCallHost.AdmitAsync` throws it for a new call when `AudioCallHostOptions.MaxCalls` is set and that many calls are running. It refuses before the call is created, so no ports are opened for the refused offer. Through the endpoint, `POST /offer` returns 409. The message reads `A call is already in progress.` when `MaxCalls` is 1, and `The host already runs {max} calls.` otherwise, with the limit in place of `{max}`. A renegotiation of a running call is never `busy`, and neither is a `restart_pc` offer that replaces it. The limit counts every call on the host, whichever endpoint admitted it.
+**Where it surfaces.** `AudioCallHost.AdmitAsync` throws it for a new call when `AudioCallHostOptions.MaxCalls` is set and that many calls are running. It refuses before the call is created, so no ports are opened for the refused offer. Through the endpoint, `POST /offer` returns 409. The message reads `A call is already in progress.` when `MaxCalls` is 1, and `The host already runs {max} calls.` otherwise, with the limit in place of `{max}`. A renegotiation of a running call is never `busy`, and neither is a `restart_pc` offer that replaces it. The limit counts every call on the host, whichever endpoint admitted it. `IAudioCallDialer.DialAsync`, `SipEndpoint.PlaceCallAsync`, and `TwilioCarrier.DialAsync` throw it before anything is sent when the host is full.
 
 **Causes.** A second browser, or a second tab, calls while the host is full. A call whose handler has not returned still counts.
 
@@ -172,7 +173,7 @@ The host already runs as many calls as it allows.
 
 The body is not signaling JSON.
 
-**Where it surfaces.** From `MapWebRtcAudioCalls`, before the endpoint sees the request, and from `HandleHangUpAsync` for an empty `pc_id`. `POST`, `PATCH`, and `DELETE /offer` return 400 when the body is not valid JSON, is empty, or lacks a required member: `sdp` for a `POST`, `pc_id` or `candidates` for a `PATCH`, `pc_id` for a `DELETE`. A `DELETE` whose `pc_id` is empty gets it too. The `detail` starts with `The request body is not valid signaling JSON:`.
+**Where it surfaces.** From the WebRTC routes `MapAudioCalls` maps, before the endpoint sees the request, and from `HandleHangUpAsync` for an empty `pc_id`. `POST`, `PATCH`, and `DELETE /offer` return 400 when the body is not valid JSON, is empty, or lacks a required member: `sdp` for a `POST`, `pc_id` or `candidates` for a `PATCH`, `pc_id` for a `DELETE`. A `DELETE` whose `pc_id` is empty gets it too. The `detail` starts with `The request body is not valid signaling JSON:`.
 
 **Causes.** A hand-written client that sends a different shape, form data instead of JSON, or an empty body. The tests send `{not json`, `{"type":"offer"}`, and an empty string, and get this reason.
 
@@ -192,9 +193,9 @@ No media arrived from the peer for the call's media timeout.
 
 The party called is busy.
 
-**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`; `WaitForConnectedAsync` throws it. Never an HTTP refusal.
+**Where it surfaces.** On a placed call that does not connect, through SIP or a carrier, as `call.Failure`; `WaitForConnectedAsync` throws it. Never an HTTP refusal.
 
-**Causes.** The far end answered SIP 486 Busy Here or 600 Busy Everywhere, or a gateway reported Q.850 cause 17 (user busy). Some trunks also answer 486 when an account's channel limit is reached.
+**Causes.** The far end answered SIP 486 Busy Here or 600 Busy Everywhere, a gateway reported Q.850 cause 17 (user busy), or Twilio's status callback reported `busy`. Some trunks also answer 486 when an account's channel limit is reached.
 
 **Fix.** Tell the application's user the line is busy, or retry later. Do not confuse it with `busy`, which means this host refused a call because it is full.
 
@@ -202,9 +203,9 @@ The party called is busy.
 
 Nobody answered.
 
-**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+**Where it surfaces.** On a placed call that does not connect, through SIP or a carrier, as `call.Failure`. Never an HTTP refusal.
 
-**Causes.** The ringing timeout passed with no answer, or the far end answered SIP 408 Request Timeout or 480 Temporarily Unavailable, or a gateway reported Q.850 cause 18 (no user responding) or 19 (no answer from user).
+**Causes.** The ringing timeout passed with no answer, or the far end answered SIP 408 Request Timeout or 480 Temporarily Unavailable, or a gateway reported Q.850 cause 18 (no user responding) or 19 (no answer from user). Through a carrier: Twilio's status callback reported `no-answer`, or a dialed call saw neither its media stream nor a final status within its ringing timeout plus 30 seconds.
 
 **Fix.** Retry later or try another number. A longer ringing timeout helps when the called party needs more time to pick up.
 
@@ -212,9 +213,9 @@ Nobody answered.
 
 The called party or its network refused the call.
 
-**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+**Where it surfaces.** On a placed call that does not connect, through SIP or a carrier, as `call.Failure`. Never an HTTP refusal.
 
-**Causes.** The far end answered SIP 603 Decline, 403 Forbidden, or a 6xx other than 600 and 604, or a gateway reported Q.850 cause 21 (call rejected). Trunks answer 403 when the caller ID is not one the account owns or has verified, or when the account may not call the destination.
+**Causes.** Twilio's status callback reported `canceled`, or the far end answered SIP 603 Decline, 403 Forbidden, or a 6xx other than 600 and 604, or a gateway reported Q.850 cause 21 (call rejected). Trunks answer 403 when the caller ID is not one the account owns or has verified, or when the account may not call the destination.
 
 **Fix.** Check the caller ID and the trunk's permissions for the destination. When the person called declined, do not retry at once.
 
@@ -232,9 +233,9 @@ The number or address does not exist.
 
 The call could not be delivered.
 
-**Where it surfaces.** On an outgoing SIP call that does not connect, as `call.Failure`. Never an HTTP refusal.
+**Where it surfaces.** On a placed call that does not connect, through SIP or a carrier, as `call.Failure`. Never an HTTP refusal.
 
-**Causes.** The destination's host name did not resolve, the transport could not connect, the request timed out with no response at all, the far end answered with a 5xx such as 503 Service Unavailable, or it redirected the call somewhere this side could not follow; or a gateway reported Q.850 cause 27, 34, 38, 41, 42, 47, or 102 (destination out of order, no circuit, network out of order, temporary failure, congestion, resource unavailable, recovery on timer expiry). Trunks also answer 503 when the calls-per-second limit is exceeded.
+**Causes.** Twilio's status callback reported `failed`; or the destination's host name did not resolve, the transport could not connect, the request timed out with no response at all, the far end answered with a 5xx such as 503 Service Unavailable, or it redirected the call somewhere this side could not follow; or a gateway reported Q.850 cause 27, 34, 38, 41, 42, 47, or 102 (destination out of order, no circuit, network out of order, temporary failure, congestion, resource unavailable, recovery on timer expiry). Trunks also answer 503 when the calls-per-second limit is exceeded.
 
 **Fix.** Check the trunk's address, port, and transport, and that the network reaches it. For a 503, slow the rate of new calls or retry after the `Retry-After` the far end gave.
 
@@ -260,39 +261,38 @@ The two sides share no media they both accept.
 
 ## Handle Failures On The Server
 
-In the host's handler, `WaitForConnectedAsync` throws the reason a call could not connect. A call that fails later ends its inbound audio, so the read loop finishes, `End` is `AudioCallEnd.Failed`, and `Failure` holds the reason:
+Under the default `AudioCallHandlerStart.Connected`, the host's handler runs only for calls that connect. A call that fails before it connects, such as with `ice_failed` or `no_answer`, reaches `AudioCallHostOptions.CallEnded` instead, with `End` and `Failure` set. A call that fails later ends its inbound audio, so the read loop finishes, `End` is `AudioCallEnd.Failed`, and `Failure` holds the reason:
 
 ```csharp
 using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
+using HPD.Audio.Primitives;
 
-await using var calls = new AudioCallHost(async (call, ct) =>
-{
-    try
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAudioCalls(
+    async (AudioCall call, CancellationToken ct) =>
     {
-        await call.WaitForConnectedAsync(ct);
-    }
-    catch (AudioCallException exception)
-    {
-        Console.WriteLine($"Not connected: {exception.Reason} ({exception.Message})");
-        return;
-    }
+        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+            call.OutboundAudio.TryWrite(frame);
 
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+        if (call.End == AudioCallEnd.Failed && call.Failure is { } reason)
+            Console.WriteLine($"Failed: {reason}");
+    },
+    options => options with
     {
-        call.OutboundAudio!.TryWrite(read.Frame);
-    }
+        CallEnded = call =>
+        {
+            if (call.Failure is { } reason)
+                Console.WriteLine($"Call {call.Id} on {call.Route} ended: {call.End} ({reason})");
+        }
+    })
+.AddWebRtc();
 
-    if (call.End == AudioCallEnd.Failed && call.Failure is { } reason)
-    {
-        Console.WriteLine($"Failed: {reason}");
-    }
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+var app = builder.Build();
+app.MapAudioCalls();
+app.Run();
 ```
 
-The read loop does not pass `ct` to `ReadAsync`: the token is cancelled when the call ends, which would throw instead of returning a result with `HasFrame` false. To watch states as they change, read `ReadStateChangesAsync`; any number of readers can read it at once, and each starts with the current state.
+`CallEnded` runs once for every admitted call after it has closed, whether or not its handler ran. The host also logs each end at Information and counts it on `hpd.calls.ended`, tagged with the failure; see [Observability](/guides/observability). Code that places a call learns the outcome from the returned call: `WaitForConnectedAsync` throws an `AudioCallException` with the reason. To watch states as they change, read `ReadStateChangesAsync`; any number of readers can read it at once, and each starts with the current state.
 
 ## The Problem Body
 

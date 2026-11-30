@@ -11,10 +11,11 @@ Read this before a deployment, so calls that fail leave a trace and callers see 
 | Where | What you get | Reasons |
 | --- | --- | --- |
 | A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, or `AudioCallHost` method | `AudioCallException`, with `Reason` and `Message` | Depends on the method; see the table in [Failure Reasons](/reference/failure-reasons#where-each-reason-appears). |
-| `WaitForConnectedAsync` | `AudioCallException` | `ice_failed` or `dtls_failed`; `invalid_state` when the call was hung up first. |
+| A call that fails before it connects | The handler never runs; the host logs the end (event 1003) and passes the call to `AudioCallHostOptions.CallEnded` with `End` and `Failure` set | `ice_failed` or `dtls_failed`; on a placed call, the call outcomes such as `remote_busy` and `no_answer`. |
+| `WaitForConnectedAsync`, where your code waits for a call itself | `AudioCallException` | As above; `invalid_state` when the call was hung up first. |
 | The inbound read loop on a connected call | `ReadAsync` returns a result with `HasFrame` false; then `call.End` and `call.Failure` | `End` is `Failed` and `Failure` is `IceFailed` when ICE consent expired, or `MediaTimeout` on a call kind that sets a media timeout; `Failure` is null when the call ended any other way. |
-| Your handler throws | `AudioCallHostOptions.HandlerFailed` receives the call and the exception | The call ends with `HandlerFaulted`. |
-| An HTTP response from `MapWebRtcAudioCalls` | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected`, `dtls_failed`, and `media_timeout`. |
+| Your handler throws | `AudioCallHostOptions.HandlerFailed` receives the call and the exception; without it, the host logs it at Error (event 1004) | The call ends with `HandlerFaulted`. |
+| An HTTP response from a WebRTC route `MapAudioCalls` maps | An `application/problem+json` body, an `AudioCallProblem`, with `reason` | Every reason except `answer_rejected`, `dtls_failed`, and `media_timeout`. |
 | `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`; `sendDtmf()` throws `dtmf_unavailable`. |
 
 A few failures are ordinary .NET exceptions rather than reasons. `AddRemoteCandidateAsync` throws `ArgumentException` for a candidate it cannot parse. `OfferAsync` and `AnswerAsync` throw `ArgumentException` when no codec in `Codecs` is available, an empty list included. `AcceptAnswerAsync`, `RenegotiateAsync`, and `AddRemoteCandidateAsync` throw `ObjectDisposedException` on a call that has been hung up.
@@ -37,60 +38,51 @@ The first reason sticks: a call that failed and is then hung up keeps `Failed`. 
 
 ## Log Failures In A Handler
 
-`AudioCallHost` runs your handler once per call. When the handler throws before its call ends, the host passes the call and the exception to `AudioCallHostOptions.HandlerFailed` and ends the call with `HandlerFaulted`. Without `HandlerFailed`, the host writes the exception with `Trace.TraceError`, which ASP.NET Core does not show by default. An exception thrown after the call already ended is not reported. That includes an `OperationCanceledException` from the handler's token, which the host cancels when the call ends, and the `AudioCallException` from `WaitForConnectedAsync` when a call fails to connect, because the call has failed by then. Catch that one in the handler, as the sample does.
+The host logs every call through the app's `ILogger`, under `HPD.Audio.Calls.AudioCallHost`: each end at Information with its `End` and `Failure` (events 1002 and 1003), and a handler that throws at Error (event 1004). Calls that fail before they connect are logged too, though the handler never runs for them. [Observability](/guides/observability) covers the logs, the `hpd.calls.ended` counter tagged with the failure, and the setup span.
 
-Apart from that report, the call, the endpoint, and the host emit no logs, `EventSource` events, or metrics. Wire `HandlerFailed` to your logger, and log the outcome of each call from the handler:
+When the handler throws before its call ends, the host passes the call and the exception to `AudioCallHostOptions.HandlerFailed` if you set it, logs it otherwise, and ends the call with `HandlerFaulted`. An exception thrown after the call already ended is not reported. That includes an `OperationCanceledException` from the handler's token, which the host cancels when the call ends.
+
+To act on outcomes yourself, log from the handler for connected calls, and set `CallEnded`, which runs once for every admitted call, whether or not its handler ran:
 
 ```csharp
 using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
+using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCalls();
+builder.Services.AddAudioCalls<EchoHandler>(options => options with
+{
+    CallEnded = call =>
+    {
+        if (call.End == AudioCallEnd.Failed)
+        {
+            Console.WriteLine($"Call {call.Id} on {call.Route} failed: {call.Failure}");
+        }
+    }
+})
+.AddWebRtc();
+
 var app = builder.Build();
-ILogger log = app.Logger;
-
-await using var calls = new AudioCallHost(async (call, ct) =>
-{
-    try
-    {
-        await call.WaitForConnectedAsync(ct);
-    }
-    catch (AudioCallException exception)
-    {
-        log.LogWarning("Call {Id} did not connect: {Reason}: {Detail}", call.Id, exception.Reason, exception.Message);
-        return;
-    }
-
-    log.LogInformation("Call {Id} connected", call.Id);
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
-    {
-        call.OutboundAudio!.TryWrite(read.Frame);
-    }
-
-    if (call.End == AudioCallEnd.Failed)
-    {
-        log.LogWarning("Call {Id} failed: {Reason}", call.Id, call.Failure);
-    }
-    else
-    {
-        log.LogInformation("Call {Id} ended: {End}", call.Id, call.End);
-    }
-}, new AudioCallHostOptions
-{
-    HandlerFailed = (call, error) => log.LogError(error, "Call {Id} failed", call.Id)
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
-
-app.MapWebRtcAudioCalls(webrtc);
+app.MapAudioCalls();
 app.Run();
+
+sealed class EchoHandler(ILogger<EchoHandler> log) : IAudioCallHandler
+{
+    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    {
+        log.LogInformation("Call {CallId} connected", call.Id);
+        await foreach (AudioFrame frame in call.ReadAudioAsync())
+        {
+            call.OutboundAudio.TryWrite(frame);
+        }
+
+        log.LogInformation("Call {CallId} ended: {End} {Failure}", call.Id, call.End, call.Failure);
+    }
+}
 ```
 
 The handler learns that a connected call ended when the read loop finishes. A handler can also read `ReadStateChangesAsync` or await `WaitForEndAsync`: any number of readers may read the state changes, and each sees every change.
 
-Refusals the endpoint sends over HTTP, such as `busy` or `unknown_call`, never reach the handler, because no call starts. To log those, add ASP.NET Core request logging or middleware around the mapping.
+Refusals the endpoint sends over HTTP, such as `busy` or `unknown_call`, never reach the handler, because no call starts. The endpoint logs each refused offer at Debug (event 5004, `HPD.Audio.WebRTC.WebRtcAudioCallEndpoint`), the host logs a call refused for `MaxCalls` at Warning (event 1005), and `hpd.calls.refused` counts them.
 
 ## Tell Users What Happened
 
@@ -165,7 +157,7 @@ Do not retry other refusals blindly. `invalid_request`, `offer_rejected`, and `n
 
 ## Return Problems From Another Host
 
-Outside ASP.NET Core, call `HandleOfferAsync` and `HandleCandidatesAsync` yourself and turn each `AudioCallException` into the same problem body. `AudioCallProblem.From(exception)` builds it, with the status from `AudioCallProblem.StatusCodeFor`. Both are in the `HPD-RealtimeMedia.AspNetCore` package. A body that is not signaling JSON is yours to refuse; refuse it with `invalid_request`, as `MapWebRtcAudioCalls` does:
+Outside ASP.NET Core, call `HandleOfferAsync` and `HandleCandidatesAsync` yourself and turn each `AudioCallException` into the same problem body. `AudioCallProblem.From(exception)` builds it, with the status from `AudioCallProblem.StatusCodeFor`. Both are in the `HPD-RealtimeMedia.AspNetCore` package. A body that is not signaling JSON is yours to refuse; refuse it with `invalid_request`, as `MapAudioCalls` does:
 
 ```csharp
 using System.Text.Json;
@@ -216,7 +208,7 @@ The browser client's `close()` sends `DELETE /offer`, so an ordinary hang-up end
 
 ### invalid_state From WaitForConnectedAsync After A Hang-Up
 
-When a call is hung up before it connects, by you, the host, or the endpoint, `WaitForConnectedAsync` throws `invalid_state`, `State` is `Closed`, and `Failure` stays null. `End` says who ended it, such as `HostStopped`. Treat it as a normal end.
+Code that waits for a call itself, such as the code that placed it or a handler under `HandlerStart` `Admitted`, can see the call hung up before it connects, by you, the host, or the endpoint. `WaitForConnectedAsync` then throws `invalid_state`, `State` is `Closed`, and `Failure` stays null. `End` says who ended it, such as `HostStopped`. Treat it as a normal end.
 
 ### A Proxy Answers Instead Of The Endpoint
 

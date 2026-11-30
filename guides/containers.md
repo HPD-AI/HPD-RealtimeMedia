@@ -19,75 +19,32 @@ There are three ways around both: publish a UDP port range and advertise the hos
 
 ## Read The Settings From Configuration
 
-Every option changes only `WebRtcAudioCallOptions`, so read them from configuration and set them per environment. This server reads an advertised address, a port range, or a TURN server, from `Calls:*` keys:
+Every option changes only the media settings of the WebRTC route, so read them from configuration and set them per environment. `AddWebRtc` with a section reads `AdvertisedAddress`, `Ports`, `IcePolicy`, and `IceServers` from it:
 
 ```csharp
-using System.Net;
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
-using HPD.Audio.WebRTC;
-using HPD.Media.Transport;
-using HPD.Media.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-IConfiguration config = builder.Configuration;
-var app = builder.Build();
-
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
-if (config["Calls:AdvertisedAddress"] is { Length: > 0 } advertised)
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    options = options with { AdvertisedAddress = IPAddress.Parse(advertised) };
-}
-
-if (config["Calls:FirstPort"] is { Length: > 0 } first && config["Calls:LastPort"] is { Length: > 0 } last)
-{
-    options = options with { Ports = new UdpPortRange(int.Parse(first), int.Parse(last)) };
-}
-
-if (config["Calls:TurnUri"] is { Length: > 0 } turn)
-{
-    options = options with
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        IceServers = new[]
-        {
-            new IceServerOptions { Uri = new Uri(turn), Username = config["Calls:TurnUsername"], Credential = config["Calls:TurnPassword"] }
-        },
-        IcePolicy = IceGatheringPolicy.RelayOnly
-    };
-}
-
-await using var calls = new AudioCallHost(async (call, ct) =>
-{
-    try
-    {
-        await call.WaitForConnectedAsync(ct);
-        while (true)
-        {
-            AudioReadResult frame = await call.InboundAudio!.ReadAsync();
-            if (!frame.HasFrame)
-            {
-                break;
-            }
-
-            call.OutboundAudio!.TryWrite(frame.Frame);
-        }
-    }
-    catch (AudioCallException ex)
-    {
-        Console.WriteLine($"Call did not connect: {ex.Reason}");
+        call.OutboundAudio.TryWrite(frame);
     }
 
     Console.WriteLine($"Call ended: {call.End} {call.Failure}");
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, options);
+})
+.AddWebRtc(builder.Configuration.GetSection("WebRtc"));
 
-app.MapWebRtcAudioCalls(webrtc);
+var app = builder.Build();
+app.MapAudioCalls();
 app.Run();
 ```
 
-ASP.NET Core maps environment variables to configuration keys, with a double underscore for the colon. So `Calls__AdvertisedAddress=203.0.113.7` sets `Calls:AdvertisedAddress`. Pass the TURN password as a secret, not in the image.
+The handler starts once a call connects. A call that fails to connect in the container, such as one whose candidates the browser cannot reach, never runs it; the host logs its end with the failure, such as `IceFailed`. See [Observability](/guides/observability).
+
+ASP.NET Core maps environment variables to configuration keys, with a double underscore for the colon. So `WebRtc__AdvertisedAddress=203.0.113.7` sets `WebRtc:AdvertisedAddress`, and `WebRtc__IceServers__0__Url` sets the first ICE server. Pass the TURN credential as a secret, not in the image. [Configuration Schema](/reference/configuration-schema#webrtc) lists every key.
 
 ## Publish A Port Range
 
@@ -95,9 +52,8 @@ With `Ports`, every call binds the first free port in a range you choose, so a b
 
 ```bash
 docker run -p 8080:8080 -p 50000-50099:50000-50099/udp \
-  -e Calls__AdvertisedAddress=203.0.113.7 \
-  -e Calls__FirstPort=50000 \
-  -e Calls__LastPort=50099 \
+  -e WebRtc__AdvertisedAddress=203.0.113.7 \
+  -e WebRtc__Ports=50000-50099 \
   my-call-server
 ```
 
@@ -108,7 +64,7 @@ Each call holds one port for as long as it lasts, so the range caps the number o
 With host networking, the container shares the host's network interfaces. The call's socket binds on the host, the operating system picks a port from the host's ephemeral range (or the call binds in `Ports` when you set it), and nothing needs publishing. Advertise the host's address that browsers reach:
 
 ```bash
-docker run --network host -e Calls__AdvertisedAddress=203.0.113.7 my-call-server
+docker run --network host -e WebRtc__AdvertisedAddress=203.0.113.7 my-call-server
 ```
 
 Open the host's firewall as for any server: the web port over TCP, and inbound UDP on the ephemeral range or on `Ports`. The `-p` flag has no effect with `--network host`; the web app listens on the host's port directly.
@@ -121,9 +77,10 @@ With relay-only calls, the server sends media only to the TURN server, and nothi
 
 ```bash
 docker run -p 8080:8080 \
-  -e Calls__TurnUri=turn:turn.example.com:3478 \
-  -e Calls__TurnUsername=u \
-  -e Calls__TurnPassword=p \
+  -e WebRtc__IcePolicy=RelayOnly \
+  -e WebRtc__IceServers__0__Url=turn:turn.example.com:3478 \
+  -e WebRtc__IceServers__0__UserName=u \
+  -e WebRtc__IceServers__0__Credential=p \
   my-call-server
 ```
 
@@ -144,7 +101,7 @@ Chrome on the macOS host calling a server inside Docker Desktop has not been ver
 
 The same options apply:
 
-- **`hostNetwork: true`** in the pod spec puts the pod on the node's network. Set `Calls__AdvertisedAddress` to the node's reachable address, and open the node's ephemeral UDP range, or set `Ports` and open that range. Only one pod per node can then listen on the web port.
+- **`hostNetwork: true`** in the pod spec puts the pod on the node's network. Set `WebRtc__AdvertisedAddress` to the node's reachable address, and open the node's ephemeral UDP range, or set `Ports` and open that range. Only one pod per node can then listen on the web port.
 - **TURN for every call** keeps the pod on the cluster network. It needs egress UDP to the TURN server, which a `NetworkPolicy` must allow if one restricts egress. The HTTP port goes through a normal `Service` or ingress.
 
 A UDP `Service` maps fixed ports, so it cannot expose ports the operating system picks. None of these options has been run on Kubernetes by the project; the pod settings above are general Kubernetes behavior.

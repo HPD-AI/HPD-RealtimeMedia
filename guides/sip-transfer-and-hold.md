@@ -4,7 +4,7 @@ This guide holds and resumes a SIP call, transfers it blind or attended, and dec
 
 ## When To Use This
 
-Hold and transfer are SIP operations, so they are on `SipAudioCall`, not on `AudioCall`. Cast the handler's call when you need them. Each needs a connected call (hold also works in an early dialog that allows UPDATE); called at another time, it throws `AudioCallException` with `InvalidState`.
+Hold and transfer are SIP operations, so they are on `SipAudioCall`, not on `AudioCall`. Test the handler's call with `call is SipAudioCall sip` when you need them. Each needs a connected call (hold also works in an early dialog that allows UPDATE); called at another time, it throws `AudioCallException` with `InvalidState`.
 
 ## Hold And Resume
 
@@ -33,7 +33,7 @@ public static class Holding
 }
 ```
 
-While this side holds, the application's outbound audio is dropped, and the media session keeps sending encoded silence (`IdleFill`) so NAT bindings and PBX RTP timers stay alive. Holding a held call, or resuming one that is not held, does nothing. In an early dialog the offer goes out as UPDATE instead of re-INVITE.
+While this side holds, the application's outbound audio is dropped, and the media session keeps sending encoded silence (`IdleFill`) so NAT bindings and PBX RTP timers stay alive. Holding a held call, or resuming one that is not held, does nothing.
 
 | `SipHoldStyle` | The hold offer |
 | --- | --- |
@@ -41,7 +41,7 @@ While this side holds, the application's outbound audio is dropped, and the medi
 | `Inactive` | `a=inactive`: neither side sends. |
 | `LegacyZeroAddress` | `a=sendonly` with `c=IN IP4 0.0.0.0`, for peers that only understand the RFC 2543 form. |
 
-When the peer already holds this side, the hold offer is `inactive` whatever the style. A peer that refuses the re-INVITE (488, or 491 after the retries) leaves the call as it was and the method throws `RenegotiationRejected`; a 481 or 408 means the peer lost the call, and the call ends. Cancelling the token sends CANCEL for the pending re-INVITE.
+When the peer already holds this side, the hold offer is `inactive` whatever the style. A peer that refuses the re-INVITE (488, or 491 after the retries) leaves the call as it was and the method throws `RenegotiationRejected`; a 481 or 408 means the peer lost the call, and the call ends.
 
 ### When The Peer Holds
 
@@ -62,20 +62,23 @@ public static class HoldWatch
 }
 ```
 
-While either side holds, the media timeout is suspended; it restarts when the hold ends. Inbound audio pauses while the peer sends nothing, and `InboundAudio` stays the same object throughout.
+While either side holds, the media timeout is suspended. `InboundAudio` stays the same object throughout.
 
 ## Blind Transfer
 
-`TransferAsync(string target)` asks the peer to call someone else with a REFER (RFC 3515), then waits for the peer's final progress report:
+`TransferAsync(string target)` asks the peer to call someone else with a REFER (RFC 3515), then waits for the peer's final progress report. The handler below transfers the caller to an operator on `0`, and the `configure` callback of `AddSip` accepts transfers that a PBX asks for (see [When The Peer Transfers A Call To You](#when-the-peer-transfers-a-call-to-you)):
 
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Sip;
 
-await using var calls = new AudioCallHost(async (call, ct) =>
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    var sip = (SipAudioCall)call;
-    await call.WaitForConnectedAsync(ct);
+    if (call is not SipAudioCall sip)
+    {
+        return;
+    }
 
     // Press 0 for an operator.
     await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
@@ -92,10 +95,20 @@ await using var calls = new AudioCallHost(async (call, ct) =>
             break; // the call ended with AudioCallEnd.Transferred
         }
     }
+})
+.AddSip(builder.Configuration.GetSection("Sip"), options => options with
+{
+    // Accept transfers the PBX asks for; without this hook every REFER gets 603.
+    TransferRequested = (request, ct) =>
+    {
+        Console.WriteLine($"{request.Call.Id}: transfer to {request.Target} by {request.ReferredBy}");
+        return ValueTask.FromResult(request.Target.Host == "pbx.example.com");
+    }
 });
+builder.Build().Run();
 ```
 
-A number becomes `sip:<number>@<trunk address>`, written in the call's trunk's number format; with `UseTelUri` it becomes `tel:+15557650000`; on a call without an outbound trunk it goes to the peer's host. A `sip:`, `sips:`, or `tel:` URI is used as given. The REFER carries `Referred-By` with this side's identity unless `SendReferredBy` is false.
+A number becomes `sip:<number>@<trunk address>` in the trunk's number format (`tel:` with `UseTelUri`); on a call without an outbound trunk it goes to the peer's host. A `sip:`, `sips:`, or `tel:` URI is used as given.
 
 | `SipTransferOutcomeKind` | Meaning | The call |
 | --- | --- | --- |
@@ -151,25 +164,9 @@ Both calls must be connected. On success both end with `Transferred`; on any oth
 
 ## When The Peer Transfers A Call To You
 
-A PBX or provider transfers your call by sending you a REFER. `SipEndpointOptions.TransferRequested` decides; without it, every REFER is refused with 603 Decline:
+A PBX or provider transfers your call by sending you a REFER. `TransferRequested`, set in the `configure` callback of `AddSip` as in the blind transfer sample, decides; without it, every REFER is refused with 603 Decline. The hook receives the call, the target, `Referred-By`, and the REFER itself.
 
-```csharp
-using HPD.Audio.Sip;
-
-public static class AcceptTransfers
-{
-    public static SipEndpointOptions Apply(SipEndpointOptions options) => options with
-    {
-        TransferRequested = (request, ct) =>
-        {
-            Console.WriteLine($"{request.Call.Id}: transfer to {request.Target} by {request.ReferredBy}");
-            return ValueTask.FromResult(request.Target.Host == "pbx.example.com");
-        }
-    };
-}
-```
-
-Accepting answers 202 and places a new outbound call to the target through the same trunk. That call runs in your handler like any outbound call, with `Info.TransferredFrom` set to the original call. The endpoint reports its progress to the peer by NOTIFY (100 Trying, 180, 183, then the final status), and once it connects the original call ends with `Transferred`. When the new call fails, the original goes on. The hook has `DecisionTimeout`; when it is late or throws, the REFER gets 500. A second REFER on a call whose transfer is running gets 491.
+Accepting answers 202 and places a new outbound call to the target through the same trunk. That call runs in your handler like any outbound call, once it connects,, with `Info.TransferredFrom` set to the original call. The endpoint reports its progress to the peer by NOTIFY (100 Trying, 180, 183, then the final status), and once it connects the original call ends with `Transferred`. When the new call fails, the original goes on. The hook has `DecisionTimeout`; when it is late or throws, the REFER gets 500. A second REFER on a call whose transfer is running gets 491.
 
 An INVITE with `Replaces` for one of your calls, the other half of an attended transfer done by the far end, is answered at once without running `IncomingCall`. The new call has `Info.Replaces` set to the old one, and the old call ends with `Transferred` once the new one connects.
 
@@ -182,10 +179,6 @@ Many trunks turn transfers off by default or do not support REFER at all; the ou
 ### The Call Ends During A Transfer
 
 A peer that hangs up as soon as it accepts the REFER ends the call before the report arrives. The outcome is `CallEnded`, unless the report arrives within 1 s, in which case it wins.
-
-### Hold Fails With InvalidState
-
-The call is not connected yet, or has ended. Hold an incoming call after `AnswerAsync`, and an outbound call after `WaitForConnectedAsync`.
 
 ## Next
 

@@ -171,6 +171,7 @@ public sealed record SipStackOptions
 | `Trace` | `Action<SipTraceEntry>?` | null | The message trace handler. See [Trace And Redaction](#trace-and-redaction). |
 | `TraceRedaction` | `SipRedaction` | `SipRedaction.Default` | What traces hide. |
 | `Telemetry` | `SipTelemetryEmitters?` | null | Telemetry emitters, created with `SipTelemetry.CreateEmitters`. See [Telemetry](#telemetry). |
+| `LoggerFactory` | `ILoggerFactory?` | null (no logs) | The loggers of every component the stack creates. See [Logs](#logs). |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock of every timer in the stack. |
 
 Durations must be positive and finite. `Validate` throws `ArgumentException` (or `ArgumentOutOfRangeException`) naming the first invalid option; `StartAsync` calls it.
@@ -195,6 +196,16 @@ public sealed record SipListenerOptions
 | `PublicHost` | A host advertised in Via and Contact instead of the bound or routed address: a public address or name in front of a one-to-one NAT. Never an unspecified, multicast, or broadcast address. |
 | `PublicPort` | A port advertised in Via and Contact instead of the bound port, 1 to 65535. |
 | `Tls` | Required for `Tls`, refused for the others. |
+
+`SipListenerOptions.Many` builds one listener per transport on one address, in the order given:
+
+```csharp
+public static IReadOnlyList<SipListenerOptions> Many(IPEndPoint endPoint, params SipTransportProtocol[] protocols)
+public static IReadOnlyList<SipListenerOptions> Many(IPEndPoint endPoint, SipTlsServerOptions tls, params SipTransportProtocol[] protocols)
+public static IReadOnlyList<SipListenerOptions> Many(IPEndPoint endPoint, SipTlsServerOptions tls, int tlsPort, params SipTransportProtocol[] protocols)
+```
+
+With TLS, the TLS listener takes 5061 when the address's port is 5060, and the same port otherwise; TCP and TLS cannot share a port, so another port with both needs `tlsPort` (0 for an ephemeral port). Each throws `ArgumentException` for no transport, a transport listed twice, an undefined transport, TLS without TLS options, or TCP and TLS on one port.
 
 A stack takes any number of listeners, IPv4 and IPv6. A wildcard IPv6 listener is not dual-mode: IPv4 needs a listener of its own. A listener cannot bind a multicast or broadcast address, or an IPv4 address written as IPv4-mapped IPv6. The stack never writes `0.0.0.0` or `::` into a header.
 
@@ -456,7 +467,7 @@ public sealed class SipTraceEntry
 
 The stack produces an entry for every message its transports receive or send, only while `SipStackOptions.Trace` is set; without a handler tracing costs nothing. `Direction` is `Received` or `Sent`. `RemoteEndPoint` is the source of a received message and the destination of a sent one. `ConnectionId` is set for TCP and TLS. `Timestamp` comes from the stack's `TimeProvider`. `Message` holds the bytes after redaction and stays valid; `Text` decodes them as UTF-8. A message that could not be parsed or framed is traced with `Error` naming the parse error kind and detail. `ToString` writes a header line (time, transport, arrow, remote endpoint, connection, error) and the text.
 
-The handler runs on the receive loop or the sending thread, so it must return quickly. An exception it throws is caught and reported once through `System.Diagnostics.Trace`.
+The handler runs on the receive loop or the sending thread, so it must return quickly. An exception it throws is caught and logged once, as `SipTraceHandlerFailed` (2901, Warning) under `HPD.Media.Sip.SipTrace`.
 
 ```csharp
 public sealed record SipRedaction
@@ -530,7 +541,42 @@ public static class TracedStack
 | `SipRetransmissionSample` | `Method`, `Count` |
 | `SipSessionEndSample` | `Cause` (`SipTelemetrySessionEndCause`), `DurationMs` |
 
-Emitting with no subscribers allocates nothing. Conditions that need a person, such as a failed TLS handshake or a registration keep-alive that failed, are also written through `System.Diagnostics.Trace.TraceWarning`.
+Emitting with no subscribers allocates nothing. Conditions that need a person, such as a failed TLS handshake or a registration keep-alive that failed, are also logged at Warning; see [Logs](#logs).
+
+## Logs
+
+With `LoggerFactory` set, every component the stack creates logs through it, under a category named after its type, with event ids 2000-2999. A `SipEndpoint` gives the stack its own `LoggerFactory` unless `Stack.LoggerFactory` is set. Filter by category to see one area, for example `"HPD.Media.Sip.SipRegistration": "Debug"`.
+
+| Category | Ids | What |
+| --- | --- | --- |
+| `HPD.Media.Sip.SipStack`, `HPD.Media.Sip.SipLimiter` | 2000-2099 | Request dispatch, handlers, stray responses, and the per-source rate limiter. |
+| `HPD.Media.Sip.SipRegistration` | 2100-2149 | Registrations. |
+| `HPD.Media.Sip.SipOptionsPinger` | 2150-2199 | OPTIONS pingers. |
+| `HPD.Media.Sip.SipUdpTransport`, `HPD.Media.Sip.SipTlsTransport` | 2200-2299 | UDP listeners, TLS listeners and connectors. |
+| `HPD.Media.Sip.SipTransactionLayer` | 2300-2399 | Transactions. |
+| `HPD.Media.Sip.SipDialogLayer`, `HPD.Media.Sip.SipDialog`, `HPD.Media.Sip.SipSerialExecutor` | 2400-2499 | Dialogs and the serial executors of dialog sets. |
+| `HPD.Media.Sip.SipInviteSession` | 2500-2599 | INVITE sessions. |
+| `HPD.Media.Sip.SipReliableProvisionals` | 2600-2649 | Reliable provisional responses (RFC 3262). |
+| `HPD.Media.Sip.SipSessionTimer` | 2650-2699 | Session timers (RFC 4028). |
+| `HPD.Media.Sip.SipRefer` | 2700-2749 | REFER (RFC 3515). |
+| `HPD.Media.Sip.SipTrace` | 2900-2999 | Every SIP message sent and received, at Trace level (`SipMessage`, 2900). |
+
+Warning and Error report faults and protocol problems an operator acts on; Debug reports decisions and retries; Trace carries every message. No event is written per media packet. Events at Information and above carry no URIs or phone numbers: they name a host, an endpoint, a Call-ID, a method, or a status code. Passwords, digest responses, nonces, credential header values, and SDES keys are never written: messages logged under `HPD.Media.Sip.SipTrace` always pass through `SipRedaction.Default`, whatever `TraceRedaction` says. The message log costs nothing unless that category is enabled at Trace or a `Trace` handler is set. [Metrics And Events](/reference/metrics-and-events) lists every event.
+
+```csharp
+using System.Net;
+using HPD.Media.Sip;
+using Microsoft.Extensions.Logging;
+
+public static class LoggedStack
+{
+    public static SipStackOptions Create(ILoggerFactory loggerFactory) => new()
+    {
+        Listeners = SipListenerOptions.Many(new IPEndPoint(IPAddress.Any, 5060), SipTransportProtocol.Udp, SipTransportProtocol.Tcp),
+        LoggerFactory = loggerFactory
+    };
+}
+```
 
 ## Threading And Disposal
 
@@ -543,4 +589,5 @@ Every member of `SipStack` may be called from any thread. One receive loop runs 
 - [SipInviteSession](/reference/sip-invite-session): placing and answering calls over the stack.
 - [SIP Registration](/reference/sip-registration): registering, OPTIONS pings, and NAT.
 - [SIP DNS](/reference/sip-dns): how the next hop is found.
+- [Observability](/guides/observability): logs and metrics in an application.
 - [SIP Digest](/reference/sip-digest): credentials and inbound authentication.

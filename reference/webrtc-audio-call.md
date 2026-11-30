@@ -20,9 +20,11 @@ Every public member of `WebRtcAudioCall` and the RTP types it builds on: its opt
 public sealed class WebRtcAudioCall : RtpAudioCall
 ```
 
-A call is created by one of two static methods: `AnswerAsync` answers a peer's offer, and `OfferAsync` makes an offer whose answer goes to `AcceptAnswerAsync`. The constructor is private. A call from `AnswerAsync` has `Direction` `Inbound`, and one from `OfferAsync` `Outbound`. A [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) creates calls with `AnswerAsync` and admits them into an [`AudioCallHost`](/reference/audio-call-host). A call you create yourself runs no handler, and ending it is up to you: call `HangUpAsync` or dispose it.
+A call is created by one of two static methods: `AnswerAsync` answers a peer's offer, and `OfferAsync` makes an offer whose answer goes to `AcceptAnswerAsync`. The constructor is private. A call from `AnswerAsync` has `Direction` `Inbound`, and one from `OfferAsync` `Outbound`. A [`WebRtcAudioCallEndpoint`](/reference/webrtc-audio-call-endpoint) creates calls with `AnswerAsync` and admits them into an [`AudioCallHost`](/reference/audio-call-host). A call you create yourself runs no handler, and ending it is up to you: call `HangUpAsync` or dispose it. Its `Route` is `webrtc` (`RouteName`).
 
-The call connects in the background as soon as both descriptions are known. `InboundAudio` and `OutboundAudio` exist as soon as the codec is negotiated, before the call connects, so you can wire audio up front. Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
+The call connects in the background as soon as both descriptions are known. `InboundAudio` and `OutboundAudio` exist from the answer, or from the offer in the format of the first available codec, before the call connects, so you can wire audio up front. An answer can only narrow what was offered: a different codec is converted at the call's edge, and an answer that sends or receives in one direction only completes the other direction's endpoint (`CanSendAudio`, `CanReceiveAudio`). Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
+
+WebRTC signaling carries no identity, so the call knows its parties only from the application: `AnswerAsync` and `OfferAsync` take `from` and `to`, which become `From` and `To` for the life of the call. `Playback.Accuracy` is `Sent`: `Playback.Played` is the audio the paced sender handed to the network; the peer's jitter buffer is not visible.
 
 Local candidates are gathered before the description is written, so `LocalDescription` carries all of them and ends with end-of-candidates. The call does not trickle its own candidates. Remote candidates can come in the peer's description or later through `AddRemoteCandidateAsync`. When the peer ends its candidates, with `a=end-of-candidates` in its description or an empty trickled candidate, the call fails with `IceFailed` as soon as every candidate pair has failed, instead of after the ICE failed timeout. With no candidate pair at all, it still waits for the timeout, since a peer-reflexive candidate can arrive.
 
@@ -31,6 +33,7 @@ Local candidates are gathered before the description is written, so `LocalDescri
 | `AnswerAsync` | static method | Answers a remote offer and starts connecting. |
 | `OfferAsync` | static method | Creates an offer. |
 | `NewId` | static method | Creates a random call id. |
+| `RouteName` | constant | `"webrtc"`: the `Route` of every WebRTC call. |
 | `AcceptAnswerAsync` | method | Applies the answer to an offer from `OfferAsync` and starts connecting. |
 | `RenegotiateAsync` | method | Answers a later offer from the peer, such as an ICE restart. |
 | `AddRemoteCandidateAsync` | method | Adds a trickled remote candidate. |
@@ -38,7 +41,7 @@ Local candidates are gathered before the description is written, so `LocalDescri
 | `Session` | property | The running media session once connected, from `RtpAudioCall`. |
 | `Statistics` | property | Packet counts and round-trip time from the session, from `RtpAudioCall`. |
 
-Inherited from [`AudioCall`](/reference/audio-call): `Id`, `State`, `Failure`, `End`, `InboundAudio`, `OutboundAudio`, `CanSendDtmf`, `ReadStateChangesAsync`, `ReadDtmfAsync`, `SendDtmfAsync`, `ClearOutboundAudioAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
+Inherited from [`AudioCall`](/reference/audio-call): `Id`, `Direction`, `From`, `To`, `Route`, `State`, `Failure`, `End`, `InboundAudio`, `OutboundAudio`, `CanSendAudio`, `CanReceiveAudio`, `CanSendDtmf`, `Playback`, `ReadAudioAsync`, `PlayAsync`, `ReadStateChangesAsync`, `ReadDtmfAsync`, `SendDtmfAsync`, `ClearOutboundAudioAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
 
 A WebRTC call carries DTMF as RFC 4733 telephone events. Its descriptions offer `telephone-event/48000` on payload type 110 beside Opus and `telephone-event/8000` on 126 beside PCMU and PCMA, with events `0-15`, and an answer keeps only the event types whose clock rate matches a chosen codec. Received events arrive through `ReadDtmfAsync` with `DtmfSource.Rfc4733` and a duration; `SendDtmfAsync` sends events on the negotiated payload type, and `CanSendDtmf` is true while the call sends with telephone-event negotiated (or, under `RtpDtmfMode.Auto`, on a G.711 call, as in-band tones). Set `TelephoneEvents = false` to offer none. See [DTMF](/guides/dtmf).
 
@@ -51,10 +54,12 @@ public static async Task<WebRtcAudioCall> AnswerAsync(
     string offerSdp,
     WebRtcAudioCallOptions options,
     string? id = null,
+    AudioCallParty? from = null,
+    AudioCallParty? to = null,
     CancellationToken cancellationToken = default)
 ```
 
-Answers a remote offer. `id` becomes the call's `Id`; null creates one with `NewId()`. The call takes the ICE controlled role. It gathers local candidates for up to `options.GatheringTimeout`, writes the answer into `LocalDescription`, applies the offer's candidates, and starts connecting. Send `LocalDescription` back to the peer.
+Answers a remote offer. `id` becomes the call's `Id`; null creates one with `NewId()`. `from` is the peer that offered, such as the authenticated user of the signaling request, and `to` the party it called, when the application addresses calls to one. The call takes the ICE controlled role. It gathers local candidates for up to `options.GatheringTimeout`, writes the answer into `LocalDescription`, applies the offer's candidates, and starts connecting. Send `LocalDescription` back to the peer.
 
 **Returns** the call, which has moved to `Connecting`.
 
@@ -77,10 +82,12 @@ When it throws after gathering, the call is closed first.
 public static async Task<WebRtcAudioCall> OfferAsync(
     WebRtcAudioCallOptions options,
     string? id = null,
+    AudioCallParty? from = null,
+    AudioCallParty? to = null,
     CancellationToken cancellationToken = default)
 ```
 
-Creates an offer. `id` becomes the call's `Id`; null creates one with `NewId()`. The call takes the ICE controlling role. It gathers local candidates for up to `options.GatheringTimeout` and writes the offer into `LocalDescription`. Send it to the peer, then pass the peer's answer to `AcceptAnswerAsync`. The call does not connect until then. See [Place A Call](/guides/place-a-call).
+Creates an offer. `id` becomes the call's `Id`; null creates one with `NewId()`. `from` is this side and `to` the peer being called, when the application knows them. The call takes the ICE controlling role. It gathers local candidates for up to `options.GatheringTimeout` and writes the offer into `LocalDescription`. Send it to the peer, then pass the peer's answer to `AcceptAnswerAsync`. The call does not connect until then. See [Place A Call](/guides/place-a-call).
 
 **Returns** the call, in state `New`.
 
@@ -198,6 +205,7 @@ public sealed record WebRtcAudioCallOptions : RtpAudioCallOptions
     public IReadOnlyList<SrtpProtectionProfile> SrtpProfiles { get; init; } =
         [SrtpProtectionProfile.AeadAes128Gcm, SrtpProtectionProfile.Aes128CmHmacSha1_80];
     public TimeSpan GatheringTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    public ILoggerFactory? LoggerFactory { get; init; }
 }
 ```
 
@@ -211,6 +219,7 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a fresh self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
+| `LoggerFactory` | `ILoggerFactory?` | null | The loggers of calls created with these options and of the `WebRtcAudioCallEndpoint` that admits them; null logs nothing. Calls log under `HPD.Audio.WebRTC.WebRtcAudioCall`, the endpoint under `HPD.Audio.WebRTC.WebRtcAudioCallEndpoint`, media sessions under `HPD.Audio.Rtp.RtpAudioSession`, and candidate gathering under `HPD.Media.WebRTC.FullIceDatagramPathFactory`. In ASP.NET Core, `AddWebRtc` fills it from the application's services. See [Observability](/guides/observability). |
 
 Inherited from `RtpAudioCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`, `TelephoneEvents`, `Dtmf`, `ResamplerQuality`. Inherited from `AudioCallOptions`: `InboundAudioSink`, `InboundFrameCapacity`, `DetectInBandDtmf`.
 
@@ -229,7 +238,7 @@ public abstract class RtpAudioCall : AudioCall
     protected Action<RtpTelephoneEventObservation> TelephoneEventHandler { get; }
     protected Action<RtpSessionAlert> SessionAlertHandler { get; }
     protected IAudioFrameViewSink? SessionInboundAudioSink { get; }
-    protected RtpAudioCall(string id, AudioCallDirection direction, RtpAudioCallOptions options);
+    protected RtpAudioCall(string id, AudioCallDirection direction, AudioCallIdentity identity, RtpAudioCallOptions options);
     protected static void ValidateMediaOptions(RtpAudioCallOptions options);
     protected void SetSession(RtpAudioSession running);
     protected RtpAudioSession? DetachSession();
@@ -279,7 +288,7 @@ public abstract record RtpAudioCallOptions : AudioCallOptions
 | `RtcpInterval` | `TimeSpan` | 5 seconds | The mean RTCP report interval. |
 | `JitterBuffer` | `RtpJitterBufferOptions?` | null | The jitter buffer for inbound audio, or null to decode each packet as it arrives. Off by default. Turn it on when the call plays received audio out in real time, such as a bridge to another call; a consumer such as speech recognition gets the lowest latency without it. `RtpJitterBufferOptions` is in `HPD.Media.Rtp`; see [Call Quality](/guides/call-quality#smooth-playout). |
 | `TelephoneEvents` | `bool` | true | Offers and accepts RFC 4733 telephone events, so digits travel beside the audio. |
-| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received: mode, volume, gap, end packets, audio suppression, end timeout. See [DTMF](/guides/dtmf#options). |
+| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received: mode, volume, gap, end packets, audio suppression, end timeout. See [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options). |
 | `Pacing` | `RtpPacingOptions?` | `new()` | How outbound audio is paced, or null to send each frame as it is written. On by default: audio written faster than real time goes out one frame duration apart, and `ClearOutboundAudioAsync` drops what is still queued. See [Call Options](/guides/call-options#pacing). |
 | `ResamplerQuality` | `AudioResamplerQuality` | `Standard` | The filter used when a media session runs at another rate than the call's audio endpoints. A WebRTC call's endpoints always match its session, so it resamples nothing. `AudioResamplerQuality` is in `HPD.Audio.Resampling`; see [Audio Resampling](/reference/audio-resampling). |
 

@@ -28,7 +28,7 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **End-of-candidates**: The marker that says a peer has no more candidates to send. HPD writes `a=end-of-candidates` after its candidates in every description; a browser signals it as a trickled candidate with an empty `candidate` string. Once the peer's candidates have ended and every candidate pair has failed, a call fails with `ice_failed` at once instead of after 16 seconds.
 
-**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers, candidates, and hang-ups by `pc_id`. `MapWebRtcAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
+**Endpoint**: `WebRtcAudioCallEndpoint`, which turns HTTP signaling into calls: it answers each new offer with a `WebRtcAudioCall`, admits it to an `AudioCallHost` that runs your handler, and routes later offers, candidates, and hang-ups by `pc_id`. `AddWebRtc` adds one to the hosted calls and `MapAudioCalls` maps it into ASP.NET Core. See [Signaling API](/reference/signaling-api).
 
 **Failure reason**: The `AudioCallFailure` value that says why a call or a request failed, such as `ice_failed` or `unknown_call`. It is on `AudioCallException.Reason`, on `call.Failure`, and in the `reason` of a refusal body. See [Failure Reasons](/reference/failure-reasons).
 

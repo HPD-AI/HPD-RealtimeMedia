@@ -54,35 +54,29 @@ A restart does not end the call or the handler. `InboundAudio` keeps producing f
 
 ```csharp
 using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
+using HPD.Audio.Primitives;
 
-await using var calls = new AudioCallHost(async (call, ct) =>
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    try
-    {
-        await call.WaitForConnectedAsync(ct);
-    }
-    catch (AudioCallException exception)
-    {
-        Console.WriteLine($"Not connected: {exception.Reason}");
-        return;
-    }
-
     // ICE restarts happen while this loop runs; frames keep arriving.
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        call.OutboundAudio!.TryWrite(read.Frame);
+        call.OutboundAudio.TryWrite(frame);
     }
 
     // The call ended: Failed (with a Failure), or RemoteHungUp when the client hung up or a
     // restart_pc offer replaced it.
     Console.WriteLine($"Ended: {call.End} {call.Failure}");
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+})
+.AddWebRtc();
+
+var app = builder.Build();
+app.MapAudioCalls();
+app.Run();
 ```
 
-The read loop takes no cancellation token. When the call ends, `InboundAudio` completes and the loop finishes; passing `ct` would throw instead, because the host cancels it when the call ends.
+The read loop takes no cancellation token. When the call ends, `InboundAudio` completes and the loop finishes; passing `ct` would stop it with an `OperationCanceledException` instead, because the host cancels the token when the call ends. The call logs each ICE restart at Information (event 5059), and the endpoint logs a call replaced by a `restart_pc` offer (event 5002).
 
 ### With Your Own Signaling
 

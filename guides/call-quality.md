@@ -19,6 +19,8 @@ Every call has `Statistics`, an `AudioCallStatistics` snapshot. Read the propert
 
 `Session` is on `RtpAudioCall`, the base of `WebRtcAudioCall`. A handler receives an `AudioCall`, so match it first: `if (call is RtpAudioCall { Session: { } session })`.
 
+Across calls, the host adds each call's dropped packets to the `hpd.call.audio.packets.lost` counter when the call ends, tagged with its route; see [Observability](/guides/observability#metrics).
+
 `RemoteReceptionReport` is an `RtcpReceptionReportBlock` from `HPD.Media.Rtcp`, the report block of RFC 3550:
 
 | Member | Type | Meaning |
@@ -65,35 +67,18 @@ This `Program.cs` is the echo server from [Answer A Browser Call](/getting-start
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCallOpenApi();
-var app = builder.Build();
-
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    RtcpInterval = TimeSpan.FromSeconds(2)
-};
-
-await using var calls = new AudioCallHost(async (call, ct) =>
-{
-    await call.WaitForConnectedAsync(ct);
     using var stop = new CancellationTokenSource();
     Task quality = LogQualityAsync(call, TimeSpan.FromSeconds(5), stop.Token);
     try
     {
-        while (true)
+        await foreach (AudioFrame frame in call.ReadAudioAsync())
         {
-            AudioReadResult frame = await call.InboundAudio!.ReadAsync();
-            if (!frame.HasFrame)
-            {
-                break; // The call ended.
-            }
-
-            call.OutboundAudio!.TryWrite(frame.Frame);
+            call.OutboundAudio.TryWrite(frame);
         }
     }
     finally
@@ -103,18 +88,21 @@ await using var calls = new AudioCallHost(async (call, ct) =>
     }
 
     Console.WriteLine($"Call ended: {call.End} {call.Failure}");
+})
+.AddWebRtc(webrtc => webrtc with
+{
+    Calls = RealtimeMediaDefaults.WebRtc with { RtcpInterval = TimeSpan.FromSeconds(2) }
 });
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, options);
 
+var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);
-app.MapOpenApi();
+app.MapAudioCalls();
 app.Run();
 
 static async Task LogQualityAsync(AudioCall call, TimeSpan every, CancellationToken cancellationToken)
 {
-    int clockRate = call.OutboundAudio!.PreferredFormat!.Value.SampleRate;
+    int clockRate = call.OutboundAudio.PreferredFormat!.Value.SampleRate;
     using var timer = new PeriodicTimer(every);
     try
     {
@@ -144,7 +132,7 @@ static async Task LogQualityAsync(AudioCall call, TimeSpan every, CancellationTo
 }
 ```
 
-The handler stops the report when the inbound read loop finishes, which is how it learns the call ended. The loop reads without the handler's `ct`: the host cancels that token when the call ends, which would make `ReadAsync` throw instead of returning a result with `HasFrame` false.
+The handler stops the report when the inbound read loop finishes, which is how it learns the call ended. The loop reads without the handler's `ct`: the host cancels that token when the call ends, which would make the loop throw `OperationCanceledException` instead of finishing.
 
 Lines look like this; your numbers differ:
 

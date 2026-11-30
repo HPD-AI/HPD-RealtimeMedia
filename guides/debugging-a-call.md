@@ -16,61 +16,47 @@ Before you start, open `chrome://webrtc-internals` in another tab, then place th
 
 ## What The Library Reports
 
-The call layer writes no logs and emits no events, metrics, or traces: `HPD.Audio.Calls` and `HPD.Audio.WebRTC` use no `ILogger`, `EventSource`, `ActivitySource`, or `Meter`. The lower-level RTP, RTCP, and SRTP types can emit `HPD-Media.Diagnostics` telemetry samples, but `WebRtcAudioCall` does not connect them, so there is nothing to turn on. The one report is the host's: a handler that throws while its call runs goes to `AudioCallHostOptions.HandlerFailed`, or to `Trace.TraceError` when that is not set.
+The library logs through the app's `ILogger`. The host writes each call's lifecycle at Information under `HPD.Audio.Calls.AudioCallHost`: admitted (event 1000), connected with its setup time (1001), and ended with its end and failure, such as `Failed (IceFailed)` (1002 and 1003). A handler that throws is logged at Error (1004) unless you set `HandlerFailed`. Each layer of a WebRTC call logs at Debug under `HPD.Audio.WebRTC.WebRtcAudioCall`: candidates gathered (5050), ICE connected with both addresses (5052), ICE failed (5053), media started with the DTLS role (5055), and consent expired (5058); a failed DTLS-SRTP handshake is a Warning (5054). Raise those categories while you debug:
 
-Log the call's own surface from your handler instead: `State`, `End`, `Failure`, the exception from `WaitForConnectedAsync`, `Statistics`, and, on an `RtpAudioCall`, `Session`.
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "HPD.Audio.WebRTC": "Debug",
+      "HPD.Audio.Rtp": "Debug"
+    }
+  }
+}
+```
 
-::: warning
-When a call fails to connect, `WaitForConnectedAsync` throws after the call has already failed, and the host does not report exceptions thrown after a call ended. A handler that lets it throw ends with nothing printed. Catch `AudioCallException` and log it, as the handler below does.
-:::
+`hpd.call.setup.duration` records each setup with its outcome, and a `call.setup` span covers it. [Observability](/guides/observability) covers both, and [Metrics And Events](/reference/metrics-and-events) lists every event id.
+
+The handler starts once a call connects, so a call that fails before then never reaches it. The host still logs its end and passes it to `AudioCallHostOptions.CallEnded`, where `call.Failure` holds the reason. Log the call's own surface for the layers the log does not show: `Statistics`, and on an `RtpAudioCall`, `Session`.
 
 ## A Handler That Logs Each Layer
 
-This handler echoes like the quickstart's and prints one line per layer:
+This handler echoes like the quickstart's, prints what it sees, and prints each call that fails before it connects:
 
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCallOpenApi();
-var app = builder.Build();
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    try
-    {
-        await call.WaitForConnectedAsync(ct);
-    }
-    catch (AudioCallException exception)
-    {
-        Console.WriteLine($"Not connected: {exception.Reason}: {exception.Message}");
-        return;
-    }
-
     if (call is RtpAudioCall { Session: { } session })
     {
         Console.WriteLine($"Connected to {session.Path.RemoteEndPoint}");
     }
 
-    IAudioSource inbound = call.InboundAudio!;
-    IAudioSink outbound = call.OutboundAudio!;
-    AudioFormat format = inbound.Format;
+    AudioFormat format = call.InboundAudio.Format;
     Console.WriteLine($"Receiving {format.SampleRate} Hz, {format.ChannelCount} ch");
     long refused = 0;
-    while (true)
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        AudioReadResult frame = await inbound.ReadAsync();
-        if (!frame.HasFrame)
-        {
-            break; // The call ended.
-        }
-
-        if (!outbound.TryWrite(frame.Frame))
+        if (!call.OutboundAudio.TryWrite(frame))
         {
             refused++;
         }
@@ -78,16 +64,22 @@ await using var calls = new AudioCallHost(async (call, ct) =>
 
     AudioCallStatistics statistics = call.Statistics;
     Console.WriteLine($"Ended: {call.End} {call.Failure}; {statistics.ReceivedPackets} RTP packets received, {statistics.DroppedPackets} dropped, {refused} frames refused by TryWrite");
-}, new AudioCallHostOptions
+}, options => options with
 {
-    HandlerFailed = (call, error) => Console.WriteLine($"Handler for {call.Id} threw: {error}")
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+    CallEnded = call =>
+    {
+        if (call.Failure is { } failure)
+        {
+            Console.WriteLine($"Call {call.Id} ended {call.End}: {failure}");
+        }
+    }
+})
+.AddWebRtc();
 
+var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);
-app.MapOpenApi();
+app.MapAudioCalls();
 app.Run();
 ```
 
@@ -97,13 +89,13 @@ To watch packet counts during the call, add the reporting task from [Call Qualit
 
 **In Chrome.** In the DevTools Network tab, find `POST /offer`. A 200 response carries `sdp`, `type`, and `pc_id`. Any other status carries a problem body whose `reason` says why and whose `detail` holds the server's message. The browser client throws it as a `RealtimeMediaError`.
 
-**On the server.** A refused offer never reaches your handler, so the handler prints nothing.
+**On the server.** A refused offer never reaches your handler. The endpoint logs it at Debug (event 5004) with its failure.
 
 **Fixes.** Look up the `reason` in [Failure Reasons](/reference/failure-reasons). `ice_failed` with status 500 here means the server gathered no local candidate, usually a failing TURN server with relay-only.
 
 ## Step 2: Did ICE Connect
 
-`POST /offer` returned 200, but the call stays `connecting` and then fails. The server prints `Not connected: IceFailed: ICE found no working candidate pair: ...`.
+`POST /offer` returned 200, but the call stays `connecting` and then fails. The host logs the call as ended `Failed (IceFailed)`, and the `CallEnded` callback above prints `IceFailed`. At Debug, the call logs `ICE found no working candidate pair` (event 5053).
 
 **In Chrome.** In `chrome://webrtc-internals`, open the candidate pairs of the peer connection. For each pair, compare requests sent with responses received. Requests with no responses mean the checks or their replies are lost.
 
@@ -122,11 +114,11 @@ A call that never connects and fails with `ice_failed` well before 16 seconds ha
 
 ## Step 3: Did DTLS Complete
 
-ICE connected, but the server prints `Not connected: DtlsFailed: ...`. The DTLS-SRTP handshake failed, or the browser's certificate did not match the `a=fingerprint` line in its offer.
+ICE connected, but the call ends `Failed (DtlsFailed)` and the call logs a Warning (event 5054). The DTLS-SRTP handshake failed, or the browser's certificate did not match the `a=fingerprint` line in its offer.
 
 **In Chrome.** The transport report in `chrome://webrtc-internals` shows the DTLS state. Compare the `a=fingerprint` line in the remote description with the one in the `POST /offer` response; they must match.
 
-**On the server.** Once the call connects, its session's keying holds the handshake result: `((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result` gives `NegotiatedSrtpProfile` and `LocalRole`. Answering Chrome's offer, the server is the DTLS client. A handshake that fails never produces a session; to see the role it was attempted in, wrap the `Dtls` factory in `WebRtcAudioCallOptions` and log the role it is called with.
+**On the server.** Once the call connects, its session's keying holds the handshake result: `((call as RtpAudioCall)?.Session?.Keying as DtlsSrtpKeying)?.Result` gives `NegotiatedSrtpProfile` and `LocalRole`. At Debug, event 5055 logs the role too. Answering Chrome's offer, the server is the DTLS client. A handshake that fails never produces a session; to see the role it was attempted in, wrap the `Dtls` factory in `WebRtcAudioCallOptions` and log the role it is called with.
 
 **Fixes.** Carry the SDP between the peers byte for byte; anything that rewrites it can break the fingerprint check. If you set `WebRtcAudioCallOptions.Certificate`, use the same certificate the description was written with. If you narrowed `SrtpProfiles`, check that the browser supports one of them. See [Securing](/concepts/securing).
 
@@ -142,8 +134,8 @@ The call is `Connected` on both sides, but audio is missing in one direction.
 
 **Fixes.**
 
-- Frames written to `OutboundAudio` before the call connects are dropped, not queued. Write after `WaitForConnectedAsync`.
-- `OutboundAudio` is null when the negotiated direction does not send, and `InboundAudio` is null when it does not receive or when `InboundAudioSink` is set.
+- Frames written to `OutboundAudio` before the call connects are dropped, not queued. The handler starts on connect, so this matters only with `HandlerStart` set to `Admitted`.
+- When the negotiated direction does not send, `CanSendAudio` is false and `OutboundAudio` drops what is written. When it does not receive, or when `InboundAudioSink` is set, `InboundAudio` is already completed.
 - A muted or wrong microphone can still send packets, carrying silence. Check the level in step 5.
 
 ## Step 5: Is It The Right Audio
@@ -157,7 +149,7 @@ Packets flow both ways, but the audio sounds wrong or silent.
 
 ## Use The Browser Harness As A Reference
 
-The framework repository has a working server and page to compare against: `HPD.Media.WebRTC.BrowserHarness`. Chrome calls it through the TypeScript client and `MapWebRtcAudioCalls`. Build the client with `npm install && npm run build` in `typescript/hpd-realtime-media-client`, then run:
+The framework repository has a working server and page to compare against: `HPD.Media.WebRTC.BrowserHarness`. Chrome calls it through the TypeScript client and `MapAudioCalls`. Build the client with `npm install && npm run build` in `typescript/hpd-realtime-media-client`, then run:
 
 ```bash
 dotnet run --project dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.WebRTC.BrowserHarness
@@ -167,7 +159,7 @@ It serves `http://localhost:5199/` and advertises the first LAN address it finds
 
 ## Pitfalls
 
-- **Nothing in the server output.** The handler threw after its call failed, which the host does not report, or it threw while the call ran and `HandlerFailed` is not set, so the report went to `Trace.TraceError`. Catch and log `AudioCallException`, and set `HandlerFailed`.
+- **Nothing in the server output.** The call failed before it connected, so the handler never ran. Read the host's log (event 1003), or set `CallEnded`, as the handler above does. A handler that throws after its call ended is not reported.
 - **The end of a call throws.** A read loop that passes the handler's `ct` to `ReadAsync` throws `OperationCanceledException` when the call ends, because the host cancels the token then. Read without the token, end on `HasFrame` false, then check `call.End` and `call.Failure`.
 
 ## Next

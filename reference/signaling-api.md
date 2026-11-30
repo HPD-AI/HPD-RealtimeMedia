@@ -14,10 +14,10 @@ The offer and candidate JSON follows the shape of pipecat's SmallWebRTC signalin
 
 ## The Path
 
-`MapWebRtcAudioCalls(webrtc)` maps the three operations at `/offer`. Pass a pattern to put them elsewhere:
+`app.MapAudioCalls()` maps the three operations of a route added with `AddWebRtc` at `/offer`. Pass a pattern to put them elsewhere, or give the route its own `Pattern`:
 
 ```csharp
-app.MapWebRtcAudioCalls(webrtc, "/calls/offer"); // POST, PATCH, and DELETE /calls/offer
+app.MapAudioCalls(webRtcPattern: "/calls/offer"); // POST, PATCH, and DELETE /calls/offer
 ```
 
 The TypeScript client defaults to `/offer`; set its `endpoint` option to match another path. The operations always share one path. See [ASP.NET Core](/guides/aspnet-core).
@@ -250,12 +250,12 @@ A refusal looks like this `unknown_call` fixture:
 
 The committed contract is `contracts/hpd-realtime-media-v2.json`, an OpenAPI 3.1 document titled `HPD Realtime Media signaling`, version `2.3.0`. Its component schemas are `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, `WebRtcCandidate`, `WebRtcHangUpRequest`, `AudioCallFailure`, and `AudioCallProblem`. It names no server; each deployment serves it at its own address.
 
-A server can serve the same document. Register it with `AddWebRtcAudioCallOpenApi` and map it with `MapOpenApi`:
+A server can serve the same document. Set `OpenApi` on the WebRTC route and map it with `MapOpenApi`:
 
 ```csharp
-builder.Services.AddWebRtcAudioCallOpenApi();
+builder.Services.AddAudioCalls(handler).AddWebRtc(options => options with { OpenApi = true });
 // ...
-app.MapWebRtcAudioCalls(webrtc);
+app.MapAudioCalls();
 app.MapOpenApi(); // /openapi/hpd-realtime-media-v2.json
 ```
 
@@ -265,5 +265,6 @@ The document is named `hpd-realtime-media-v2` and holds only the signaling opera
 
 - [Failure Reasons](/reference/failure-reasons): every reason, its status, cause, and fix.
 - [Clients](/clients/): the TypeScript client, pipecat's clients, and generated ones.
-- [ASP.NET Core](/guides/aspnet-core): `MapWebRtcAudioCalls`, OpenAPI, authorization, and CORS.
+- [ASP.NET Core](/guides/aspnet-core): `AddWebRtc` and `MapAudioCalls`.
+- [WebRtcAudioCallEndpoint](/reference/webrtc-audio-call-endpoint#in-asp-net-core): the routes, `WebRtcRouteOptions`, and the OpenAPI document.
 - [Other Web Frameworks](/guides/other-web-frameworks): `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` without ASP.NET Core.

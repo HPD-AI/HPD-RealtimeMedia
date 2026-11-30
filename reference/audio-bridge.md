@@ -40,7 +40,7 @@ Checks the legs and returns the running bridge before any audio moves. The bridg
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `first` or `second` is null. |
-| `ArgumentException` | The legs are the same call; a leg has no `InboundAudio` (its options set `InboundAudioSink`, or it does not receive) or no `OutboundAudio`; or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
+| `ArgumentException` | The legs are the same call; a leg does not receive into `InboundAudio` (`CanReceiveAudio` is false, or its options set `InboundAudioSink`, which leaves `InboundAudio` completed) or does not send (`CanSendAudio` is false); or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
 | `ArgumentOutOfRangeException` | `MaxQueuedLatency` is not positive. |
 
 ### RunAsync
@@ -102,6 +102,7 @@ Stops the bridge as `StopAsync` does. It never hangs up a leg.
 - **The latency guard.** When the receiving leg's `OutboundAudio` is an `IClearableAudioSink` whose `QueuedDuration` exceeds `MaxQueuedLatency`, the frame is dropped and counted in `DroppedForLatency`. This bounds the delay that clock drift between the legs would otherwise grow. Paced RTP and WebRTC calls and carrier calls report their queue.
 - **Ending.** Either leg ending, or failing to connect, stops both directions and sets `EndedBy`. With `HangUpTogether`, the bridge hangs up the other leg with `AudioCallEnd.HungUp`.
 - **Ownership.** The bridge never completes or disposes a leg's audio endpoints. The caller keeps the legs and can use or bridge them again after `StopAsync`.
+- **Placed calls.** A leg from `IAudioCallDialer.DialAsync` is admitted and still connecting, so a handler can bridge it at once: `AudioBridge.RunAsync(call, await dialer.DialAsync(request, ct), options, ct)`. The bridge waits for it to connect, and a leg that fails to connect, such as with `NoAnswer`, ends the bridge and sets `EndedBy`. See [IAudioCallDialer](/reference/audio-call-dialer).
 
 ## AudioBridgeOptions
 

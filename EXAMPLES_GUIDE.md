@@ -55,7 +55,8 @@ partial class Program
 
 ## Ports
 
-Each browser example listens on its own port with `builder.WebHost.UseUrls("http://localhost:<port>")`:
+Each browser example listens on its own port with `builder.WebHost.UseUrls("http://localhost:<port>")`;
+SIP examples default their `Sip:Listen` to their own port on `127.0.0.1`:
 
 | File | Port |
 | --- | --- |
@@ -68,6 +69,34 @@ Each browser example listens on its own port with `builder.WebHost.UseUrls("http
 | browser-client.cs | 5208 |
 | relay-only.cs | 5209 |
 | native-aot.cs | 5210 |
+| answer-phone-call.cs | 5211 |
+| dtmf-ivr.cs | 5212 |
+| sip-answer.cs | 5213 (SIP) |
+| sip-dial.cs | 5214 (SIP) |
+| dial-and-bridge.cs | 5215, 5216 (SIP) |
+| sip-transfer.cs | 5217 (SIP) |
+| phone-agent.cs | 5218 (SIP) |
+| observability.cs | 5219, 5220 (SIP) |
+| two-calls.cs | none |
+
+A new example takes the next free port, 5221 on.
+
+## Configuration
+
+- Settings are .NET configuration, given in the examples as environment variables in the
+  `Section__Key` form: `Twilio__AuthToken`, `Sip__Listen`, `Sip__Trunks__0__Name`. Routes bind their
+  section with `AddTwilio(builder.Configuration.GetSection("Twilio"))`, `AddSip(...GetSection("Sip"))`,
+  and `AddWebRtc(...GetSection("WebRtc"))`; never read the environment by hand.
+- Defaults for a run on one machine are set in code with `??=` on the section, so the configuration
+  overrides each one: `sip["Listen"] ??= "127.0.0.1:5213";`. SIP examples also default
+  `Sip:Media:BindAddress` to the listen address, and accept calls without a trunk only on localhost.
+- Example-only settings get a section of their own: `Dial__To`, `Agent__Greeting`, `Transfer__Target`.
+  An example with a switch of its own (`sip-dial.cs --check`) creates its builder without `args`.
+- The header lists every setting the example reads, with its default.
+- Generic-host examples (no web server) use `#:sdk Microsoft.NET.Sdk.Worker`,
+  `#:package Microsoft.Extensions.Hosting@10.0.13`, and
+  `#:project ../src/HPD-RealtimeMedia.Hosting/HPD-RealtimeMedia.Hosting.csproj`; their header names
+  `dotnet add package HPD-RealtimeMedia.Hosting` and `dotnet add package Microsoft.Extensions.Hosting`.
 
 ## Code rules
 
@@ -76,8 +105,9 @@ Each browser example listens on its own port with `builder.WebHost.UseUrls("http
   shapes (getting-started/, guides/, concepts/); prefer them. Read
   `/Users/localdmluser/Desktop/HPD-RealtimeMedia/WRITING_GUIDE.md` "Verified facts" and "Known
   pitfalls" and respect them.
-- Handlers catch and log their own exceptions (the endpoint discards them) and never read
-  `ReadStateChangesAsync` (the endpoint consumes it).
+- A handler that throws ends its call with `AudioCallEnd.HandlerFaulted`, and the host logs the
+  exception (event 1004) or passes it to `AudioCallHostOptions.HandlerFailed`. Catch exceptions only
+  where the example prints something useful about them, such as a failed dial.
 - Default options advertise `127.0.0.1`: examples assume Chrome on the same machine unless they
   are about networking.
 - Keep each file readable top to bottom, short as the topic allows. Comments explain why, not what.

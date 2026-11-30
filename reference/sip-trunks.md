@@ -1,6 +1,6 @@
 # SIP Trunks
 
-Every public type that configures a SIP trunk for `SipEndpoint`: the trunk and its inbound, outbound, and registration parts, how incoming calls are matched to trunks, phone numbers, address ranges, the outbound addressing, the call limiter, and the trunk status. This page is for developers who configure providers and PBXs and need the exact rules.
+Every public type that configures a SIP trunk for `SipEndpoint`: the trunk and its inbound, outbound, and registration parts, provider presets, how incoming calls are matched to trunks, phone numbers, address ranges, the outbound addressing, the call limiter, and the trunk status. This page is for developers who configure providers and PBXs and need the exact rules.
 
 | Type | Kind | Summary |
 | --- | --- | --- |
@@ -8,9 +8,9 @@ Every public type that configures a SIP trunk for `SipEndpoint`: the trunk and i
 | `SipInboundTrunk` | sealed record | Who may send calls through the trunk, and how they authenticate. |
 | `SipOutboundTrunk` | sealed record | Where calls through the trunk go, as whom, and the provider's limits. |
 | `SipTrunkRegistration` | sealed record | A registration that receives calls on a registered contact. |
-| `SipNumberFormat` | enum | `E164WithPlus`, `E164`, `AsDialed`. |
+| `SipTrunkPresets`, `TwilioSipEdge`, `TelnyxRegion` | static class, enums | Trunks preconfigured for Twilio Elastic SIP Trunking and Telnyx. |
 | `SipTrunkMatcher`, `SipTrunkMatch`, `SipTrunkMatchStatus`, `SipTrunkMatchContext`, `SipRegistrationBinding` | class, records, enum | Matches an incoming INVITE to a trunk. |
-| `SipPhoneNumber` | sealed class | A telephone number, normalized for comparison and formatting. |
+| `SipUriPhoneNumbers` | static class | Reads the telephone number of a `sip:`, `sips:`, or `tel:` URI as a `PhoneNumber`. |
 | `SipAddressRange` | sealed class | An IPv4 or IPv6 address or CIDR block. |
 | `SipOutboundAddressing` | sealed record | The Request-URI, From, To, and headers of an outbound INVITE. |
 | `SipCallIdentity` | sealed record | The identity read from an incoming INVITE. |
@@ -18,7 +18,7 @@ Every public type that configures a SIP trunk for `SipEndpoint`: the trunk and i
 | `SipCallLimiter`, `SipCallLease` | sealed classes | Concurrency and calls-per-second limits of a trunk. |
 | `SipTrunkStatus` | sealed record | A snapshot of a trunk's registration and calls. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`. Trunks are configuration: immutable records validated when the `SipEndpoint` (or a `SipTrunkMatcher`) is built, which throws `ArgumentException` naming the trunk and the problem.
+All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`. The numbers they use, `PhoneNumber` and `PhoneNumberFormat`, are in `HPD.Audio.Calls`, shared with carrier calls. Trunks are configuration: immutable records validated when the `SipEndpoint` (or a `SipTrunkMatcher`) is built, which throws `ArgumentException` naming the trunk and the problem.
 
 ```csharp
 using HPD.Audio.Sip;
@@ -66,7 +66,7 @@ public static class Trunks
 
 | Property | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Name` | `string` | required | Unique among the endpoint's trunks, compared without regard to case; no leading or trailing spaces or control characters. Shown in status and call information. |
+| `Name` | `string` | required | Unique among the endpoint's trunks, compared without regard to case; no leading or trailing spaces or control characters. Shown in status and call information, and part of the route of its calls: `sip:{Name}` in `AudioCall.Route`, in metric tags, and in `AudioCallDialRequest.Route`. |
 | `Inbound` | `SipInboundTrunk?` | null | The calls this trunk sends you. |
 | `Outbound` | `SipOutboundTrunk?` | null | Where your calls through it go. |
 | `Registration` | `SipTrunkRegistration?` | null | Registers to receive calls on a contact. |
@@ -97,7 +97,7 @@ With both `AllowedSources` and `Authentication`, a call must pass both.
 | `Credentials` | `SipCredentials?` | null | Answers the provider's 401 and 407 challenges. |
 | `Numbers` | `IReadOnlyList<string>` | empty | Caller IDs this trunk may present. When not empty, a call's `From` must be one of them, and the first is the default. |
 | `FromHost` | `string?` | null | The host in the From URI; null uses the host of `Address`. |
-| `NumberFormat` | `SipNumberFormat` | `E164WithPlus` | How numbers are written in the Request-URI, To, and From. |
+| `NumberFormat` | `PhoneNumberFormat` | `E164WithPlus` | How numbers are written in the Request-URI, To, and From. |
 | `UserEqualsPhone` | `bool` | false | Adds `;user=phone` to number URIs (RFC 3261 section 19.1.6). |
 | `OutboundProxy` | `IReadOnlyList<SipUri>` | empty | Proxies to send through, as a preloaded Route. |
 | `Headers` | `IReadOnlyDictionary<string, string>` | empty | Headers added to every INVITE; reserved headers are refused; a header also set on a call takes the call's value. |
@@ -123,13 +123,71 @@ True for the headers the SIP stack writes itself, which `Headers` on a trunk or 
 
 `ToRegistrationOptions()` builds the `SipRegistrationOptions` the endpoint registers with. The endpoint registers at `StartAsync` and keeps the binding up with [`SipRegistration`](/reference/sip-registration): refreshes, retries with backoff, NAT Contact rewrite. A failed registration shows in `SipEndpoint.Trunks`. A registration trunk without `Outbound` places calls through its registrar: the registrar's host is the target, numbers are written as dialed, the address of record is the From, and the registration's Service-Route and connection are reused.
 
-## SipNumberFormat
+## PhoneNumberFormat
+
+In `HPD.Audio.Calls`.
 
 | Value | Writes | For |
 | --- | --- | --- |
 | `E164WithPlus` (default) | `+15551234567` | Providers that require E.164 with a plus in the Request-URI. |
 | `E164` | `15551234567` | Providers that expect E.164 digits without the plus. |
 | `AsDialed` | The number as dialed, separators removed, no country code added | PBX extensions, short codes, and dial plans. |
+
+## Presets
+
+`SipTrunkPresets` builds trunks for two providers from their own documentation, read on 2026-11-29. Each returns an ordinary `SipTrunk`, so every value can be changed with `with`. The values are pinned by a test in the library; providers change their hosts and ranges, so check them against the provider before going live.
+
+```csharp
+public static SipTrunk TwilioElasticSipTrunking(string name, string terminationName, SipCredentials? credentials,
+    IReadOnlyList<string> numbers, TwilioSipEdge edge = TwilioSipEdge.Default, bool secure = false, SipAudioCallOptions? media = null)
+public static SipTrunk Telnyx(string name, SipCredentials credentials, IReadOnlyList<string> numbers,
+    TelnyxRegion region = TelnyxRegion.UnitedStates, bool register = false, SipAudioCallOptions? media = null)
+public static IReadOnlyList<SipAddressRange> TwilioSignalingAddresses { get; }
+public static IReadOnlyList<SipAddressRange> TelnyxSignalingAddresses(TelnyxRegion region)
+```
+
+| Preset | Sets |
+| --- | --- |
+| `TwilioElasticSipTrunking` | `Outbound.Address` `{terminationName}.pstn.twilio.com`, or `{terminationName}.pstn.{edge}.twilio.com` for an edge; with `secure`, port 5061 over TLS. `NumberFormat` `E164WithPlus` (Twilio refuses other numbers with 400). `Numbers` as given, at least one (Twilio accepts only the account's numbers and verified caller IDs). `MaxCallsPerSecond` 1, Twilio's default per trunk and region. `Inbound.AllowedSources` `TwilioSignalingAddresses`. Media: PCMU then PCMA when `media` is given; with `secure`, also `Encryption` `Required` with `AesCm128HmacSha1_80` then `AesCm128HmacSha1_32` (Secure Trunking refuses unencrypted calls). `credentials` null means Twilio authorizes the endpoint by its IP address. |
+| `Telnyx` | `Outbound.Address` the region's proxy (`sip.telnyx.com` for the United States), resolved by NAPTR and SRV. `Credentials` the connection's user name and password. `NumberFormat` `E164WithPlus`. `MaxCallsPerSecond` 20, Telnyx's limit per source address or user name. The header `X-Telnyx-Username` with the user name. `Inbound.AllowedSources` the region's `TelnyxSignalingAddresses`. With `register`, a `Registration` of `sip:{user}@{proxy}` at the proxy. No media: `media` becomes the trunk's media as given, since Telnyx states no codec order. |
+
+| `TwilioSipEdge` | Termination host |
+| --- | --- |
+| `Default` | `{name}.pstn.twilio.com` |
+| `Ashburn`, `Umatilla` | North America Virginia, Oregon |
+| `Dublin`, `Frankfurt` | Europe Ireland, Frankfurt |
+| `Singapore`, `Tokyo`, `Sydney` | Asia Pacific |
+| `SaoPaulo` | South America São Paulo (`sao-paulo`) |
+
+| `TelnyxRegion` | Proxy | Signaling addresses |
+| --- | --- | --- |
+| `UnitedStates` | `sip.telnyx.com` | 192.76.120.10, 64.16.250.10 |
+| `Europe` | `sip.telnyx.eu` | 185.246.41.140, 185.246.41.141 |
+| `Australia` | `sip.telnyx.com.au` | 103.115.244.145, 103.115.244.146 |
+| `Canada` | `sip.telnyx.ca` | 192.76.120.31, 64.16.250.13 |
+| `MiddleEast` | `sip.telnyx.me` | 185.246.42.128, 185.246.42.129, 185.246.43.0/24 |
+| `Asia` | `sip.telnyx.asia` | 103.115.244.158, 103.115.244.159 |
+
+`TwilioSignalingAddresses` holds one /30 per Twilio edge: 54.172.60.0/30, 54.244.51.0/30, 54.171.127.192/30, 35.156.191.128/30, 54.65.63.192/30, 54.169.127.128/30, 54.252.254.64/30, and 177.71.206.192/30. A trunk's `Media` replaces the endpoint's `Calls` for its calls, so pass the endpoint's call options as `media` to keep their ports, bind address, and timers. `TwilioElasticSipTrunking` throws `ArgumentException` for a name that is empty or not a host label, or no caller ID; both throw `ArgumentOutOfRangeException` for an undefined edge or region.
+
+```csharp
+using HPD.Audio.Sip;
+using HPD.Media.Sip;
+
+SipTrunk twilio = SipTrunkPresets.TwilioElasticSipTrunking(
+    "twilio", terminationName: "acme", credentials: null, numbers: ["+15551230000"], edge: TwilioSipEdge.Dublin);
+SipTrunk telnyx = SipTrunkPresets.Telnyx(
+    "telnyx", new SipCredentials { UserName = "acme", Password = "secret" }, ["+15557654321"], TelnyxRegion.Europe, register: true);
+
+// Providers change their ranges: add one before this library follows.
+SipTrunk widened = twilio with
+{
+    Inbound = twilio.Inbound! with { AllowedSources = [.. SipTrunkPresets.TwilioSignalingAddresses, SipAddressRange.Parse("203.0.113.0/30")] }
+};
+Console.WriteLine($"{twilio.Outbound!.Address} {telnyx.Outbound!.Address} {widened.Inbound!.AllowedSources.Count}");
+```
+
+In configuration, `"Preset": "Twilio"` or `"Telnyx"` on a trunk selects a preset, and every trunk key set beside it overrides the preset's value; see [Configuration Schema](/reference/configuration-schema). [SIP Trunk Providers](/guides/sip-trunk-providers) has the provider-side setup. No call through either provider's trunk is verified by these docs.
 
 ## Matching
 
@@ -181,24 +239,43 @@ The constructor refuses trunk sets in which a call could match two trunks with n
 
 ## Numbers
 
-`SipPhoneNumber` parses what people and trunks write: `+1 (555) 123-4567`, `15551234567`, `tel:+1-555-123-4567`, and local numbers with a `phone-context` such as `8631234;phone-context=+1-914-555`. Parsing removes the separators `- . ( )` (and spaces in typed text), keeps a leading `+`, and reads the `ext` and `phone-context` parameters. A global number has 1 to 15 digits.
+`PhoneNumber` (in `HPD.Audio.Calls`) parses what people and trunks write: `+1 (555) 123-4567`, `15551234567`, `tel:+1-555-123-4567`, and local numbers with a `phone-context` such as `8631234;phone-context=+1-914-555`. Parsing removes the separators `- . ( )` (and spaces in typed text), keeps a leading `+`, and reads the `ext` and `phone-context` parameters. A global number has 1 to 15 digits.
 
 | Member | Meaning |
 | --- | --- |
 | `Parse(text)`, `TryParse(text, out number)` | Parses a number; `Parse` throws `FormatException`. |
-| `TryFromUri(uri, out number)` | Reads the number of a `tel:` URI, or of a `sip:`/`sips:` user part that is a number (with `user=phone`, an RFC 3966 subscriber; without, digits with an optional plus). `sip:anonymous@...` is not a number. |
+| `TryParseSubscriber(subscriber, allowHexDigits, out number)` | Parses an RFC 3966 telephone-subscriber (a number and its parameters, no spaces), as it appears after `tel:` or in a SIP user part. |
+| `TryWithParameters(phoneContext, extension, out number)` | The number with its `phone-context` and `ext` replaced. |
 | `Digits` | The digits without the plus or separators. |
 | `IsGlobal` | Written with a leading `+`. |
 | `PhoneContext`, `Extension` | The `phone-context` and `ext` of a local number, or null. |
 | `IsDecimal` | `Digits` holds only decimal digits. |
 | `E164Digits` | The E.164 digits when the number states them, else null. |
 | `Matches(other, defaultCountryCode)` | The comparison trunks use, by digits. |
-| `Format(format, defaultCountryCode)`, `TryFormat(...)` | Writes the number in a `SipNumberFormat`; `Format` throws `FormatException` when the number has no E.164 form. |
+| `Format(format, defaultCountryCode)`, `TryFormat(...)` | Writes the number in a `PhoneNumberFormat`; `Format` throws `FormatException` when the number has no E.164 form. |
 | `Equals` | The exact RFC 3966 comparison. |
 | `IsValidCountryCode(code)` | 1 to 3 digits, not starting with 0. |
 | `MaxE164Digits` | 15. |
 
 `Matches` compares digits only, so `+15551234567`, `15551234567`, and `tel:+1-555-123-4567` match: a decimal number without a plus is taken as E.164 digits. A national number without its country code (`5551234567`) never matches an E.164 number, unless the trunk's `DefaultCountryCode` is set; then it matches as a national number of that country, and outbound numbers without a plus get the code in the E.164 formats. Local numbers with a domain context match only the same digits in the same domain. Extensions are ignored.
+
+`SipUriPhoneNumbers.TryGetPhoneNumber(this SipUri? uri, out PhoneNumber? number)` reads the number of a URI: the subscriber of a `tel:` URI, or a `sip:`/`sips:` user part that is a number (with `user=phone`, an RFC 3966 subscriber that may hold the hexadecimal digits of local numbers; without, decimal digits, `*`, and `#` with an optional plus). `sip:anonymous@...` and other names are not numbers.
+
+```csharp
+using HPD.Audio.Calls;
+using HPD.Audio.Sip;
+using HPD.Media.Sip;
+
+PhoneNumber typed = PhoneNumber.Parse("+1 (555) 123-4567");
+Console.WriteLine(typed.Format(PhoneNumberFormat.E164)); // 15551234567
+
+if (SipUri.Parse("sip:5551234567@sip.example.com;user=phone").TryGetPhoneNumber(out PhoneNumber? fromUri))
+{
+    Console.WriteLine(fromUri.Matches(typed, defaultCountryCode: "1")); // True
+}
+```
+
+A call's `From.Number` and `To.Number` are these numbers in E.164 with the plus, using the trunk's `DefaultCountryCode` for national numbers; see [Call Identity](/guides/call-identity).
 
 ## SipAddressRange
 
@@ -256,3 +333,4 @@ The limits of one outbound trunk. `SipEndpoint` creates one per trunk; `new SipC
 - [Answer SIP Calls](/guides/sip-calls): trunks for incoming calls.
 - [SIP Trunk Providers](/guides/sip-trunk-providers): settings per provider.
 - [SIP Registration](/reference/sip-registration): the registration behind `SipTrunkRegistration`.
+- [Configuration Schema](/reference/configuration-schema): trunks and presets from configuration.

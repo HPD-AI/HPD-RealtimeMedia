@@ -4,7 +4,7 @@ This guide serves the signaling API and phone calls from a server that is not AS
 
 ## When To Use This
 
-`MapWebRtcAudioCalls` is a thin layer over three methods on `WebRtcAudioCallEndpoint`, and `MapCarrierCalls` over four methods on `CarrierCallEndpoint`. When your server is not ASP.NET Core, call those methods yourself and do the JSON and the refusals the way the mappings do. In ASP.NET Core, use [ASP.NET Core](/guides/aspnet-core) instead.
+`MapAudioCalls` maps each WebRTC route as a thin layer over three methods on `WebRtcAudioCallEndpoint`, and the carrier routes over four methods on `CarrierCallEndpoint`. When your server is not ASP.NET Core, call those methods yourself and do the JSON and the refusals the way the mappings do. In ASP.NET Core, use [ASP.NET Core](/guides/aspnet-core) instead.
 
 ## The Pieces
 
@@ -31,9 +31,9 @@ The endpoint admits each call into an `AudioCallHost`, which runs your handler. 
 
 ## Map Invalid JSON To invalid_request
 
-The endpoint never sees a body that failed to parse, so it cannot refuse it. `MapWebRtcAudioCalls` answers those itself with 400 and `invalid_request`, and clients rely on that. Do the same: catch the `JsonException` from deserialization and turn it into an `AudioCallException` with `AudioCallFailure.InvalidRequest`.
+The endpoint never sees a body that failed to parse, so it cannot refuse it. `MapAudioCalls` answers those itself with 400 and `invalid_request`, and clients rely on that. Do the same: catch the `JsonException` from deserialization and turn it into an `AudioCallException` with `AudioCallFailure.InvalidRequest`.
 
-With the source-generated context, `System.Text.Json` throws `JsonException` for all three cases the ASP.NET Core tests cover: invalid JSON, an empty body, and a missing required member such as `sdp`. A body of `null` deserializes to null, so treat that as invalid too. `MapWebRtcAudioCalls` starts the `detail` with `The request body is not valid signaling JSON:`; the sample below keeps that text.
+With the source-generated context, `System.Text.Json` throws `JsonException` for all three cases the ASP.NET Core tests cover: invalid JSON, an empty body, and a missing required member such as `sdp`. A body of `null` deserializes to null, so treat that as invalid too. `MapAudioCalls` starts the `detail` with `The request body is not valid signaling JSON:`; the sample below keeps that text.
 
 ## A Complete Server On HttpListener
 
@@ -53,12 +53,14 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using HPD.Audio.Calls;
+using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 using HPD.RealtimeMedia.AspNetCore;
 
 await using var calls = new AudioCallHost(EchoAsync, new AudioCallHostOptions
 {
+    CallEnded = call => Console.WriteLine($"Call {call.Id} ended: {call.End} {call.Failure}"),
     HandlerFailed = (call, error) => Console.WriteLine($"Call {call.Id} failed: {error}")
 });
 await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
@@ -160,22 +162,14 @@ static async Task WriteAsync<T>(HttpListenerResponse response, int status, strin
 
 static async Task EchoAsync(AudioCall call, CancellationToken ct)
 {
-    try
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        await call.WaitForConnectedAsync(ct);
-        while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
-        {
-            call.OutboundAudio!.TryWrite(read.Frame);
-        }
-    }
-    catch (AudioCallException exception)
-    {
-        Console.WriteLine($"Call not connected: {exception.Reason}");
+        call.OutboundAudio.TryWrite(frame);
     }
 }
 ```
 
-`HandlerFailed` prints anything the handler throws while its call runs; the call then ends with `HandlerFaulted`. A connection failure ends the call before `WaitForConnectedAsync` throws, so the host does not report it, and the handler catches it instead. `HttpListener` has no request-aborted token, so the sample passes none to the endpoint.
+The host starts the handler once a call connects. A call that fails to connect never runs it, and `CallEnded` prints it with its failure, as it prints every other end. `HandlerFailed` prints anything the handler throws while its call runs; the call then ends with `HandlerFaulted`. Without hosting, nothing supplies a logger: set `LoggerFactory` on `AudioCallHostOptions` and on the call options to get the library's logs, as [Observability](/guides/observability) describes. `HttpListener` has no request-aborted token, so the sample passes none to the endpoint.
 
 ### Run It
 
@@ -228,15 +222,16 @@ using System.Net;
 using HPD.Audio.Calls;
 using HPD.Audio.Carriers;
 using HPD.Audio.Carriers.Twilio;
+using HPD.Audio.Primitives;
 
 const int MaxBodyBytes = 64 * 1024;
 
 await using var calls = new AudioCallHost(async (call, ct) =>
 {
     Console.WriteLine($"Call {call.Id} answered");
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        call.OutboundAudio!.TryWrite(read.Frame); // echo
+        call.OutboundAudio.TryWrite(frame); // echo
     }
 });
 
@@ -395,7 +390,7 @@ static void Write(HttpListenerResponse response, CarrierHttpResponse result)
 
 Run it with the variables from [Answer A Phone Call](/getting-started/answer-a-phone-call#run-it), point the tunnel at port 5211, and set the number's webhook to `{PUBLIC_URL}/phone/twilio`.
 
-The sample keeps the shapes `MapCarrierCalls` uses: a 64 KB limit on webhook bodies, the URL as received with the raw path and query, and an empty 403 for a refused upgrade. A webhook that is not a form gets the endpoint's own 400 with no body; `MapCarrierCalls` writes a problem body for it instead. The endpoint, not the server, ends every call it admitted when it is disposed; dispose a `TwilioCarrier` you created yourself after the endpoint.
+The sample keeps the shapes of the carrier routes `MapAudioCalls` maps: a 64 KB limit on webhook bodies, the URL as received with the raw path and query, and an empty 403 for a refused upgrade. A webhook that is not a form gets the endpoint's own 400 with no body; `MapAudioCalls` writes a problem body for it instead. The endpoint, not the server, ends every call it admitted when it is disposed; dispose a `TwilioCarrier` you created yourself after the endpoint.
 
 ## Notes For Other Servers
 

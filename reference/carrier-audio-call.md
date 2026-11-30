@@ -16,16 +16,23 @@ All of them are in the `HPD-Audio.Carriers` package, namespace `HPD.Audio.Carrie
 ## CarrierAudioCall
 
 ```csharp
-public sealed class CarrierAudioCall : AudioCall
+public sealed partial class CarrierAudioCall : AudioCall
 ```
 
-A phone call whose audio a carrier sends over a WebSocket: G.711 in both directions, DTMF both ways, and the carrier's marks and clear. It is an [`AudioCall`](/reference/audio-call), so a handler reads `InboundAudio`, writes `OutboundAudio`, and hangs up as with any call. Cast the handler's call to `CarrierAudioCall` for `Info` and `CarrierStatistics`.
+A phone call whose audio a carrier sends over a WebSocket: G.711 in both directions, DTMF both ways, and the carrier's marks and clear. It is an [`AudioCall`](/reference/audio-call), so a handler reads `ReadAudioAsync` or `InboundAudio`, writes `OutboundAudio` or calls `PlayAsync`, and hangs up as with any call. Cast the handler's call to `CarrierAudioCall` only for `Info` and `CarrierStatistics`.
 
-The call is `Connected` when it is created: the carrier has already answered. Its `Id` is the carrier's call id, Twilio's `CallSid`.
+A call the carrier announced is `Connected` when it is created: the carrier has already answered. A call this side dialed (`TwilioCarrier.DialAsync`, or `IAudioCallDialer` on a carrier route) starts in `Connecting` without a stream and connects when the answered call's stream starts. Its `Id` is the carrier's call id, Twilio's `CallSid`.
+
+| Identity | Value |
+| --- | --- |
+| `Route` | The carrier's name, such as `twilio`. |
+| `From`, `To` | `CarrierCallInfo.From` and `To` as an `AudioCallParty`: a number that parses as a phone number goes in `Number` in E.164 with its plus; any other text, such as `client:alice`, goes in `Uri`. Null when the carrier gives none. |
+
+See [Call Identity](/guides/call-identity).
 
 | Member | Kind | Summary |
 | --- | --- | --- |
-| `Info` | property | What the carrier said about the call when its stream started. |
+| `Info` | property | What the carrier said about the call when its stream started; for a dialed call, what the dial said until then. |
 | `Statistics` | property | Media messages received and dropped; no round-trip time. |
 | `CarrierStatistics` | property | The carrier-specific counters. |
 | `CanSendDtmf` | property | `SendDtmfAsTones`: digits go to the caller as dual tones in the outbound audio. |
@@ -38,9 +45,11 @@ The members it inherits, such as `HangUpAsync`, `ClearOutboundAudioAsync`, and `
 
 **Inbound.** Each media message is decoded from G.711 and, at another `SampleRate`, resampled. When the carrier's timestamps jump, the gap is filled with concealed audio, so the inbound stream keeps real time; a gap longer than `MaxConcealedGap` is concealed up to that length and the next frame carries `AudioFrameFlags.Discontinuity`. A message whose chunk number does not advance is a duplicate and is dropped, and so is one whose timestamp is more than half its own duration behind the stream while `ConcealTimestampGaps` is on. By default each message is delivered as it arrives, which gives the lowest delay; `InboundPlayout` paces delivery instead.
 
-**Outbound.** Frames written to `OutboundAudio` are regrouped into `FrameDuration` frames, encoded, and paced: the call sends while it estimates the carrier holds less than `PlayoutLead` of unplayed audio. During continuous output the call sends a mark every second; the carrier's echo of a mark says everything before it has played, which corrects the estimate for clock drift. `MaxQueuedDuration` bounds the local queue: beyond it `TryWrite` returns false and `WriteAsync` waits. One frame always fits an empty queue.
+**Outbound.** Frames written to `OutboundAudio` are regrouped into `FrameDuration` frames, encoded, and paced: the call sends while it estimates the carrier holds less than `PlayoutLead` of unplayed audio. During continuous output the call sends a mark after every 200 ms of audio, and once the audio stops; the carrier's echo of a mark says everything before it has played, which corrects the estimate for clock drift. `MaxQueuedDuration` bounds the local queue: beyond it `TryWrite` returns false and `WriteAsync` waits. One frame always fits an empty queue.
 
-**Clearing.** `ClearOutboundAudioAsync` drops the local queue and sends the carrier a clear ahead of anything else, which drops the audio the carrier buffered. A voice agent calls it when the caller starts speaking.
+**Clearing.** `ClearOutboundAudioAsync` drops the local queue and sends the carrier a clear ahead of anything else, which drops the audio the carrier buffered. A voice agent calls it when the caller starts speaking. It returns an `AudioPlaybackClear` with the cut: the last confirmed position plus the time played since by the local estimate, at most what was sent.
+
+**Playback.** `Playback.Accuracy` is `CarrierConfirmed` when the protocol has marks, as Twilio's does: `Playback.Played` moves on each echoed mark, so it lags the carrier by at most about 200 ms, and a `Playback.Mark` sends a carrier mark at its position and is reached on that mark's echo. Without marks it is `Sent`: the audio handed to the socket. The timeline includes the DTMF tones the call queues behind the audio. See [Play Audio](/guides/play-audio).
 
 **Flushing.** `OutboundAudio.FlushAsync` sends any partial frame, then waits until the carrier has played everything queued: until the echo of a mark sent after it, a clear, or the call ending. Without an echo it gives up after the queued duration plus 5 seconds.
 
@@ -48,49 +57,40 @@ The members it inherits, such as `HangUpAsync`, `ClearOutboundAudioAsync`, and `
 
 ### Choose The Audio Format
 
-`InboundAudio` and `OutboundAudio` carry 16-bit PCM, mono, at `SampleRate`. With `SampleRate` null they run at the carrier's rate, 8000 Hz on the public telephone network. Set `SampleRate` to what your code wants, and the call resamples at its edge:
+`InboundAudio` and `OutboundAudio` carry 16-bit PCM, mono, at `SampleRate`. With `SampleRate` null they run at the carrier's rate, 8000 Hz on the public telephone network. A dialed call has both from the start; audio written before its stream starts is dropped. Set `SampleRate` to what your code wants, and the call resamples at its edge:
 
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Carriers;
 using HPD.Audio.Resampling;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    Console.WriteLine($"Inbound audio: {call.InboundAudio!.Format.SampleRate} Hz"); // 16000
+    Console.WriteLine($"Inbound audio: {call.InboundAudio.Format.SampleRate} Hz"); // 16000
     await call.WaitForEndAsync(ct);
+})
+.AddTwilio(builder.Configuration.GetSection("Twilio"))
+.AddCarriers(carriers => carriers.Call = new CarrierAudioCallOptions
+{
+    SampleRate = 16000,                              // what a speech recognizer takes
+    ResamplerQuality = AudioResamplerQuality.LowLatency,
+    PlayoutLead = TimeSpan.FromMilliseconds(80)
 });
 
+var app = builder.Build();
 app.UseWebSockets();
-app.MapCarrierCalls(calls, "/phone", carriers =>
-{
-    carriers.PublicBaseUrl = Environment.GetEnvironmentVariable("PUBLIC_URL");
-    carriers.Call = new CarrierAudioCallOptions
-    {
-        SampleRate = 16000,                              // what a speech recognizer takes
-        ResamplerQuality = AudioResamplerQuality.LowLatency,
-        PlayoutLead = TimeSpan.FromMilliseconds(80)
-    };
-    carriers.AddTwilio(new()
-    {
-        AccountSid = Environment.GetEnvironmentVariable("TWILIO_ACCOUNT_SID")!,
-        AuthToken = Environment.GetEnvironmentVariable("TWILIO_AUTH_TOKEN")!
-    });
-});
+app.MapAudioCalls();
 app.Run();
 ```
 
-Write outbound frames at the same rate, mono. The endpoint gives every call it admits the same options.
+Write outbound frames at the same rate, mono, or let `PlayAsync` convert them. The endpoint gives every call it admits the same options. Configuration sets the same values under `Twilio:Calls` (`SampleRate`, `ResamplerQuality`, `PlayoutLead`); see [Configuration Schema](/reference/configuration-schema).
 
 ### Hanging Up
 
 When the call closes, it stops its sender and ends the call at the carrier:
 
-- With an `ICarrierCallControl` (Twilio has one), the call asks the carrier's API to end the call, unless the carrier already stopped the stream. It waits up to 5 seconds; a failure is written with `Trace.TraceWarning`.
+- With an `ICarrierCallControl` (Twilio has one), the call asks the carrier's API to end the call, unless the carrier already stopped the stream. It waits up to 5 seconds; a failure or refusal is logged as a Warning (event 4100 or 4101).
 - Without one, the call sends the protocol's in-band hang-up when the protocol has one.
 
 Then it closes the socket with a normal closure (1000).
@@ -101,6 +101,8 @@ Then it closes the socket with a normal closure (1000).
 | The socket closed or dropped without a stop | `RemoteHungUp` | Yes |
 | Your handler returned, or called `HangUpAsync` | `HungUp` | Yes |
 | The host or endpoint stopped | `HostStopped` | Yes |
+| A dialed call hung up before its stream started | `HungUp` | Yes, which cancels the ringing call, unless the carrier already reported how it ended |
+| A dialed call the carrier reported `busy`, `no-answer`, `failed`, or `canceled` | `Failed` | No |
 
 The call owns the socket: one receive loop reads it and one sender writes it.
 
@@ -110,7 +112,7 @@ The call owns the socket: one receive loop reads it and one sender writes it.
 public CarrierCallInfo Info { get; }
 ```
 
-What the carrier said about the call when its stream started. See [CarrierCallInfo](#carriercallinfo).
+What the carrier said about the call when its stream started. A dialed call's `Info` comes from the dial, with no `StreamId`, and changes to the stream's when the stream starts. See [CarrierCallInfo](#carriercallinfo).
 
 ### Statistics
 
@@ -186,7 +188,7 @@ public sealed class CarrierCallInfo
 | --- | --- | --- |
 | `Carrier` | `string` | The carrier's name, such as `twilio`. |
 | `CallId` | `string` | The carrier's id for the call; also the call's `Id`. |
-| `StreamId` | `string` | The carrier's id for the media stream. |
+| `StreamId` | `string?` | The carrier's id for the media stream, or null for a dialed call whose stream has not started. |
 | `AccountId` | `string?` | The carrier account the call belongs to, or null when the carrier does not say. |
 | `From` | `string?` | The caller's number, or null when unknown. |
 | `To` | `string?` | The called number, or null when unknown. |
@@ -194,7 +196,7 @@ public sealed class CarrierCallInfo
 | `CustomParameters` | `IReadOnlyDictionary<string, string>` | The parameters the answer attached to the stream, without the ones the provider package adds for itself. |
 | `MediaFormat` | `EncodedAudioFormat` | The stream's audio: G.711 PCMU or PCMA, mono, at the carrier's rate (8000 for the public telephone network). |
 
-`Carrier`, `CallId`, `StreamId`, and `MediaFormat` are `required`; a provider's protocol fills them from the start message.
+`Carrier`, `CallId`, and `MediaFormat` are `required`; a provider's protocol fills them and `StreamId` from the start message.
 
 ## CarrierAudioCallOptions
 
@@ -202,7 +204,7 @@ public sealed class CarrierCallInfo
 public sealed record CarrierAudioCallOptions : AudioCallOptions
 ```
 
-Set it on `CarrierCallsBuilder.Call` or `CarrierCallEndpointOptions.Call`. It also has the members every call kind shares, `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`; see [AudioCall](/reference/audio-call#audiocalloptions).
+Set it on `CarrierCallsBuilder.Call` (in ASP.NET Core, through `AddCarriers`), under `Twilio:Calls` in configuration, or on `CarrierCallEndpointOptions.Call`. It also has the members every call kind shares, `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`; see [AudioCall](/reference/audio-call#audiocalloptions).
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -218,6 +220,7 @@ Set it on `CarrierCallsBuilder.Call` or `CarrierCallEndpointOptions.Call`. It al
 | `StartTimeout` | `TimeSpan` | 10 s | How long the endpoint waits for the carrier's start message. Must be positive. |
 | `MaxMessageBytes` | `int` | 65536 | The largest WebSocket message read; a longer one is skipped and counted as dropped. At least 1024. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock for pacing, playout, DTMF timestamps, and timeouts. |
+| `LoggerFactory` | `ILoggerFactory?` | null | The call's logger (category `HPD.Audio.Carriers.CarrierAudioCall`, event ids 4100-4199). A `CarrierCallEndpoint` fills it with its own `LoggerFactory` when null. |
 
 The options are checked when a call starts, and by the `CarrierCallEndpoint` constructor against the 8000 Hz carrier rate; the first value out of range throws `ArgumentOutOfRangeException` naming it.
 

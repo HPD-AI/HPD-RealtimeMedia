@@ -34,15 +34,14 @@ titleTemplate: WebRTC audio for .NET
       <div class="hpd-pv" aria-hidden="true">
         <div class="hpd-ide">
           <div class="hpd-ide__bar"><span class="hpd-ide__dots"><i></i><i></i><i></i></span><b>Program.cs</b><span>Run</span></div>
-          <pre class="hpd-ide__code"><code><span class="kw">var</span> calls = <span class="kw">new</span> <span class="ty">AudioCallHost</span>(<span class="kw">async</span> (call, ct) =&gt;
+          <pre class="hpd-ide__code"><code>builder.Services.<span class="fn">AddAudioCalls</span>(<span class="kw">async</span> (<span class="ty">AudioCall</span> call, <span class="ty">CancellationToken</span> ct) =&gt;
 {
-    <span class="kw">while</span> (<span class="kw">await</span> call.InboundAudio!.<span class="fn">ReadAsync</span>()
-           <span class="kw">is</span> { HasFrame: <span class="kw">true</span> } read)
-        call.OutboundAudio!.<span class="fn">TryWrite</span>(read.Frame);
-});
-<span class="kw">var</span> webrtc = <span class="kw">new</span> <span class="ty">WebRtcAudioCallEndpoint</span>(
-    calls, <span class="ty">RealtimeMediaDefaults</span>.WebRtc);
-app.<span class="fn">MapWebRtcAudioCalls</span>(webrtc);</code></pre>
+    <span class="kw">await foreach</span> (<span class="ty">AudioFrame</span> frame <span class="kw">in</span> call.<span class="fn">ReadAudioAsync</span>(ct))
+        call.OutboundAudio.<span class="fn">TryWrite</span>(frame);
+})
+.<span class="fn">AddWebRtc</span>();
+<span class="kw">var</span> app = builder.<span class="fn">Build</span>();
+app.<span class="fn">MapAudioCalls</span>();</code></pre>
           <div class="hpd-ide__run">
             <div class="hpd-ide__label">Call pc_7c2e…0265</div>
             <ol class="hpd-ide__events">

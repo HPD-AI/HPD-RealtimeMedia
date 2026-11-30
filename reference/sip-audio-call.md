@@ -40,6 +40,7 @@ public sealed partial class SipAudioCall : RtpAudioCall
 | `TransferAsync(string, ...)` | method | Transfers the call blind. |
 | `TransferAsync(SipAudioCall, ...)` | method | Transfers the call attended. |
 | `HangUpAsync(SipReason, ...)` | method | Ends the call with a chosen `Reason`. |
+| `RouteName(trunkName)` | static method | The route of a call through a trunk: `sip:{trunkName}`, or `sip` without one. |
 
 ### States
 
@@ -72,6 +73,20 @@ public SipCallInfo Info { get; }
 ```
 
 Who the call is from and to, the trunk, and the INVITE. See [SipCallInfo](#sipcallinfo).
+
+### Identity
+
+The call's [`From`, `To`, and `Route`](/guides/call-identity) are computed once from `Info` when the call is created:
+
+| Member | Value |
+| --- | --- |
+| `Route` | `RouteName(Info.Trunk?.Name)`: `sip:` and the trunk's name, or `sip` for a call without a trunk. |
+| `From.Number` | `CallerNumber` in E.164 with the plus, using the trunk's `DefaultCountryCode` for a national number; null when it has no E.164 form. |
+| `From.Uri`, `From.DisplayName` | The asserted identity of a trusted trunk (`TrustIdentity`, incoming calls only; a `sip:` identity is preferred), else `CallerUri` and `CallerDisplayName`. |
+| `From` when `IsPrivate` | `DisplayName` `Anonymous` and nothing else, so no number or URI of a caller who asked for privacy reaches the common view. |
+| `To.Number`, `To.Uri`, `To.DisplayName` | `CalledNumber` in E.164 with the plus, `CalledUri`, and the To display name. |
+
+An outbound call's identity comes from the INVITE it sends: the caller is the From, the called party the Request-URI. A call placed with `Anonymous`, or with a `Privacy` header of `id`, `user`, or `header` from a trunk or the call, has an anonymous `From`. `Info` keeps every detail (asserted identities, privacy, diversion, history) for code that needs more.
 
 ### SipSession
 
@@ -129,7 +144,7 @@ Each starts with the current value, yields every change, and ends when the call 
 public ValueTask AnswerAsync(CancellationToken cancellationToken = default);
 ```
 
-Answers an incoming call: the 200 OK carries the answer to the caller's offer (the same answer as early media, if started), or an offer when the INVITE had none. Completes when the ACK arrives and the call is `Connected`. The token abandons the wait for the ACK; the call goes on. A 200 that is never acknowledged ends the call with `unreachable`.
+Answers an incoming call that rings, after a `Ring` decision; ringing needs a host whose `HandlerStart` is `Admitted`, since only then does the handler see the call before it connects. The 200 OK carries the answer to the caller's offer (the same answer as early media, if started), or an offer when the INVITE had none. Completes when the ACK arrives and the call is `Connected`. The token abandons the wait for the ACK; the call goes on. A 200 that is never acknowledged ends the call with `unreachable`.
 
 | Exception | When |
 | --- | --- |
@@ -263,8 +278,8 @@ public sealed record SipCallInfo
 | --- | --- | --- |
 | `Trunk` | `SipTrunk?` | The trunk the call came through or went through; null without one. |
 | `Direction` | `AudioCallDirection` | Which side placed the call. |
-| `CallerNumber` | `SipPhoneNumber?` | The caller's number; null when anonymous or not a number. |
-| `CalledNumber` | `SipPhoneNumber?` | The called number; null when not a number. |
+| `CallerNumber` | `PhoneNumber?` | The caller's number (`HPD.Audio.Calls`); null when anonymous or not a number. |
+| `CalledNumber` | `PhoneNumber?` | The called number; null when not a number. |
 | `CallerUri` | `SipUri` | The From URI (`sip:anonymous@anonymous.invalid` for an anonymous caller). |
 | `CalledUri` | `SipUri` | The Request-URI. |
 | `ToUri` | `SipUri` | The To URI: what the caller dialed. |
@@ -345,4 +360,5 @@ public sealed record SipTransferOutcome(SipTransferOutcomeKind Kind, int? Status
 - [SipEndpoint](/reference/sip-endpoint): creates every `SipAudioCall`.
 - [SIP Transfer And Hold](/guides/sip-transfer-and-hold): hold and transfer in practice.
 - [AudioCall](/reference/audio-call): the members every call shares.
+- [Call Identity](/guides/call-identity): `From`, `To`, and `Route` on every route.
 - [SipInviteSession](/reference/sip-invite-session): the session beneath the call, and `SipSessionTermination`.

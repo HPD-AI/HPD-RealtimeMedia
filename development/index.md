@@ -85,7 +85,7 @@ The Opus tests and the Opus call tests load the libopus that `HPD-Audio.Codecs.O
 
 ## The Browser Harness
 
-`HPD.Media.WebRTC.BrowserHarness` serves a page where Chrome's own WebRTC stack calls HPD through the TypeScript client and `MapWebRtcAudioCalls`. Build the client first, then run the harness:
+`HPD.Media.WebRTC.BrowserHarness` serves a page where Chrome's own WebRTC stack calls HPD through the TypeScript client and `MapAudioCalls`. Build the client first, then run the harness:
 
 ```bash
 cd typescript/hpd-realtime-media-client

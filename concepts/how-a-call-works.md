@@ -1,16 +1,16 @@
 # How A Call Works
 
-This page follows one call from the browser's offer to the first audio frame, names the layer and package behind each step, and shows how a phone call from a carrier reaches the same handler. It is for anyone who wants the whole picture before reading the chapters on each layer.
+This page follows one call from the browser's offer to the first audio frame, shows how phone calls reach the same handler, and explains when the handler starts and how a placed call arrives. It is for anyone who wants the whole picture first.
 
 ## What Needs Solving
 
-A browser and a server want to exchange live audio. Before the first sample moves, they must agree on a codec, find a network path between them through NATs and firewalls, prove to each other who they are, and agree on keys to encrypt the audio. Then audio must flow in small timed packets, and each side must report what it receives.
+A browser and a server want to exchange live audio. First they must agree on a codec, find a network path through NATs and firewalls, prove who they are, and agree on encryption keys. Then audio flows in small timed packets, and each side reports what it receives.
 
-WebRTC splits that work into protocols that run in order: an offer and answer to agree on the call, ICE to find a path, DTLS to authenticate and derive keys, SRTP to protect the media, RTP to carry it, and RTCP to report on it.
+WebRTC splits that work into protocols run in order: offer and answer, ICE for a path, DTLS for identity and keys, SRTP to protect media, RTP to carry it, and RTCP to report on it.
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs every one of those steps for one call. `WebRtcAudioCallEndpoint` turns HTTP signaling into calls, and the `AudioCallHost` it admits them to runs your handler once per call. Here is a call the browser places:
+`WebRtcAudioCall` runs every one of those steps for one call. `WebRtcAudioCallEndpoint` turns HTTP signaling into calls, and the `AudioCallHost` it admits them to runs your handler once per call, once the call connects. Here is a call the browser places:
 
 ```text:no-line-numbers
 Browser                                     Server (HPD)
@@ -31,6 +31,7 @@ PATCH /offer (late candidates) ---------->  added to ICE
            DTLS handshake on the path, fingerprints checked
 <========================================================================>
                 SRTP keys exported from DTLS        [Connected]
+                                            handler starts
 
            RTP audio, protected by SRTP, both ways
 <========================================================================>
@@ -46,25 +47,11 @@ DELETE /offer {pc_id} ------------------->  call ends: RemoteHungUp
 
 ICE checks, DTLS, RTP, and RTCP all go through the one UDP socket the call bound. See [Network Scenarios](/guides/network-scenarios#which-ports-does-a-call-use).
 
-### The Offer And Answer
-
-The browser posts its offer. `AnswerAsync` binds a UDP socket, gathers its local candidates for up to `GatheringTimeout`, and creates a self-signed ECDSA P-256 certificate for the call unless `Certificate` is set. It then writes an answer that carries the codecs, its ICE credentials, the certificate's fingerprint, and every local candidate. [Signaling](/concepts/signaling) covers what the answer holds.
-
-### ICE
-
-The browser offered, so it is the controlling ICE agent and HPD is controlled. Both sides send STUN connectivity checks between their candidates until one pair works. HPD often learns the browser's address from those checks, as a peer-reflexive candidate. [Connecting](/concepts/connecting) explains candidates, STUN, and TURN.
-
-### DTLS And SRTP
-
-On the selected path, the two sides run a DTLS handshake. The roles follow `a=setup` in the SDP: when HPD answers a browser's `actpass`, it answers `active` and is the DTLS client. Each side checks that the other's certificate matches the fingerprint in its SDP. The handshake agrees an SRTP profile, which the DTLS server picks from the profiles in `SrtpProfiles` that both sides support, and exports the SRTP keys. See [Securing](/concepts/securing).
-
-### RTP And RTCP
-
-With keys in place, the call is `Connected`. Encoded audio travels in RTP packets protected by SRTP. The call decodes them into 16-bit PCM frames on `InboundAudio`, and encodes the frames you write to `OutboundAudio`. RTCP shares the same path and sends a report every `RtcpInterval` on average (5 seconds), which gives `Statistics.RoundTripTime`. See [Realtime Networking](/concepts/realtime-networking) and [Audio Frames](/concepts/audio-frames).
+`AnswerAsync` binds a UDP socket, gathers candidates for up to `GatheringTimeout`, and answers with the codecs, its ICE credentials, the certificate's fingerprint, and every candidate ([Signaling](/concepts/signaling)). Both sides send STUN checks until one candidate pair works ([Connecting](/concepts/connecting)). On that path a DTLS handshake checks each certificate against its fingerprint and exports the SRTP keys ([Securing](/concepts/securing)). The call is then `Connected`: RTP carries the audio as 16-bit PCM frames on `InboundAudio` and `OutboundAudio`, and RTCP reports give `Statistics.RoundTripTime` ([Realtime Networking](/concepts/realtime-networking), [Audio Frames](/concepts/audio-frames)).
 
 ## Phone Calls
 
-A phone call is a second kind of call that reaches the same `AudioCallHost`. A carrier, such as Twilio, has already answered the call on the phone network and carries its audio over a WebSocket, so there is no SDP, ICE, DTLS, or RTP on your server's side. `CarrierCallEndpoint` turns the carrier's requests into a `CarrierAudioCall`:
+A phone call through a carrier reaches the same `AudioCallHost`. The carrier, such as Twilio, answers the call on the phone network and carries its audio over a WebSocket, so your server runs no SDP, ICE, DTLS, or RTP. `CarrierCallEndpoint` turns its requests into a `CarrierAudioCall`:
 
 ```text:no-line-numbers
 Carrier (Twilio)                            Server (HPD)
@@ -77,6 +64,7 @@ POST /phone/twilio (signed form) -------->  check the signature, ask Answer,
 GET .../media/{token} (WebSocket) ------->  check the token and signature
 start {callSid, accountSid} ------------->  check the call, admit a
                                             CarrierAudioCall      [Connected]
+                                            handler starts
 media (G.711, base64) both ways
 <========================================================================>
                      decoded PCM frames -> InboundAudio
@@ -85,24 +73,41 @@ dtmf ------------------------------------>  ReadDtmfAsync
 stop (caller hung up) ------------------->  call ends: RemoteHungUp [Closed]
 ```
 
-The call is `Connected` from the start and never `Connecting` or `Disconnected`. It ends `Closed`: `RemoteHungUp` when the carrier stops the stream or the socket drops, `HungUp` when your handler returns or hangs up, which also ends the call through the carrier's REST API. Its frames are 16-bit PCM, mono, at 8000 Hz unless its options set another rate.
+An answered call is `Connected` from the start; a dialed one is `Connecting` until its stream starts. It ends `RemoteHungUp` when the carrier stops the stream or the socket drops, and `HungUp` when your handler returns, which also ends it through the carrier's REST API. Its frames are 16-bit PCM, mono, at 8000 Hz unless its options set another rate.
 
-Because both kinds are `AudioCall`s in one host, one handler can serve both, and `AudioBridge` can connect a phone call to a browser call. See [Answer A Phone Call](/getting-started/answer-a-phone-call) and [Bridge Calls](/guides/bridge-calls).
+A SIP call through a trunk or PBX is a third kind, `SipAudioCall`, admitted by `SipEndpoint` from an INVITE, with RTP media but no ICE or DTLS. Every kind is an `AudioCall` in one host, so one handler serves them all, `From`, `To`, and `Route` say who called and how, and `AudioBridge` can connect a phone call to a browser call. See [Choose A Route](/guides/choose-a-route) and [Bridge Calls](/guides/bridge-calls).
+
+## When The Handler Starts
+
+The host admits a call as soon as its route creates it, then starts the handler once the call connects. This is `AudioCallHostOptions.HandlerStart` at its default, `AudioCallHandlerStart.Connected`, so a handler uses the audio at once, with no wait and no try/catch.
+
+A call that fails or is hung up before it connects never runs the handler. The host still logs it, counts it in `hpd.calls.ended` with its failure, and passes it to `AudioCallHostOptions.CallEnded`, which runs once for every admitted call after it closed.
+
+`AudioCallHandlerStart.Admitted` starts the handler right after admission instead, for code that acts on a call before it connects: ringing an incoming SIP call and answering it later (a `Ring` decision needs it), early media, or a bridge that starts before the second leg answers. Such a handler waits with `WaitForConnectedAsync` before relying on audio.
+
+## Placing A Call
+
+`IAudioCallDialer.DialAsync` places a call the same way on every route that can dial, a SIP trunk or Twilio. It returns the call admitted and still `Connecting`, so you can hold it, bridge it, or attach early media. The handler runs once the far end answers:
+
+```text:no-line-numbers
+Your code                 Host and route              Far end
+---------                 --------------              -------
+DialAsync(To, Route) -->  admit the call  [Connecting]
+                          send the INVITE, or ask
+                          the carrier's API ------->  rings
+                <-------- the call
+                                          <---------  answers
+                          media starts    [Connected]
+                          handler starts
+```
+
+A busy or unanswered call fails with `AudioCallFailure.RemoteBusy` or `NoAnswer` on every route, never runs a `Connected` handler, and reaches `CallEnded`. A refusal before anything is sent, such as a full host, throws `AudioCallException` from `DialAsync`. See [Place A Phone Call](/getting-started/place-a-phone-call) and [IAudioCallDialer](/reference/audio-call-dialer).
 
 ## The Call States
 
 `AudioCall.State` is an `AudioCallState`, named as the browser's `RTCPeerConnectionState` names its states.
 
-| State | Meaning |
-| --- | --- |
-| `New` | The call exists and is negotiating. A call from `OfferAsync` stays here until `AcceptAnswerAsync`. |
-| `Connecting` | ICE and DTLS are running, or an ICE restart is moving the call to a new path. |
-| `Connected` | Media can flow. |
-| `Disconnected` | ICE consent on the path has not been refreshed recently. |
-| `Failed` | The call failed; `Failure` says why. |
-| `Closed` | The call ended: it was hung up or disposed, or its host ended it. `End` says why. |
-
-These are the moves between them:
+The states are `New`, `Connecting`, `Connected`, `Disconnected`, `Failed`, and `Closed` ([AudioCallState](/reference/audio-call#audiocallstate)). These are the moves between them for a WebRTC call:
 
 | From | To | What moves the call |
 | --- | --- | --- |
@@ -112,59 +117,16 @@ These are the moves between them:
 | `Connected` | `Disconnected` | No consent response for the ICE layer's degraded timeout, 8 seconds. |
 | `Disconnected` | `Connected` | Consent is refreshed. |
 | `Connected` or `Disconnected` | `Failed` | Consent expires after the failed timeout, 16 seconds (`IceFailed`). |
-| `Connected` | `Connecting`, then `Connected` | `RenegotiateAsync` receives new ICE credentials and restarts ICE. The call returns to `Connected` whether or not the new path is found, since a failed restart leaves it on the old path. |
+| `Connected` | `Connecting`, then `Connected` | `RenegotiateAsync` receives new ICE credentials and restarts ICE. A failed restart leaves the call on the old path, still `Connected`. |
 | Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host, including when the client hangs up with `DELETE /offer`. |
 
-`Failed` moves only to `Closed`, and `Closed` is final. No `WebRtcAudioCallOptions` member changes the two consent timeouts.
+`Failed` moves only to `Closed`, and `Closed` is final. No `WebRtcAudioCallOptions` member changes the consent timeouts. `WaitForConnectedAsync` completes on `Connected` and throws an `AudioCallException` if the call fails or closes first.
 
-`WaitForConnectedAsync` completes on `Connected`. It throws an `AudioCallException` with the reason if the call fails first, and with `InvalidState` if the call closes before it connects. `WaitForEndAsync` completes when the call has failed or closed.
-
-`AudioCallHost` ends a call when its handler returns or when the call reaches `Failed`, and cancels the handler's token when the call ends first, so every call it runs ends in `Closed`. A failed call keeps its `Failure`. `AudioCall.End` says why the call ended:
-
-| `End` | Meaning |
-| --- | --- |
-| `HungUp` | This side hung up: the handler returned, or your code called `HangUpAsync` or disposed the call. |
-| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or replaced the call with `restart_pc: true`; or a carrier stopped a phone call's stream or its socket closed. |
-| `Failed` | The call failed; `Failure` says why. |
-| `HandlerFaulted` | The handler threw before the call ended. The host reports the exception through `AudioCallHostOptions.HandlerFailed`, which by default writes it with `Trace.TraceError`. |
-| `HostStopped` | The host or the endpoint that admitted the call was disposed. |
-| `Rejected` | This side refused an incoming call before answering it. |
-| `Transferred` | The call left this side through a transfer. |
-
-`ReadStateChangesAsync` is a broadcast. Any number of readers can read it at once, each starts with the current state and sees every later change, and each ends after `Closed`. A handler may read it freely. See [Failure Reasons](/reference/failure-reasons).
+`AudioCallHost` ends a call when its handler returns or the call fails, and cancels the handler's token when the call ends first, so every call it runs ends `Closed`. `AudioCall.End` says why ([AudioCallEnd](/reference/audio-call#audiocallend)). `ReadStateChangesAsync` is a broadcast: any number of readers each start with the current state and see every later change until `Closed`. See [Failure Reasons](/reference/failure-reasons).
 
 ## The Layers And Their Packages
 
-Each layer is a separate package. `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring the rest, except a carrier's provider package, such as `HPD-Audio.Carriers.Twilio`.
-
-| Layer | Package | What it holds |
-| --- | --- | --- |
-| HTTP signaling | `HPD-RealtimeMedia.AspNetCore` | `MapWebRtcAudioCalls`, `MapCarrierCalls`, problem JSON, the OpenAPI contract |
-| Defaults | `HPD-RealtimeMedia` | `RealtimeMediaDefaults`; references BouncyCastle DTLS, Opus, and `HPD-Audio.Bridging` |
-| Phone calls | `HPD-Audio.Carriers` | `CarrierAudioCall`, `CarrierCallEndpoint`, the `Carrier` base for providers |
-| Twilio | `HPD-Audio.Carriers.Twilio` | `TwilioCarrier`, `TwilioProtocol` |
-| Bridging | `HPD-Audio.Bridging` | `AudioBridge`, which connects two calls of any kind |
-| WebRTC call and endpoint | `HPD-Audio.WebRTC` | `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `DtlsSrtpKeying` |
-| RTP call and media session | `HPD-Audio.Rtp` | `RtpAudioCall`, `RtpAudioSession`, `RtpAudioCodec` |
-| Call model and host | `HPD-Audio.Calls` | `AudioCall`, `AudioCallHost`, `AudioCallState`, `AudioCallFailure` |
-| SDP negotiation, ICE, STUN, TURN | `HPD-Media.WebRTC` | The answer and offer builder, the ICE agent |
-| SDP | `HPD-Media.Sdp` | SDP parsing and writing |
-| DTLS | `HPD-Media.Dtls.BouncyCastle` | The DTLS-SRTP handshake |
-| SRTP | `HPD-Media.Srtp` | Packet protection |
-| RTP | `HPD-Media.Rtp`, `HPD-Media.Rtp.Audio`, `HPD-Media.Rtp.Audio.Sdp` | Packets, audio pumps, SDP-to-RTP payload mapping |
-| RTCP | `HPD-Media.Rtcp` | Sender and receiver reports |
-| Datagrams | `HPD-Media.Transport` | Datagram paths and path states, DTLS and SRTP contracts |
-| Codecs | `HPD-Audio.Codecs`, `HPD-Audio.Codecs.G711`, `HPD-Audio.Codecs.Opus`, `HPD-Audio.Codecs.Opus.Native` | Codec contracts, G.711, Opus, the bundled libopus |
-| Frames | `HPD-Audio.Primitives` | `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink` |
-| Resampling | `HPD-Audio.Resampling` | `AudioResampler` and its adapters |
-
-`HPD-Audio.WebRTC` does not reference a DTLS implementation. Reference it without `HPD-RealtimeMedia` to supply your own through `WebRtcAudioCallOptions.Dtls`. `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, and `HPD-Media.Rtp.Repair` are separate packages a call does not use. `HPD-Buffers` and `HPD-Media.Diagnostics` support the others. The [package map](/reference/) shows the whole graph.
-
-## When To Go Below WebRtcAudioCall
-
-`WebRtcAudioCall` makes fixed choices: one audio stream, its own ICE agent on one UDP socket, and the DTLS handshake `WebRtcAudioCallOptions.Dtls` creates. Once connected, `Session` on the `RtpAudioCall` exposes the running `RtpAudioSession` for anything the call does not surface.
-
-Use `RtpAudioSession` directly when you bring your own datagram path or keying. See [RTP Audio Session](/guides/rtp-audio-session).
+Each layer is a separate package: `HPD-Audio.Calls` holds the call model and host, `HPD-Audio.WebRTC`, `HPD-Audio.Carriers`, and `HPD-Audio.Sip` the call kinds, and `HPD-RealtimeMedia` brings them all with DTLS and Opus wired in. `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMedia.AspNetCore` add hosting. To bring your own datagram path or keying, use `RtpAudioSession`, which `Session` on an `RtpAudioCall` exposes ([RTP Audio Session](/guides/rtp-audio-session)). The [package map](/reference/) shows the whole graph.
 
 ## Where To Learn More
 
@@ -172,7 +134,6 @@ Use `RtpAudioSession` directly when you bring your own datagram path or keying. 
 - [RFC 7675](https://www.rfc-editor.org/rfc/rfc7675): ICE consent freshness, which drives `Disconnected` and `Failed`.
 - [RFC 5763](https://www.rfc-editor.org/rfc/rfc5763): DTLS-SRTP signaling, `a=setup` roles, and fingerprints.
 - [RFC 5764](https://www.rfc-editor.org/rfc/rfc5764): the DTLS extension that negotiates SRTP profiles and exports keys.
-- [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711): SRTP and SRTCP.
 - [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550): RTP and RTCP, including the report interval.
 - [RFC 9429](https://www.rfc-editor.org/rfc/rfc9429): JSEP, the offer and answer model browsers use.
 
@@ -182,3 +143,4 @@ Use `RtpAudioSession` directly when you bring your own datagram path or keying. 
 - [Connecting](/concepts/connecting): ICE, candidates, STUN, TURN, and consent.
 - [Securing](/concepts/securing): DTLS roles, fingerprints, and SRTP profiles.
 - [Answer A Browser Call](/getting-started/answer-a-browser-call): run a call end to end.
+- [AudioCallHost](/reference/audio-call-host): `HandlerStart`, `CallEnded`, and the host's other options.

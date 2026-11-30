@@ -1,189 +1,125 @@
 # Outbound Phone Calls
 
-This guide has your server dial a phone number through Twilio with `TwilioCarrier.DialAsync`, run the answered call in the same handler as incoming calls, and follow the call's progress through Twilio's status callback. It is for developers whose app calls people: reminders, callbacks, and voice agents that phone out.
+This guide places calls through Twilio in depth: what the dial sends, how the call's outcome arrives, passing values to the answered call, cancelling a ringing call, and running several instances. It is for developers whose app calls people through a carrier; [Place A Phone Call](/getting-started/place-a-phone-call) is the quick start.
 
 ## When To Use This
 
-Use `DialAsync` when the server starts the call. The person's phone rings; once they answer, Twilio posts your carrier webhook, and the call reaches your `AudioCallHost` like an incoming call, with `CarrierCallInfo.Direction` set to `Outbound`. Everything in [Answer A Phone Call](/getting-started/answer-a-phone-call) applies to it.
+Use it when the server starts the call and the route is a carrier. `IAudioCallDialer.DialAsync` with `Route = "twilio"` (or no route, when Twilio is the only route that can dial) places the call. `TwilioCarrier.DialAsync` takes a `TwilioDialRequest` for what only Twilio has. Both return the same thing: a `CarrierAudioCall`, admitted to the host and `Connecting`, whose `Id` is Twilio's `CallSid`.
 
-Set up the tunnel, the variables, and the webhook as that page does first. Dialing needs one more value: a `From` number, a Twilio number or verified caller id on your account.
+::: info
+Dialing runs in the test suite against a fake Twilio. A real Twilio call is not verified.
+:::
 
-## Dial A Number
+Dialing needs `PublicBaseUrl` in the `Twilio` section, and a caller ID: `CallerId` in the section, or `From` on each request. The caller ID must be a Twilio number or verified caller ID on the account.
 
-`AddTwilio` returns the `TwilioCarrier` it adds. Keep it to dial:
+## Dial With Twilio's Options
+
+`AddTwilio` registers the `TwilioCarrier`, so a route can take it as a service:
 
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Carriers;
 using HPD.Audio.Carriers.Twilio;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-
-string publicUrl = Environment.GetEnvironmentVariable("PUBLIC_URL")!;
-string from = Environment.GetEnvironmentVariable("TWILIO_FROM")!;
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    var phone = (CarrierAudioCall)call;
-    Console.WriteLine($"{phone.Info.Direction} call {phone.Id} connected");
+    // The answered call carries the parameters the dial set.
+    if (call is CarrierAudioCall phone && phone.Info.CustomParameters.TryGetValue("reminder", out string? reminder))
+    {
+        Console.WriteLine($"Call {call.Id} answered for reminder {reminder}");
+    }
+
     await call.WaitForEndAsync(ct);
+})
+.AddTwilio(builder.Configuration.GetSection("Twilio"), options => options with
+{
+    CallStatusChanged = status => Console.WriteLine($"{status.CallSid}: {status.Status}")
 });
 
-TwilioCarrier twilio = null!;
+var app = builder.Build();
 app.UseWebSockets();
-app.MapCarrierCalls(calls, "/phone", carriers =>
-{
-    carriers.PublicBaseUrl = publicUrl;
-    twilio = carriers.AddTwilio(new()
-    {
-        AccountSid = Environment.GetEnvironmentVariable("TWILIO_ACCOUNT_SID")!,
-        AuthToken = Environment.GetEnvironmentVariable("TWILIO_AUTH_TOKEN")!,
-        CallStatusChanged = status => Console.WriteLine($"{status.CallSid}: {status.Status}")
-    });
-});
+app.MapAudioCalls();
 
-// Protect this route in a real app: anyone who can reach it can place calls on your account.
-app.MapPost("/dial", async (string to) =>
+app.MapPost("/remind", async (TwilioCarrier twilio, Reminder body) =>
 {
-    try
+    CarrierAudioCall call = await twilio.DialAsync(new TwilioDialRequest
     {
-        TwilioOutboundCall placed = await twilio.DialAsync(new TwilioDialRequest
-        {
-            To = to,
-            From = from,
-            WebhookUrl = $"{publicUrl}/phone/twilio",
-            StatusCallbackUrl = $"{publicUrl}/phone/twilio/status",
-            RingTimeout = TimeSpan.FromSeconds(30)
-        });
-        return Results.Ok(new { placed.CallSid, placed.Status });
-    }
-    catch (TwilioRestException refused)
-    {
-        return Results.Problem(refused.Message, statusCode: 502, title: $"Twilio refused the call ({refused.Code})");
-    }
+        To = body.To,
+        RingingTimeout = TimeSpan.FromSeconds(30),
+        Parameters = new Dictionary<string, string> { ["reminder"] = body.Id },
+        ReportProgress = true
+    });
+    return Results.Ok(call.Id);
 });
 app.Run();
+
+record Reminder(string To, string Id);
 ```
 
-Start it as in [Answer A Phone Call](/getting-started/answer-a-phone-call#run-it), with `TWILIO_FROM` set too, and ask it to dial a phone you have:
-
-```bash
-curl -X POST 'http://localhost:5211/dial?to=%2B15551234567'
-```
-
-The response carries the call's SID and Twilio's status at creation, usually `queued`. The server then prints each status Twilio reports, and `Outbound call CA... connected` once you answer.
-
-`MapCarrierCalls` runs `configure` before it returns, so `twilio` is set by the time the app serves a request.
-
-## What DialAsync Sends
-
-`DialAsync` posts one request to Twilio's REST API, `POST /2010-04-01/Accounts/{AccountSid}/Calls.json`, with these fields:
-
-| Field | From | Meaning |
+| Member of `TwilioDialRequest` | Default | Effect |
 | --- | --- | --- |
-| `To` | `To` | The number, SIP address, or client to call. |
-| `From` | `From` | The caller id. |
-| `Url` | `WebhookUrl`, with `Parameters` added to its query | The webhook Twilio posts once the call is answered. |
-| `Method` | always `POST` | How Twilio calls `Url`. |
-| `Timeout` | `RingTimeout`, in whole seconds | How long the phone rings; Twilio's default is 60 s. |
-| `StatusCallback`, `StatusCallbackMethod`, `StatusCallbackEvent` | `StatusCallbackUrl` | Where Twilio posts progress, with `POST`, for `initiated`, `ringing`, `answered`, and `completed`. |
+| `To` | required | The number, SIP address, or client to call, such as `+15551234567`. |
+| `From` | null | The caller ID; null uses `CallerId` from the settings. |
+| `RingingTimeout` | null (Twilio's 60 s) | How long the phone rings, 5 to 600 whole seconds. |
+| `DigitsAfterAnswer` | null | Digits Twilio sends once the call is answered: up to 32 of `0`-`9`, `A`-`D`, `#`, and `*`. |
+| `Parameters` | null | Fields added to the query of the webhook Twilio posts on answer. |
+| `ReportProgress` | false | Also reports `initiated`, `ringing`, and `answered` to `CallStatusChanged`. |
 
-`WebhookUrl` must be the public URL of the carrier's webhook, the same URL an incoming call uses. Twilio posts it with `Direction=outbound-api`, and the endpoint answers it as it answers any call: it checks the signature, mints a stream token bound to the call's SID, and connects the stream. That is why the call needs a webhook URL rather than TwiML of its own.
+## What The Dial Sends
 
-`DialAsync` returns a `TwilioOutboundCall` with the `CallSid` and Twilio's `Status` once Twilio has created the call. The SID becomes the call's `Id` when it is answered. The request is not retried.
+`DialAsync` posts one request to Twilio's REST API, `POST /2010-04-01/Accounts/{AccountSid}/Calls.json`:
 
-## Follow The Call's Progress
-
-A dialed call can be busy, go unanswered, or fail, and then no call ever reaches your handler. Twilio reports those outcomes only through the status callback.
-
-`TwilioCarrier` serves the callback at `POST {pattern}/twilio/status`, its one `ExtraWebhookPaths` entry. Pass that URL as `StatusCallbackUrl`. The endpoint checks each callback's signature like any webhook, then the carrier reads `CallSid`, `CallStatus`, and `Direction`, calls `CallStatusChanged` with a `TwilioCallStatus`, and answers 204.
-
-| `Status` | Meaning |
+| Field | Value |
 | --- | --- |
-| `queued`, `initiated`, `ringing` | The call is on its way. |
-| `in-progress` | Answered. Twilio also posts the webhook, and the call reaches your handler. |
-| `completed` | The call ended after it was answered. |
-| `busy`, `no-answer`, `canceled`, `failed` | The call ended without being answered. Nothing reaches your handler. |
+| `To`, `From` | From the request, or `CallerId`. |
+| `Url` | The carrier's webhook, `{PublicBaseUrl}/phone/twilio`, with `Parameters` in its query. Twilio posts it once the call is answered. |
+| `Timeout` | `RingingTimeout` in whole seconds, when set. |
+| `SendDigits` | `DigitsAfterAnswer`, when set. |
+| `StatusCallback` | `{PublicBaseUrl}/phone/twilio/status`, always. |
+| `StatusCallbackEvent` | `initiated`, `ringing`, `answered`, `completed`, with `ReportProgress` only. Without it Twilio posts only the final status. |
 
-`CallStatusChanged` runs on the request that delivered the callback. An exception it throws is written with `Trace.TraceWarning` and the callback still gets 204.
+The request is not retried. When Twilio refuses, `DialAsync` throws `TwilioRestException` with the HTTP `Status` and Twilio's error `Code`; `HttpRequestException` and `TimeoutException` mean Twilio was not reached within `RestTimeout` (10 s by default). An invalid request throws `ArgumentException` before anything is sent, and a full host throws `AudioCallException` with `Busy`.
 
-## Cancel A Ringing Call
+## How The Call Connects Or Fails
 
-`TwilioCarrier.HangUpAsync(callSid)` ends a call through the REST API. For a call this carrier dialed that has not been answered, it asks Twilio for `Status=canceled`, which stops the ringing; for any other call, `Status=completed`. Once a call is answered, `HangUpAsync` on the `CarrierAudioCall` ends it the same way.
+Once the person answers, Twilio posts the webhook. The endpoint checks its signature, mints a stream token bound to the `CallSid`, and connects a media stream. When the stream starts, the endpoint attaches it to the pending call instead of admitting a new one, the call connects, and the handler starts.
 
-```csharp
-using HPD.Audio.Carriers.Twilio;
+A call that is not answered ends through the status callback, with the same failure every route uses:
 
-static class Calls
-{
-    public static async Task CancelAsync(TwilioCarrier twilio, TwilioOutboundCall placed)
-    {
-        bool ended = await twilio.HangUpAsync(placed.CallSid);
-        Console.WriteLine(ended ? "Canceled" : "Twilio could not be reached or refused");
-    }
-}
-```
+| Twilio's final status | The call |
+| --- | --- |
+| `busy` | Fails with `RemoteBusy`. |
+| `no-answer` | Fails with `NoAnswer`. |
+| `failed` | Fails with `Unreachable`. |
+| `canceled` | Fails with `Declined`. |
+| `completed` without a stream | Ends with `RemoteHungUp`. |
 
-It returns true when the call ended or had already ended, and false when Twilio refused or could not be reached. A failure on Twilio's side (5xx) or the network is retried once after 500 ms.
+`WaitForConnectedAsync` on the returned call throws `AudioCallException` with that reason. The handler does not run, and `AudioCallHostOptions.CallEnded` sees the call with its `Failure`. A call that sees neither a stream nor a final status within the ringing timeout plus 30 seconds fails with `NoAnswer` and is cancelled through the REST API.
+
+`CallStatusChanged` gets every status callback Twilio posts, as a `TwilioCallStatus` with `CallSid`, `Status`, and `Direction`, after the call has been updated. An exception it throws is logged as `TwilioCallStatusCallbackFailed`, and Twilio still gets 204.
 
 ## Pass Values To The Answered Call
 
-`Parameters` adds fields to the webhook URL's query. With the endpoint's default answer, the webhook's query fields become stream parameters, and they arrive in the answered call's `Info.CustomParameters`:
+`Parameters` (or `AudioCallDialRequest.Parameters`) adds fields to the webhook URL's query. With the endpoint's default answer they become stream parameters, and the answered call has them in `Info.CustomParameters`, as the sample reads `reminder`. Until the stream starts, they are already the pending call's custom parameters. Names starting with `hpd_` are reserved and throw `ArgumentException`. Pass ids, not personal data: the query is part of a URL, and URLs end up in logs. When you set `CarrierCallsBuilder.Answer` through `AddCarriers`, return `CarrierAnswer.Connect(parameters)` with the values you want: only the default answer passes the query fields on.
 
-```csharp
-using HPD.Audio.Carriers;
-using HPD.Audio.Carriers.Twilio;
+## Cancel A Ringing Call
 
-static class Reminders
-{
-    public static Task<TwilioOutboundCall> DialAsync(TwilioCarrier twilio, string publicUrl, string to, string from, string reminderId) =>
-        twilio.DialAsync(new TwilioDialRequest
-        {
-            To = to,
-            From = from,
-            WebhookUrl = $"{publicUrl}/phone/twilio",
-            Parameters = new Dictionary<string, string> { ["reminder"] = reminderId }
-        });
+`HangUpAsync` on the returned call ends it at any point. Before the answer, the carrier asks Twilio for `Status=canceled`, which stops the ringing; after it, `Status=completed`. A failure on Twilio's side (5xx) or the network is retried once after 500 ms. `TwilioCarrier.HangUpAsync(callSid)` does the same for a call you know only by its SID.
 
-    public static string? ReminderOf(CarrierAudioCall call) =>
-        call.Info.CustomParameters.TryGetValue("reminder", out string? id) ? id : null;
-}
-```
+## Several Instances
 
-Names starting with `hpd_` are reserved; `DialAsync` throws `ArgumentException` for them. When you set `CarrierCallsBuilder.Answer`, return `CarrierAnswer.Connect(parameters)` with the values you want: only the default answer passes the query fields on. Pass ids, not personal data: the query is part of a URL, and URLs end up in logs.
-
-## Errors
-
-| Exception | When |
-| --- | --- |
-| `ArgumentException` | `To` or `From` is empty, `WebhookUrl` or `StatusCallbackUrl` is not an absolute `http` or `https` URL, or a parameter name is empty or reserved. |
-| `ArgumentOutOfRangeException` | `RingTimeout` is not whole seconds from 5 to 600. |
-| `TwilioRestException` | Twilio did not create the call. `Status` is the HTTP status and `Code` is Twilio's error code, such as 21211 for an invalid number. |
-| `HttpRequestException` | Twilio could not be reached. |
-| `TimeoutException` | Twilio did not answer within `RestTimeout` (10 s by default). |
-
-## Options
-
-| Member of `TwilioDialRequest` | Type | Default | Effect |
-| --- | --- | --- | --- |
-| `To` | `string` | required | The number, SIP address, or client to call, such as `+15551234567`. |
-| `From` | `string` | required | A Twilio number or verified caller id on the account. |
-| `WebhookUrl` | `string` | required | The public URL of the carrier's webhook. |
-| `Parameters` | `IReadOnlyDictionary<string, string>?` | null | Fields added to the webhook URL's query. |
-| `RingTimeout` | `TimeSpan?` | null (Twilio's 60 s) | How long the phone rings, 5 to 600 whole seconds. |
-| `StatusCallbackUrl` | `string?` | null | The public URL Twilio posts progress to, usually `{public}/phone/twilio/status`. |
+The pending call lives in the process that dialed. When the answered call's webhook or stream reaches another instance, that instance admits it as a new call with direction `Outbound`, as if nothing had dialed it, and the dialing instance's call times out with `NoAnswer`. Behind a load balancer, keep the dial and the media on the same instance (affinity), or share `TokenKey` across instances and let the handler accept outbound calls it did not dial. See [Deploy A Phone Service](/guides/deploy-a-phone-service).
 
 ## Pitfalls
 
 - **An open dial route.** A route that dials any number lets anyone place calls billed to your account. Put authorization and a rate limit on it, and check the number against what your app expects.
-- **A webhook URL that does not match.** `WebhookUrl` must be `PublicBaseUrl` plus the webhook path, byte for byte, or the answered call's webhook fails its signature check and gets 403. Build it from the same value, as the sample does.
-- **Waiting for a call that never comes.** A busy or unanswered call never reaches your handler. Watch `CallStatusChanged` for `busy`, `no-answer`, `canceled`, and `failed`.
-- **Several instances.** `HangUpAsync` cancels an unanswered call only on the instance that dialed it, which remembers the SID for 15 minutes. Elsewhere it asks for `completed`.
+- **A stale `PublicBaseUrl`.** The webhook and the status callback are built from it. With a tunnel that changed its address, Twilio cannot reach the webhook after the answer, so the call never connects; without a final status, it fails with `NoAnswer` after the timeout.
+- **Trial accounts and progress events.** Trial accounts have refused calls that ask for progress events. Leave `ReportProgress` off unless you need it.
 
 ## Next
 
+- [Place A Phone Call](/getting-started/place-a-phone-call): the dialer in a complete app.
 - [TwilioCarrier](/reference/twilio-carrier): every member, option, and wire format.
-- [Carrier Security](/guides/carrier-security): signatures and the public URL.
+- [Carrier Security](/guides/carrier-security): signatures, the public URL, and stream tokens.
 - [Bridge Calls](/guides/bridge-calls): connect the person you dialed to someone else.

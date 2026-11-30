@@ -6,7 +6,7 @@ This guide shows how HPD-RealtimeMedia starts a call as the offering side, and h
 
 `WebRtcAudioCallEndpoint` only answers: a client posts an offer and the endpoint replies. Use this guide when your side must write the offer, or when the offer arrives over a WebSocket, a queue, or any other channel. In both cases you carry the SDP strings, and you own each `WebRtcAudioCall` you create: no handler runs for it, and you dispose it, or call `HangUpAsync`, to hang up. [Signaling](/concepts/signaling) explains what the descriptions contain.
 
-To keep one `AudioCallHost` handler for calls your own signaling creates, admit them through `AudioCallHost.AdmitAsync`; see [AudioCallHost](/reference/audio-call-host).
+To place a phone call or a SIP call, use `IAudioCallDialer` instead, as [Place A Phone Call](/getting-started/place-a-phone-call) shows. To keep one `AudioCallHost` handler for calls your own signaling creates, admit them through `AudioCallHost.AdmitAsync`; see [AudioCallHost](/reference/audio-call-host).
 
 ## Offer, Then Accept The Answer
 
@@ -75,10 +75,10 @@ await Task.WhenAll(offerer.WaitForConnectedAsync(), answerer.WaitForConnectedAsy
 Console.WriteLine($"Offerer {offerer.State}, answerer {answerer.State}");
 
 // One second of a 440 Hz tone from the offerer to the answerer.
-Task<int> received = ReceiveAsync(answerer.InboundAudio!, frames: 50);
-await SendToneAsync(offerer.OutboundAudio!, 440, frames: 50);
+Task<int> received = ReceiveAsync(answerer.InboundAudio, frames: 50);
+await SendToneAsync(offerer.OutboundAudio, 440, frames: 50);
 Console.WriteLine($"Answerer received {await received.WaitAsync(TimeSpan.FromSeconds(10))} frames " +
-    $"at {answerer.InboundAudio!.Format.SampleRate} Hz");
+    $"at {answerer.InboundAudio.Format.SampleRate} Hz");
 
 static async Task SendToneAsync(IAudioSink sink, double frequency, int frames)
 {
@@ -129,6 +129,7 @@ The browser can answer instead. This sketch follows the "HPD offers" path of the
 
 ```csharp
 using HPD.Audio.Calls;
+using HPD.Audio.Primitives;
 using HPD.Audio.WebRTC;
 using HPD.RealtimeMedia;
 
@@ -192,9 +193,9 @@ static async Task EchoAsync(WebRtcAudioCall call)
         }
 
         Console.WriteLine("Call connected");
-        while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+        await foreach (AudioFrame frame in call.ReadAudioAsync())
         {
-            call.OutboundAudio!.TryWrite(read.Frame);
+            call.OutboundAudio.TryWrite(frame);
         }
 
         Console.WriteLine($"Ended: {call.End} {call.Failure}");
@@ -202,7 +203,7 @@ static async Task EchoAsync(WebRtcAudioCall call)
 }
 ```
 
-`EchoAsync` reads `InboundAudio` until it completes, which happens when the call fails or closes, then prints why it ended. Leaving the `await using` block hangs up the call.
+No host runs this call, so `EchoAsync` waits for it to connect itself, then reads `InboundAudio` until it completes, which happens when the call fails or closes, then prints why it ended. Leaving the `await using` block hangs up the call.
 
 The page, as `wwwroot/index.html`, waits for its own ICE gathering before it posts, because the sketch has no route for trickled candidates:
 

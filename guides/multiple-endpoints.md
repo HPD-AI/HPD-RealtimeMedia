@@ -1,75 +1,72 @@
 # Multiple Endpoints
 
-This guide shows how to run one `AudioCallHost` behind several signaling front ends, each with its own options and path, and how to limit a host to one call at a time. It is for developers whose calls need different settings, or who serve one caller at a time.
+This guide shows how to run one handler behind several routes, each with its own options and path or name, and how to limit the application to one call at a time. It is for developers whose calls need different settings.
 
 ## When To Use This
 
-An [`AudioCallHost`](/reference/audio-call-host) runs your handler for every call, whatever admitted it. A `WebRtcAudioCallEndpoint` is one front end: it answers offers with one `WebRtcAudioCallOptions` and admits each call into its host. Use several endpoints on one host when calls need different options, such as an SRTP policy, a codec list, or a relay-only network policy, but the same handler, the same call limit, and one count of running calls. Set `MaxCalls` on the host when only a fixed number of calls may run, such as one on a device with one speaker. A [`CarrierCallEndpoint`](/reference/carrier-call-endpoint), mapped with `MapCarrierCalls`, is another front end: phone calls admitted through it share the same handler, limit, and count; see [Bridge Calls](/guides/bridge-calls).
+`AddAudioCalls` registers one [`AudioCallHost`](/reference/audio-call-host), which runs your handler for every call, whatever route admitted it. Each route you add to it is a front end: a WebRTC signaling path, the carrier endpoint, or a SIP endpoint. Add several when calls need different options, such as an SRTP policy, a codec list, a public SIP trunk beside an internal PBX, but the same handler, the same call limit, and one count of running calls. Set `MaxCalls` when only a fixed number of calls may run, such as one on a device with one speaker.
 
 ```text:no-line-numbers
-POST /offer       --> WebRtcAudioCallEndpoint (all SRTP profiles) --+
-                                                                    +--> AudioCallHost --> handler
-POST /gcm/offer   --> WebRtcAudioCallEndpoint (AES-GCM only) -------+
+POST /offer        --> WebRTC route (all SRTP profiles) --+
+POST /gcm/offer    --> WebRTC route (AES-GCM only) -------+
+POST /phone/twilio --> carrier endpoint ------------------+--> AudioCallHost --> handler
+SIP from trunks    --> SIP endpoint "trunks" -------------+
+SIP from the PBX   --> SIP endpoint "pbx" ----------------+
 ```
 
-## One Host, Several Endpoints
+## One Handler, Several Routes
 
-Create the host once, then one endpoint per set of options, each passed the same host. Map each at its own path with `MapWebRtcAudioCalls(endpoint, pattern)`. This server runs two, as the repository's browser harness runs `/offer` and `/gcm/offer`:
+Add each route to the builder `AddAudioCalls` returns. A second WebRTC route needs its own `Pattern`; a second SIP endpoint needs its own `Name`, set in its configuration section. `MapAudioCalls` maps every browser and carrier route at once; SIP routes need no mapping.
 
 ```csharp
 using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
+using HPD.Audio.Primitives;
 using HPD.Media.Transport;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCallOpenApi();
+builder.Services.AddAudioCalls(EchoAsync)
+    .AddWebRtc(o => o with { OpenApi = true })                       // POST, PATCH, DELETE /offer
+    .AddWebRtc(o => o with
+    {
+        Pattern = "/gcm/offer",                                       // POST, PATCH, DELETE /gcm/offer
+        Calls = o.Calls with { SrtpProfiles = [SrtpProtectionProfile.AeadAes128Gcm] }
+    })
+    .AddTwilio(builder.Configuration.GetSection("Twilio"))           // POST /phone/twilio and its socket
+    .AddSip(builder.Configuration.GetSection("Sip"))                  // Name "trunks"
+    .AddSip(builder.Configuration.GetSection("Pbx"));                 // Name "pbx"
+
 var app = builder.Build();
-
-await using var calls = new AudioCallHost(EchoAsync, new AudioCallHostOptions
-{
-    HandlerFailed = (call, error) => app.Logger.LogError(error, "Call {Id} failed", call.Id)
-});
-
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, options);
-await using var gcm = new WebRtcAudioCallEndpoint(
-    calls,
-    options with { SrtpProfiles = [SrtpProtectionProfile.AeadAes128Gcm] });
-
-app.UseDefaultFiles();
-app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);             // POST, PATCH, DELETE /offer
-app.MapWebRtcAudioCalls(gcm, "/gcm/offer");  // POST, PATCH, DELETE /gcm/offer
-app.MapGet("/calls", () => $"active={calls.ActiveCalls}");
+app.UseWebSockets();
+app.MapAudioCalls();
+app.MapGet("/calls", (AudioCallHost calls) => $"active={calls.ActiveCalls}");
 app.MapOpenApi();
 app.Run();
 
 static async Task EchoAsync(AudioCall call, CancellationToken ct)
 {
-    try
+    Console.WriteLine($"{call.Route} call {call.Id} from {call.From}");
+    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
     {
-        await call.WaitForConnectedAsync(ct);
+        call.OutboundAudio.TryWrite(frame);
     }
-    catch (AudioCallException exception)
-    {
-        Console.WriteLine($"{call.Id} did not connect: {exception.Reason}");
-        return;
-    }
-
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
-    {
-        call.OutboundAudio!.TryWrite(read.Frame);
-    }
-
-    Console.WriteLine($"{call.Id} ended: {call.End} {call.Failure}");
 }
 ```
 
-`/offer` allows both SRTP profiles and `/gcm/offer` allows only AES-GCM. Both admit into `calls`, so one handler runs every call, `calls.ActiveCalls` counts both, and a `MaxCalls` on the host would limit both together.
+`/offer` allows every SRTP profile and `/gcm/offer` only AES-GCM. Every route admits into the one host, so one handler runs every call, `ActiveCalls` counts them all, and `MaxCalls` limits them together. The handler tells routes apart by `call.Route`: `webrtc`, `twilio`, or `sip:` and the trunk name. [Configuration](/guides/configuration) shows the two SIP sections.
 
-A handler that needs to know which front end admitted a call can look at the call: the options differ, and a cast to `WebRtcAudioCall` gives `LocalDescription`. To run a different handler or a separate limit, create a second host and give its endpoints that host.
+Admission reserves a call's slot and then creates the call outside the host's lock, so a slow creation on one route, such as a WebRTC answer gathering candidates for up to `GatheringTimeout`, does not delay a call arriving on another.
+
+Two routes with the same name fail the application's start. `AddAudioCalls` runs once, so a different handler or limit needs a separate application.
+
+### Resolve An Endpoint
+
+Each route's endpoint is a singleton. Resolve every endpoint of a kind, or one SIP endpoint by name:
+
+```csharp
+SipEndpoint pbx = app.Services.GetRequiredKeyedService<SipEndpoint>("pbx");
+IEnumerable<SipEndpoint> sipEndpoints = app.Services.GetServices<SipEndpoint>();
+IEnumerable<WebRtcAudioCallEndpoint> webRtcEndpoints = app.Services.GetServices<WebRtcAudioCallEndpoint>();
+```
 
 ### Point The Client At The Right Path
 
@@ -78,37 +75,31 @@ The browser client's `endpoint` option must match the pattern. It defaults to `/
 ```ts
 import { RealtimeAudioCall } from '@hpd/realtime-media-client';
 
-// Calls the endpoint mapped at /gcm/offer; every later request uses the same path.
+// Calls the route mapped at /gcm/offer; every later request uses the same path.
 const call = await RealtimeAudioCall.connect({ endpoint: '/gcm/offer' });
 console.log(call.pcId);
 ```
 
-A `pc_id` belongs to the endpoint that issued it. An endpoint sees only the calls it admitted, so the same `pc_id` sent to another mapping gets `unknown_call` (404), even though both share a host.
+A `pc_id` belongs to the endpoint that issued it. An endpoint sees only the calls it admitted, so the same `pc_id` sent to another path gets `unknown_call` (404), even though both share a host.
 
-### Two Mappings And OpenAPI
+### Two Paths And OpenAPI
 
-`MapWebRtcAudioCalls` sets the operation IDs `SendOffer` and `SendCandidates` through an OpenAPI operation transformer, not through endpoint names. ASP.NET Core endpoint names must be unique across the application, so mapping twice would otherwise collide. The repository's test `TwoMappings_CanServeSideBySide` maps `/offer` and `/gcm/offer` in one application, and each path answers on its own.
+Each path's operations carry the `WebRtcAudioCalls` tag and the operation IDs `SendOffer` and `SendCandidates`, so the served `/openapi/hpd-realtime-media-v2.json` lists both paths when either route sets `OpenApi`. The committed contract describes one path: generate clients from it and set each client's endpoint.
 
-Both mappings carry the `WebRtcAudioCalls` tag, so the served `/openapi/hpd-realtime-media-v2.json` lists both paths, each with `SendOffer` and `SendCandidates`. The committed contract describes one path. Generate clients from the contract and set each client's endpoint, rather than generating from a document with several mappings.
-
-`MapWebRtcAudioCalls` returns the `RouteGroupBuilder` for its path, so you can add conventions, such as authorization, to one mapping and not another. See [ASP.NET Core](/guides/aspnet-core).
+The conventions on the group `MapAudioCalls` returns, such as `RequireAuthorization()`, apply to every WebRTC path, never to carrier routes. See [ASP.NET Core Routes](/guides/aspnet-core-routes).
 
 ## One Call At A Time
 
-Set `MaxCalls` on the host:
+Set `MaxCalls` in the host options:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-
-await using var desk = new AudioCallHost(
-    (call, ct) => Task.Delay(TimeSpan.FromMinutes(1), ct),
-    new AudioCallHostOptions { MaxCalls = 1 });
-await using var webrtc = new WebRtcAudioCallEndpoint(desk, RealtimeMediaDefaults.WebRtc);
+builder.Services.AddAudioCalls(
+        (call, ct) => Task.Delay(TimeSpan.FromMinutes(1), ct),
+        options => options with { MaxCalls = 1 })
+    .AddWebRtc();
 ```
 
-While a call is in progress, `HandleOfferAsync` refuses a new call with `busy`, before the call is created, and `MapWebRtcAudioCalls` returns 409. A call is in progress until its handler returns, until the client hangs up with `DELETE`, or until it fails or closes, whichever comes first. A connected call whose handler is still running holds the line. The limit counts the calls of every front end on the host. A phone call that arrives while the host is full gets the carrier's busy reject, and the caller hears a busy signal.
+While a call is in progress, a new offer is refused with `busy` before the call is created, and the route returns 409. A call is in progress from admission until its handler returns, the client hangs up with `DELETE`, or it fails or closes. The limit counts every route: a phone call that arrives while the host is full gets the carrier's busy reject, and a SIP INVITE `503` with `Retry-After: 5`. A dialed call at the limit makes `IAudioCallDialer.DialAsync` throw `AudioCallException` with `Busy`.
 
 Two offers are never `busy`:
 
@@ -119,36 +110,29 @@ In the browser, retry `busy` with a delay or tell the caller the line is taken. 
 
 ## Count And End Calls
 
-`AudioCallHost.ActiveCalls` is the number of calls in progress across all front ends of the host. It drops when a handler returns, a client hangs up, or a call fails or closes. The first sample serves it at `/calls`.
-
-Disposing an endpoint ends the calls it admitted, with `End` set to `HostStopped`, and leaves the host and the other endpoints running. Each handler's read loop finishes with `call.Failure` null. Disposing the host ends every call it runs the same way and admits no more. With `await using`, as in the samples, the endpoints are disposed first, then the host, when `app.Run()` returns at shutdown.
+`AudioCallHost.ActiveCalls` counts calls in progress across every route; the first sample serves it at `/calls`. When the application stops, it stops the routes in reverse order of registration: each stops admitting and ends its calls with `HostStopped`, then the host is disposed.
 
 ## Options
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `AudioCallHostOptions.MaxCalls` | `int?` | null (no limit) | Refuses a new call with `busy` while that many calls run on the host. |
-| `AudioCallHostOptions.HandlerFailed` | `Action<AudioCall, Exception>?` | null: `Trace.TraceError` | Reports a handler that throws before its call ends. |
-| `MapWebRtcAudioCalls` `pattern` | `string` | `"/offer"` | The path of `POST`, `PATCH`, and `DELETE`. |
-| Client `endpoint` | `string` | `/offer` | The path the TypeScript client posts to; must match `pattern`. |
+| `AudioCallHostOptions.MaxCalls` | `int?` | null (no limit) | Refuses a new call with `busy` while that many calls run. |
+| `WebRtcRouteOptions.Pattern` | `string?` | null: the `webRtcPattern` of `MapAudioCalls`, `/offer` | The path of a WebRTC route's `POST`, `PATCH`, and `DELETE`. |
+| `SipEndpointOptions.Name` | `string` | `sip` | A SIP endpoint's name in logs, metrics, health checks, and keyed services. |
+| Client `endpoint` | `string` | `/offer` | The path the TypeScript client posts to; must match the pattern. |
 
 ## Pitfalls
 
 ### The Client Path Does Not Match
 
-When the client posts to a path nothing is mapped at, ASP.NET Core returns 404 with no body. The client reports `unexpected_response` with status 404, not `unknown_call`. Compare the client's `endpoint` with each `pattern`.
-
-### New Calls Wait For Each Other
-
-A host admits new calls one at a time, across all its front ends: an offer waits while the previous new call gathers its candidates, for up to `GatheringTimeout`. Renegotiations do not wait.
+When the client posts to a path nothing is mapped at, ASP.NET Core returns 404 with no body. The client reports `unexpected_response` with status 404, not `unknown_call`. Compare the client's `endpoint` with each pattern.
 
 ### One Sink Receives Every Call
 
-Options with an `InboundAudioSink` give the same sink instance to every call of that endpoint. To keep calls apart, read `InboundAudio` in the handler instead. See [Allocation-Free Audio](/guides/allocation-free-audio).
+Call options with an `InboundAudioSink` give the same sink instance to every call of that route. To keep calls apart, read `ReadAudioAsync` in the handler instead. See [Allocation-Free Audio](/guides/allocation-free-audio).
 
 ## Next
 
-- [Call Options](/guides/call-options): the options each endpoint can vary.
-- [AudioCallHost](/reference/audio-call-host): admission, limits, and handler failures.
-- [ASP.NET Core](/guides/aspnet-core): mapping, OpenAPI, authorization, and CORS.
-- [Failures And Errors](/guides/failures-and-errors): handling `busy` and other refusals.
+- [Call Options](/guides/call-options): the options each route can vary.
+- [Hosting Extensions](/reference/hosting-extensions): `AddAudioCalls`, every route, and `MapAudioCalls`.
+- [AudioCallHost](/reference/audio-call-host): admission, limits, and handler start.

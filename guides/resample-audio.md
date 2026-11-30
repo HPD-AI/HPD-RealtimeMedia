@@ -33,16 +33,10 @@ using System.Runtime.CompilerServices;
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.Resampling;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    await call.WaitForConnectedAsync(ct);
     Task speaking = SpeakAsync(call, ct);
     await ListenAsync(call);
     try
@@ -53,18 +47,19 @@ await using var calls = new AudioCallHost(async (call, ct) =>
     {
         // The call ended while the greeting was still playing.
     }
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+})
+.AddWebRtc();
 
+var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);
+app.MapAudioCalls();
 app.Run();
 
 // The caller's audio, at 48 kHz (Opus) or 8 kHz (PCMU), goes to the recognizer at 16 kHz.
 static async Task ListenAsync(AudioCall call)
 {
-    await using var toRecognizer = new ResamplingAudioSource(call.InboundAudio!, 16000);
+    await using var toRecognizer = new ResamplingAudioSource(call.InboundAudio, 16000);
     long samples = 0;
     while (await toRecognizer.ReadAsync() is { HasFrame: true } read)
     {
@@ -78,7 +73,7 @@ static async Task ListenAsync(AudioCall call)
 // The synthesizer's 24 kHz speech goes to the call at the call's rate.
 static async Task SpeakAsync(AudioCall call, CancellationToken cancellationToken)
 {
-    IAudioSink outbound = call.OutboundAudio!;
+    IAudioSink outbound = call.OutboundAudio;
     int channels = outbound.PreferredFormat!.Value.ChannelCount;
     var speech = new AudioFormat { SampleRate = 24000, ChannelCount = channels, SampleFormat = AudioSampleFormat.Pcm16 };
     await using var speaker = new ResamplingAudioSink(
@@ -158,7 +153,7 @@ public static class Replies
     // Returns true when the reply played to the end, false when it was cut off.
     public static async Task<bool> SpeakAsync(AudioCall call, IAsyncEnumerable<AudioFrame> reply, CancellationToken bargeIn)
     {
-        IAudioSink outbound = call.OutboundAudio!;
+        IAudioSink outbound = call.OutboundAudio;
         try
         {
             await foreach (AudioFrame frame in reply.WithCancellation(bargeIn))
@@ -178,7 +173,7 @@ public static class Replies
 }
 ```
 
-Cancel `bargeIn` from your listening loop when your voice activity detector or recognizer hears the caller. Canceling ends a `WriteAsync` that waits for room or a `FlushAsync` that waits for the queue. `ClearOutboundAudioAsync` then drops every queued frame. The call's `OutboundAudio` stays open, and the next frame you write starts a new talkspurt.
+Cancel `bargeIn` from your listening loop when your voice activity detector or recognizer hears the caller. Canceling ends a `WriteAsync` that waits for room or a `FlushAsync` that waits for the queue. `ClearOutboundAudioAsync` then drops every queued frame and returns an `AudioPlaybackClear`: `PlayedAt`, where the cut fell on the call's playback timeline, and `Discarded`, how much audio it dropped. Use them to trim your transcript to what the caller heard; see [Playback Progress](/guides/playback-progress). The call's `OutboundAudio` stays open, and the next frame you write starts a new talkspurt.
 
 `reply` here yields frames in the call's format. When a `ResamplingAudioSink` sits in between, call its `ClearAsync` instead: it drops the partial frame it holds, restarts the filter, and clears the call's queue in the same step.
 

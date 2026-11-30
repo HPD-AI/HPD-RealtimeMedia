@@ -17,7 +17,7 @@ The browser runs were manual; there is no automated browser test.
 
 ## Browsers
 
-Chrome was run against a server on the same Mac, with the Chrome 156 engine, both through `@hpd/realtime-media-client` with `MapWebRtcAudioCalls` and through a page that drives a plain `RTCPeerConnection`. Chrome hides its own host candidates behind mDNS names, so the server reached it by learning its address from the connectivity checks.
+Chrome was run against a server on the same Mac, with the Chrome 156 engine, both through `@hpd/realtime-media-client` against the ASP.NET Core signaling routes and through a page that drives a plain `RTCPeerConnection`. Chrome hides its own host candidates behind mDNS names, so the server reached it by learning its address from the connectivity checks.
 
 | Scenario | Result |
 | --- | --- |
@@ -56,13 +56,14 @@ No other browser has been run against HPD-RealtimeMedia.
 | Area | What ran against the fake | Result |
 | --- | --- | --- |
 | Webhook signatures | Twilio's SDK test vectors for HMAC-SHA1, port variants, and HMAC-SHA256, plus a `wss` upgrade with no parameters | Passed |
-| Webhooks through `MapCarrierCalls` | TwiML with a `wss` stream URL; 403 with an empty body for a missing or bad signature; `PublicBaseUrl`, and forwarded headers with `UseForwardedHeaders`; the busy reject at `MaxCalls` | Passed |
+| Webhooks through the ASP.NET Core carrier routes | TwiML with a `wss` stream URL; 403 with an empty body for a missing or bad signature; `PublicBaseUrl`, and forwarded headers with `UseForwardedHeaders`; the busy reject at `MaxCalls` | Passed |
 | Stream tokens | Expired, reused, tampered, and other-carrier tokens refused with 403 and no upgrade; a stream for another call closed with 1008 and nothing admitted | Passed |
 | Audio | A tone each way at level, outbound as 160-byte µ-law frames 20 ms apart, a 16 kHz `SampleRate`, stalls and bursts with and without paced playout, timestamp gaps concealed | Passed |
 | Control | Every DTMF key received as `Carrier` digits, clear reaching the fake before any more media, flush completing on a mark echo | Passed |
 | DTMF to the caller | `SendDtmfAsync("123")` decoded by the fake as the right tones in order; in-band detection deduplicated against the carrier's events | Passed |
 | Hanging up | Twilio's stop ends the call as `RemoteHungUp` with no REST request; a dropped socket and a local hang-up each make one REST hang-up | Passed |
 | REST | Hang-up and dialing requests, with authentication, retries, and errors, against a fake HTTP handler | Passed |
+| Dialing | A dialed call admitted connecting with its CallSid, connected by the answered call's webhook and stream; `busy`, `no-answer`, `failed`, and `canceled` status callbacks failing it as `RemoteBusy`, `NoAnswer`, `Unreachable`, and `Declined`; the ringing timeout plus 30 seconds failing it with `NoAnswer` and a REST cancel; a second stream for it closed with 1008; a stream for an unknown call admitted as a new one | Passed |
 | Bridging | A 48 kHz stereo and an 8 kHz mono leg in both directions, the latency guard, DTMF, and hang-up together, with fake calls; RFC 4733 digits reaching a carrier leg as tones with their durations, and carrier digits relayed phone to phone as tones | Passed |
 
 A real Twilio call is not verified. The test suite has tests that place real calls through a Twilio account; they are skipped unless the account's credentials, numbers, and a tunnel are configured. Three details in particular rest on Twilio's documentation, not on a real call:
@@ -196,7 +197,7 @@ Every package is marked `IsAotCompatible`.
 | Target | What ran | Result |
 | --- | --- | --- |
 | `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; SIP signaling over UDP, TCP, and TLS with a digest REGISTER; SIP calls between `SipEndpoint`s on loopback (an incoming and an outbound call with audio both ways, hold and resume, a blind transfer to a third endpoint, and a busy outcome); the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
-| `osx-arm64` | A minimal app with `MapWebRtcAudioCalls` and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
+| `osx-arm64` | A minimal ASP.NET Core app serving the signaling routes and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
 | `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
 | `osx-x64`, `linux-x64`, `win-x64` | Nothing | Not verified |
 

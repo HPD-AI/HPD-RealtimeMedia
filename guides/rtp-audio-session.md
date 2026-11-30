@@ -232,7 +232,7 @@ public static class SessionAudio
 | `UnknownPayloadPackets` | Authenticated packets of a payload type the map does not receive, such as RED or stray video; dropped without restarting the stream. |
 | `RemoteRtpEndPoint`, `RemoteRtcpEndPoint` | Where RTP and the separate RTCP path send now; null while sending is suspended, or without a separate RTCP path. |
 | `RemoteSwitches`, `PacketsFromUnexpectedSource` | With latching: how many times the destination changed, and packets from an address other than the current remote. |
-| `CanSendDtmf`, `SuppressedOutboundFrames` | Whether `SendDtmfAsync` can send now; frames dropped, without pacing, because a digit owned their slots. See [DTMF](/guides/dtmf#send-digits-from-an-rtp-session). |
+| `CanSendDtmf`, `SuppressedOutboundFrames` | Whether `SendDtmfAsync` can send now; frames dropped, without pacing, because a digit owned their slots. See [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#send-digits-from-an-rtp-session). |
 | `SendPacketTime` | The packet time outbound audio is regrouped to, or null when frames go out as written. |
 | `JitterBufferStatistics` | The jitter buffer's delay and counters, or null without `JitterBuffer`. Counters start afresh when the remote stream's RTP clock rate changes. |
 | `ReceivedRtcpPackets`, `RejectedRtcpPackets`, `SentRtcpPackets` | RTCP packets accepted, failed protection or parsing, and sent. |
@@ -505,13 +505,14 @@ public static class SessionShutdown
 | `RtcpPath` | `IDatagramPath?` | null | A separate RTCP path; null multiplexes RTCP on `Path`. Must not be `Path`. |
 | `Latching` | `RtpLatchingOptions?` | null | Symmetric RTP latching; needs `ILatchingDatagramPath` paths that report every source. |
 | `Inactivity` | `RtpInactivityOptions?` | null | The media timeout: `Initial` 30 s, `Ongoing` 15 s when set. |
-| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received. See [DTMF](/guides/dtmf#options). |
+| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received. See [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options). |
 | `SendPacketTime` | `TimeSpan?` | null | The outbound packet time, a multiple of 10 ms from 10 to 200 ms; null uses the remote `a=ptime`. |
 | `IdleFill` | `RtpIdleFill` | `None` | `Silence` or `ComfortNoise` keeps RTP flowing while you write nothing. |
 | `RemoteChanged` | `Action<RtpRemoteChange>?` | null | Each change of the address the session sends to, with `InitialLatch`, `Switch`, `RtcpFollowsRtp`, or `Signaled`. Must not block. |
 | `TelephoneEventReceived` | `Action<RtpTelephoneEventObservation>?` | null | Each completed received RFC 4733 event. Must not block or throw. |
 | `Alert` | `Action<RtpSessionAlert>?` | null | `MediaTimeout` and `KeyExpired`, each once until it clears. Must not block. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock behind latching windows, the media timeout, and the RFC 4733 end timeout. |
+| `LoggerFactory` | `ILoggerFactory?` | null | The session's logger (`HPD.Audio.Rtp.RtpAudioSession`, events 5200-5399): start and stop, keying, path and remote changes, and alerts, never a packet. Null logs nothing. |
 
 ## Pitfalls
 

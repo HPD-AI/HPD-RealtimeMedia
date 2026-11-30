@@ -1,0 +1,146 @@
+# Observability
+
+This guide reads what a call server reports with no extra code: logs through `ILogger`, metrics and a call setup span named `HPD.RealtimeMedia`, and health checks, sent to OpenTelemetry or any other backend. It is for developers running calls in production.
+
+## When To Use This
+
+Use it once calls run through `AddAudioCalls`. The host, every route, and the SIP stack take the app's logger and meter factories from dependency injection, so they report as soon as the app has logging. Code that creates calls without hosting passes a `LoggerFactory` and `MeterFactory` on each options record; with none, nothing is logged and instruments go to a process-wide meter.
+
+## Logs
+
+Every message has a stable event id and a category named after the type that writes it, so you filter by type:
+
+| Category | Reports |
+| --- | --- |
+| `HPD.Audio.Calls.AudioCallHost` | Each call admitted, connected, and ended, with its end and failure reason; handler faults. |
+| `HPD.Audio.Sip.SipEndpoint`, `HPD.Audio.Sip.SipAudioCall` | Endpoint start (with a configuration summary) and stop, startup warnings, trunk registration, refusals, transfers. |
+| `HPD.Media.Sip.*` | The SIP stack: transports, transactions, dialogs, sessions, registration, and at Trace every SIP message, redacted. |
+| `HPD.Audio.Carriers.CarrierCallEndpoint`, `HPD.Audio.Carriers.CarrierAudioCall`, `HPD.Audio.Carriers.Twilio.TwilioCarrier` | Carrier webhooks, refusals, startup warnings, dialing, and REST hang-ups. |
+| `HPD.Audio.WebRTC.*`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.RtpAudioSession` | Offers, renegotiations, candidate gathering, ICE and DTLS outcomes, and RTP session events. |
+| `HPD.RealtimeMedia.Hosting.AudioCalls`, `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` | Routes started and stopped; a missing `UseWebSockets`. |
+
+Information covers the call lifecycle, trunk registration, and routes starting and stopping. Warning covers misconfiguration and refused requests an operator acts on. Error covers handler, transport, and executor faults. Debug covers decisions, retries, and re-INVITEs. No message is written per media packet. Raise one area at a time:
+
+```json
+{
+  "Logging": {
+    "LogLevel": {
+      "Default": "Information",
+      "HPD.Audio.Sip.SipEndpoint": "Debug",
+      "HPD.Media.Sip.SipTrace": "Trace"
+    }
+  }
+}
+```
+
+**Call scopes.** The host runs each handler inside a log scope with `CallId`, `Route`, and `Direction`, so your own log lines from the handler carry them too. A WebRTC call's own messages carry `CallId` and `Route`. Console logging shows scopes with `"Logging": { "Console": { "IncludeScopes": true } }`.
+
+**Personal data.** Phone numbers, SIP URIs, and a browser caller's identity appear only at Debug and below. Set `LogCallerIdentity` to `true` (on the `Sip` or `Twilio` section, or the options) to name callers at Information. Passwords, digest responses, tokens, auth tokens, keys, and signatures are never written.
+
+A SIP endpoint and a Twilio route starting look like this:
+
+```text:no-line-numbers
+info: HPD.Audio.Carriers.CarrierCallEndpoint[4000]
+      Carrier endpoint serving twilio under /phone, public base https://calls.example.com.
+warn: HPD.Audio.Carriers.CarrierCallEndpoint[4001]
+      No carrier TokenKey is set, so stream tokens are signed with a random key of this process: ...
+info: HPD.Audio.Sip.SipEndpoint[3000]
+      SIP endpoint trunks started. Listeners: Udp 127.0.0.1:15060 (public 127.0.0.1); ...
+```
+
+[Deploy A Phone Service](/guides/deploy-a-phone-service#fix-the-startup-warnings) explains each startup warning, and [Metrics And Events](/reference/metrics-and-events) lists every event id.
+
+## Metrics
+
+Every instrument lives on one meter, `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`), created through the app's `IMeterFactory`:
+
+| Instrument | Type | What it counts |
+| --- | --- | --- |
+| `hpd.calls.active` | UpDownCounter | Calls in progress. |
+| `hpd.calls.admitted` | Counter | Calls admitted to the host. |
+| `hpd.calls.refused` | Counter | Calls refused before admission, by `reason`. |
+| `hpd.calls.ended` | Counter | Calls that ended, by `end` and `failure`. |
+| `hpd.call.setup.duration` | Histogram, `s` | Admission or dial until connected or failed, by `outcome`. |
+| `hpd.call.duration` | Histogram, `s` | Admission until the call closed. |
+| `hpd.call.audio.packets.lost` | Counter | Inbound packets each call dropped, added when it ends. |
+| `hpd.sip.trunk.registered` | ObservableGauge | 1 while a registration trunk is registered. |
+| `hpd.sip.authentication.refused` | Counter | INVITEs refused for their credentials. |
+| `hpd.carrier.webhooks.rejected` | Counter | Carrier webhooks and media sockets refused, by `reason`. |
+
+Tags hold only bounded values: route names (`webrtc`, `twilio`, `sip:` and a trunk name), directions, and the names of end and failure reasons. Call ids, numbers, and addresses never appear in tags. For a dashboard, chart `hpd.calls.active` by `route`, the rate of `hpd.calls.ended` by `failure`, the 95th percentile of `hpd.call.setup.duration`, and `hpd.sip.trunk.registered`.
+
+## Traces
+
+The host starts one span per call, `call.setup`, on the activity source `HPD.RealtimeMedia` (`AudioCallDiagnostics.ActivitySourceName`). It runs from admission, or from the dial, until the call connects or fails, and carries `hpd.call.id`, `hpd.call.route`, `hpd.call.direction`, and `hpd.call.outcome`. A failed setup has an error status.
+
+The rest of the call is not a span, because long spans suit few tracing backends. `AudioCall.SetupActivityContext` holds the span's context, so a handler can link its own spans to it, for example with `new ActivityLink(call.SetupActivityContext)`.
+
+## Health Checks
+
+```csharp
+using HPD.Audio.Calls;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+    .AddSip(builder.Configuration.GetSection("Sip"));
+builder.Services.AddHealthChecks().AddAudioCalls("ready");
+
+var app = builder.Build();
+app.MapHealthChecks("/healthz/ready");
+app.Run();
+```
+
+`AddAudioCalls` registers `audio-calls-host` and one `sip-{name}` per SIP endpoint, each with the tags you pass:
+
+| Check | Degraded | Unhealthy |
+| --- | --- | --- |
+| `audio-calls-host` | At 90% or more of `MaxCalls` | Once the host is stopped |
+| `sip-{name}` | A registration trunk is not registered, or a trunk with `OptionsPing` stops answering | Before the endpoint starts and after it stops |
+
+Each check's data holds counts only, never addresses or numbers. On the generic host, resolve `HealthCheckService` and call `CheckHealthAsync`.
+
+## Send Them To OpenTelemetry
+
+```bash
+dotnet add package OpenTelemetry.Extensions.Hosting
+dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
+```
+
+```csharp
+using HPD.Audio.Calls;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+    .AddWebRtc();
+builder.Services.AddOpenTelemetry()
+    .ConfigureResource(resource => resource.AddService("calls"))
+    .WithMetrics(metrics => metrics.AddMeter(AudioCallDiagnostics.MeterName).AddOtlpExporter())
+    .WithTracing(tracing => tracing.AddSource(AudioCallDiagnostics.ActivitySourceName).AddOtlpExporter());
+builder.Logging.AddOpenTelemetry(logging =>
+{
+    logging.IncludeScopes = true;
+    logging.AddOtlpExporter();
+});
+
+var app = builder.Build();
+app.MapAudioCalls();
+app.Run();
+```
+
+The OTLP exporter sends to the collector named by `OTEL_EXPORTER_OTLP_ENDPOINT`, by default `localhost:4317` over gRPC. `IncludeScopes` exports each call's `CallId`, `Route`, and `Direction` with its log records. The API names come from the [OpenTelemetry .NET documentation](https://opentelemetry.io/docs/languages/dotnet/getting-started/).
+
+## Pitfalls
+
+- **No metrics or spans arrive.** A backend records only the meters and sources it subscribes to: add `HPD.RealtimeMedia` to both.
+- **Logs without call ids.** Scopes are off in most providers until you turn them on.
+- **Numbers in production logs.** `LogCallerIdentity` puts phone numbers at Information; keep it off where logs leave your control.
+
+## Next
+
+- [Metrics And Events](/reference/metrics-and-events): every instrument, tag, event id, and health check.
+- [Deploy A Phone Service](/guides/deploy-a-phone-service): the startup warnings and their fixes.
+- [Debugging A Call](/guides/debugging-a-call): reading one call's state and statistics.

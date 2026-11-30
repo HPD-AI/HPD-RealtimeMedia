@@ -267,7 +267,7 @@ An unchanged re-offer gets a byte-identical answer, with the same `o=` version a
 | `Latching` | `RtpLatchingOptions?` | `new()` (`Follow`) | Symmetric RTP latching; null sends to the signaled address only. |
 | `Inactivity` | `RtpInactivityOptions?` | `new()` (30 s, 15 s) | The media timeout; null for none. |
 | `IdleFill` | `RtpIdleFill` | `Silence` | What is sent while you write no audio. |
-| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received; see [DTMF](/guides/dtmf#options). |
+| `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received; see [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options). |
 | `JitterBuffer` | `RtpJitterBufferOptions?` | null | The inbound jitter buffer. |
 | `Pacing` | `RtpPacingOptions?` | `new()` | Outbound pacing; null sends each frame as written. |
 | `RtcpInterval` | `TimeSpan` | 5 s | The mean RTCP report interval. |

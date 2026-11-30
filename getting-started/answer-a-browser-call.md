@@ -26,36 +26,26 @@ Replace `Program.cs` with this:
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCallOpenApi();
-var app = builder.Build();
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    await call.WaitForConnectedAsync(ct);
+    // The call is connected here.
     Console.WriteLine("Call connected");
-    while (true)
+    await foreach (AudioFrame frame in call.ReadAudioAsync())
     {
-        AudioReadResult frame = await call.InboundAudio!.ReadAsync();
-        if (!frame.HasFrame)
-        {
-            Console.WriteLine($"Call ended: {call.End} {call.Failure}");
-            return;
-        }
-
-        call.OutboundAudio!.TryWrite(frame.Frame);
+        call.OutboundAudio.TryWrite(frame); // echo
     }
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
 
+    Console.WriteLine($"Call ended: {call.End} {call.Failure}");
+})
+.AddWebRtc(options => options with { OpenApi = true });
+
+var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc); // POST, PATCH, and DELETE /offer
-app.MapOpenApi();                // /openapi/hpd-realtime-media-v2.json
+app.MapAudioCalls(); // POST, PATCH, and DELETE /offer
+app.MapOpenApi();    // /openapi/hpd-realtime-media-v2.json
 app.Run();
 ```
 
@@ -126,33 +116,25 @@ When you close the tab, the server prints `Call ended: Failed IceFailed` about 1
 
 ## What Happens
 
-**The packages.** `HPD-RealtimeMedia` brings the call and its defaults. `HPD-RealtimeMedia.AspNetCore` brings the HTTP mapping.
+**The packages.** `HPD-RealtimeMedia` brings the call and its defaults; `HPD-RealtimeMedia.AspNetCore` the hosting extensions and the HTTP mapping.
 
-**`AddWebRtcAudioCallOpenApi`** registers the signaling JSON and an OpenAPI document for the three signaling operations.
+**`AddAudioCalls`** registers one handler for every call, and returns a builder that routes are added to. The host runs the handler once per call, after the call connects, and ends the call when the handler returns. The handler gets the call and a cancellation token that is canceled if the call ends first.
 
-**`AudioCallHost`** runs your handler once per call, and ends the call when the handler returns. The handler gets the call and a cancellation token that is canceled if the call ends first.
+**`AddWebRtc`** adds browser calls over WebRTC. Its call options default to `RealtimeMediaDefaults.WebRtc`: DTLS and the codecs Opus, then PCMU. Their network settings fit this page: each call binds a UDP port the operating system picks and tells the browser to reach it at `127.0.0.1`, which works because Chrome runs on the same machine. For a browser on another machine or network, see [Network Scenarios](/guides/network-scenarios). `OpenApi = true` publishes the three signaling operations in an OpenAPI document.
 
-**`RealtimeMediaDefaults.WebRtc`** gives DTLS and the codecs Opus, then PCMU. Its network settings fit this page: each call binds a UDP port the operating system picks and tells the browser to reach it at `127.0.0.1`, which works because Chrome runs on the same machine. For a browser on another machine or network, see [Network Scenarios](/guides/network-scenarios).
-
-**`WebRtcAudioCallEndpoint`** turns each offer into a `WebRtcAudioCall` with those options and hands it to the host.
-
-**The handler.** `WaitForConnectedAsync` waits until ICE and DTLS finish, or throws an `AudioCallException` that says why they could not. `InboundAudio.ReadAsync` returns one decoded PCM frame at a time. Writing that frame to `OutboundAudio` sends it back. When the call fails or closes, `HasFrame` is false, and the handler prints why the call ended and returns. The read takes no token on purpose: the end of the inbound audio is how this loop sees the end of the call.
+**The handler.** It starts once ICE and DTLS have finished, so the call is connected. A call that fails before it connects never reaches the handler; the host logs it. `ReadAudioAsync` yields one decoded PCM frame at a time. Writing that frame to `OutboundAudio` sends it back. When the call fails or closes, the loop ends, and the handler prints why the call ended and returns. The loop takes no token on purpose: the end of the inbound audio is how it sees the end of the call, and the token is canceled when the call ends.
 
 **`UseDefaultFiles` and `UseStaticFiles`** serve `wwwroot/index.html` at `/`.
 
-**`MapWebRtcAudioCalls`** maps `POST /offer`, `PATCH /offer`, and `DELETE /offer` (hang-up) to the endpoint. **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v2.json`.
+**`MapAudioCalls`** maps `POST /offer`, `PATCH /offer`, and `DELETE /offer` (hang-up). **`MapOpenApi`** serves the contract at `/openapi/hpd-realtime-media-v2.json`.
 
-**The page** opens the microphone, adds its track, and creates an offer. It waits for ICE gathering to complete, for at most one second, so the offer carries its candidates. It posts `{sdp, type, pc_id: null}`; a null `pc_id` asks for a new call. The answer's `sdp` goes to `setRemoteDescription`, and the browser connects. The remote track plays through the `<audio autoplay>` element. Chrome plays remote WebRTC audio only through a media element.
+**The page** opens the microphone and creates an offer. It waits up to one second for ICE gathering, so the offer carries its candidates, and posts `{sdp, type, pc_id: null}`; a null `pc_id` asks for a new call. The answer goes to `setRemoteDescription`, and the remote track plays through the `<audio autoplay>` element, since Chrome plays remote WebRTC audio only through a media element.
 
 ## Troubleshooting
 
 ### Chrome Never Asks For The Microphone
 
 Open the page at `http://localhost`, not at a LAN address over `http`. Chrome offers the microphone only to secure origins, and `localhost` counts as one. If you blocked the microphone earlier, allow it again from the site settings next to the address bar.
-
-### Connected But No Audio
-
-Check that the page has the `<audio autoplay>` element and that its `srcObject` is set in `ontrack`. Check that you clicked **Call**, so the page has a user gesture. Check the input device Chrome uses, in the site settings.
 
 ### POST Returns 400 With A Problem Body
 

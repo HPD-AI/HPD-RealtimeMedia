@@ -74,12 +74,10 @@ The endpoint replaces the scheme and host of each request's URL with `PublicBase
 
 The same value builds the stream URL in the webhook's answer: `wss://` for an `https` base and `ws://` for `http`, then the webhook path, `/media/`, and the token. The media socket's upgrade is checked against that URL too.
 
-Without `PublicBaseUrl`, the URL comes from the request as received. In ASP.NET Core, `MapCarrierCalls` rebuilds it from the scheme, host, path base, path, and raw query, so it matches the public URL only when ASP.NET Core's forwarded headers middleware restores the scheme and host from a proxy you trust:
+Without `PublicBaseUrl`, the URL comes from the request as received. The carrier routes `MapAudioCalls` maps rebuild it from the scheme, host, path base, path, and raw query, so it matches the public URL only when ASP.NET Core's forwarded headers middleware restores the scheme and host from a proxy you trust:
 
 ```csharp
 using HPD.Audio.Calls;
-using HPD.Audio.Carriers;
-using HPD.RealtimeMedia.AspNetCore;
 using Microsoft.AspNetCore.HttpOverrides;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -88,19 +86,17 @@ builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
     forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
     // Add your proxy to forwarded.KnownProxies; by default only loopback proxies are trusted.
 });
+builder.Services.AddAudioCalls((AudioCall call, CancellationToken ct) => call.WaitForEndAsync(ct))
+    .AddTwilio(builder.Configuration.GetSection("Twilio")); // AccountSid and AuthToken, no PublicBaseUrl
+
 var app = builder.Build();
-
-await using var calls = new AudioCallHost((call, ct) => call.WaitForEndAsync(ct));
-
 app.UseForwardedHeaders();
 app.UseWebSockets();
-app.MapCarrierCalls(calls, "/phone", carriers => carriers.AddTwilio(new()
-{
-    AccountSid = Environment.GetEnvironmentVariable("TWILIO_ACCOUNT_SID")!,
-    AuthToken = Environment.GetEnvironmentVariable("TWILIO_AUTH_TOKEN")!
-}));
+app.MapAudioCalls();
 app.Run();
 ```
+
+When `ForwardedHeadersOptions` forward both the scheme and the host, request URLs count as public and the startup warning about a missing `PublicBaseUrl` (event 4002) is not logged. When your proxy restores them another way, set `RequestUrlIsPublic` in `AddCarriers`.
 
 Prefer `PublicBaseUrl` when you know the address. It does not depend on headers, and a header from an untrusted client cannot change it.
 
@@ -139,30 +135,19 @@ By default each endpoint signs tokens with 32 random bytes, and remembers the to
 
 When another instance minted the token, the receiving instance has not seen the webhook, so it checks the stream against the token's call id and the carrier account only.
 
-```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Carriers;
-using HPD.RealtimeMedia.AspNetCore;
+Set the key, the public address, and a shorter lifetime in the `Twilio` section:
 
-var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-
-await using var calls = new AudioCallHost((call, ct) => call.WaitForEndAsync(ct));
-
-app.UseWebSockets();
-app.MapCarrierCalls(calls, "/phone", carriers =>
+```json
 {
-    carriers.PublicBaseUrl = "https://calls.example.com";
-    carriers.TokenKey = Convert.FromBase64String(Environment.GetEnvironmentVariable("CARRIER_TOKEN_KEY")!);
-    carriers.TokenLifetime = TimeSpan.FromSeconds(30);
-    carriers.AddTwilio(new()
-    {
-        AccountSid = Environment.GetEnvironmentVariable("TWILIO_ACCOUNT_SID")!,
-        AuthToken = Environment.GetEnvironmentVariable("TWILIO_AUTH_TOKEN")!
-    });
-});
-app.Run();
+  "Twilio": {
+    "AccountSid": "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "PublicBaseUrl": "https://calls.example.com",
+    "TokenLifetime": "00:00:30"
+  }
+}
 ```
+
+Keep `AuthToken` and `TokenKey`, the key in Base64, in your secret store, such as `Twilio__TokenKey` in the environment. Without a `TokenKey`, the endpoint logs a startup warning (event 4001). See [Configuration](/guides/configuration#keep-secrets-out-of-files).
 
 Generate the key once, for example with `openssl rand -base64 32`, and store it with your other secrets.
 
@@ -188,30 +173,28 @@ The stream URL holds only the carrier name and the token. Keep your own values t
 
 ## Empty 403s
 
-Every signature and token failure gets 403 with no body. A client probing your routes learns nothing about which check failed. To see why your own carrier's requests fail, set `Rejected`:
+Every signature and token failure gets 403 with no body. A client probing your routes learns nothing about which check failed. To see why your own carrier's requests fail, read the log: each refusal is logged at Warning under `HPD.Audio.Carriers.CarrierCallEndpoint` with the carrier, the reason, and the call id (event 4010; a full host is event 4011, and your own `Answer` refusing a call is event 4012 at Debug). Every refusal is also counted on `hpd.carrier.webhooks.rejected`, tagged with the reason; see [Observability](/guides/observability).
+
+To act on refusals in code, set `Rejected` through `AddCarriers`:
 
 ```csharp
 using HPD.Audio.Calls;
 using HPD.Audio.Carriers;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-var app = builder.Build();
-
-await using var calls = new AudioCallHost((call, ct) => call.WaitForEndAsync(ct));
-
-app.UseWebSockets();
-app.MapCarrierCalls(calls, "/phone", carriers =>
-{
-    carriers.PublicBaseUrl = Environment.GetEnvironmentVariable("PUBLIC_URL");
-    carriers.Rejected = rejection => app.Logger.LogWarning(
-        "Refused {Carrier} request: {Reason} (call {CallId})", rejection.Carrier, rejection.Reason, rejection.CallId);
-    carriers.AddTwilio(new()
+builder.Services.AddAudioCalls((AudioCall call, CancellationToken ct) => call.WaitForEndAsync(ct))
+    .AddTwilio(builder.Configuration.GetSection("Twilio"))
+    .AddCarriers(carriers => carriers.Rejected = rejection =>
     {
-        AccountSid = Environment.GetEnvironmentVariable("TWILIO_ACCOUNT_SID")!,
-        AuthToken = Environment.GetEnvironmentVariable("TWILIO_AUTH_TOKEN")!
+        if (rejection.Reason == CarrierRejectionReason.InvalidSignature)
+        {
+            Console.WriteLine($"Check PublicBaseUrl and AuthToken: a {rejection.Carrier} webhook failed its signature.");
+        }
     });
-});
+
+var app = builder.Build();
+app.UseWebSockets();
+app.MapAudioCalls();
 app.Run();
 ```
 
@@ -233,7 +216,7 @@ app.Run();
 
 ## Pitfalls
 
-- **Authorization on carrier routes.** A carrier cannot send your app's credentials. `RequireAuthorization` on the group returned by `MapCarrierCalls` makes every webhook fail; the signatures are the authorization.
+- **Authorization on carrier routes.** A carrier cannot send your app's credentials, so the carrier routes allow anonymous callers and conventions on the group `MapAudioCalls` returns, such as `RequireAuthorization`, never reach them. A fallback authorization policy or middleware of your own that demands a signed-in user makes every webhook fail; the signatures are the authorization.
 - **A trailing difference in the URL.** `https://example.ngrok.app/` and `https://example.ngrok.app` give the same result, since the trailing `/` of the base is trimmed, but a different host, scheme, or path does not. Copy the webhook URL from one place into both the console and `PublicBaseUrl`.
 - **Signatures off in production.** `ValidateWebhookSignatures = false` and `MediaSocketSignature = Off` leave only the token. Use them only against a fake carrier.
 - **Logging full request URLs.** Webhook URLs are safe to log, and stream URLs hold a short-lived token. Do not add numbers to either.
@@ -243,4 +226,4 @@ app.Run();
 - [Answer A Phone Call](/getting-started/answer-a-phone-call): a working server to apply this to.
 - [CarrierCallEndpoint](/reference/carrier-call-endpoint): the options, refusals, and routes in full.
 - [TwilioCarrier](/reference/twilio-carrier): the signature methods and options.
-- [ASP.NET Core](/guides/aspnet-core#map-phone-calls): `MapCarrierCalls` and the WebSocket middleware.
+- [ASP.NET Core](/guides/aspnet-core#what-mapaudiocalls-maps): the carrier routes `MapAudioCalls` maps, and the WebSocket middleware.

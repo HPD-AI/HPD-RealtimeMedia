@@ -1,21 +1,21 @@
 # HPD-RealtimeMedia
 
 HPD-RealtimeMedia is a WebRTC audio stack for .NET with no native WebRTC library and no media
-server. Answer a browser's call, get PCM frames in and out, and deploy it as one Native AOT
-binary.
+server. Answer a browser call, a carrier phone call, or a SIP trunk call with one handler, get
+PCM frames in and out, and deploy it as one Native AOT binary.
 
 ```csharp
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    await call.WaitForConnectedAsync(ct);
-    while (await call.InboundAudio!.ReadAsync() is { HasFrame: true } read)
+    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
     {
-        call.OutboundAudio!.TryWrite(read.Frame); // echo
+        call.OutboundAudio.TryWrite(frame); // echo
     }
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+})
+.AddWebRtc();
 
-app.MapWebRtcAudioCalls(webrtc);
+var app = builder.Build();
+app.MapAudioCalls();
 ```
 
 This repository is the documentation site. The code lives in

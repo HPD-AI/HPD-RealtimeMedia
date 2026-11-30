@@ -6,8 +6,9 @@ you choose a client. It is for app developers picking a client and for client au
 ## When To Use This
 
 Read this page before you write the code that places calls. The server side is the same for
-every client: one `WebRtcAudioCallEndpoint` mapped with `MapWebRtcAudioCalls`, admitting calls
-into an `AudioCallHost` that runs your handler. Only the browser side changes.
+every client: a WebRTC route added with `AddWebRtc` and mapped with `MapAudioCalls`, whose
+`WebRtcAudioCallEndpoint` admits calls into an `AudioCallHost` that runs your handler. Only the
+browser side changes.
 
 ## How The Pieces Fit
 
@@ -17,7 +18,7 @@ through them:
 ```text:no-line-numbers
  Browser                              Your ASP.NET Core server
 +----------------------+  POST /offer  +----------------------------+
-| client               | ------------> | MapWebRtcAudioCalls        |
+| client               | ------------> | MapAudioCalls              |
 |  RealtimeAudioCall,  | <-- answer -- |   |                        |
 |  pipecat SmallWebRTC,| PATCH /offer  |   v                        |
 |  or your own page    | ------------> | WebRtcAudioCallEndpoint    |
@@ -33,7 +34,7 @@ through them:
 ```
 
 1. The client creates an `RTCPeerConnection`, makes an offer, and posts it to `POST /offer`.
-2. `MapWebRtcAudioCalls` reads the JSON and hands it to `WebRtcAudioCallEndpoint`.
+2. The route `MapAudioCalls` mapped reads the JSON and hands it to `WebRtcAudioCallEndpoint`.
 3. The endpoint answers with a new `WebRtcAudioCall`, admits it into the `AudioCallHost`, and
    returns the answer SDP and a `pc_id`. The host runs your handler once for the call.
 4. The client sends later candidates with `PATCH /offer` and later offers, such as an ICE
@@ -102,7 +103,7 @@ Whatever you choose, a working client:
   pipecat client or a tab that was killed, leaves the server's call running until ICE consent
   expires. It then ends as `Failed` with `ice_failed`, and its `End` is `AudioCallEnd.Failed`.
 - **One path for every operation.** `POST`, `PATCH`, and `DELETE` always share one path. If you
-  map the endpoint at `/calls/offer`, point the client there for all three.
+  map the route at `/calls/offer`, point the client there for all three.
 - **The network decides whether audio flows.** Signaling can succeed while ICE finds no path. See
   [Network Scenarios](/guides/network-scenarios).
 

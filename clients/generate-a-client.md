@@ -6,8 +6,8 @@ authors.
 
 ## When To Use This
 
-- You changed the signaling surface (`MapWebRtcAudioCalls`, the JSON types, or the failure
-  reasons) and need the contract and the TypeScript client to match.
+- You changed the signaling surface (the WebRTC routes `MapAudioCalls` maps, the JSON types, or
+  the failure reasons) and need the contract and the TypeScript client to match.
 - You want a client in a language other than TypeScript.
 
 To call the endpoint from a browser, you do not need any of this: install
@@ -16,7 +16,7 @@ To call the endpoint from a browser, you do not need any of this: install
 ## The Pipeline
 
 ```text:no-line-numbers
-MapWebRtcAudioCalls (the server)
+MapAudioCalls (the server)
    |  served OpenAPI document == committed file   (contract test)
    v
 contracts/hpd-realtime-media-v2.json              (OpenAPI 3.1, committed)
@@ -40,8 +40,8 @@ Paths are relative to the repository root. The tools live in
 
 ### The Contract
 
-`AddWebRtcAudioCallOpenApi` makes the server describe its three signaling operations as an OpenAPI
-3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
+A WebRTC route added with `AddWebRtc(options => options with { OpenApi = true })` makes the server
+describe its three signaling operations as an OpenAPI 3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
 committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.3.0`. Its operations
 are listed in the [Signaling API](/reference/signaling-api).
 

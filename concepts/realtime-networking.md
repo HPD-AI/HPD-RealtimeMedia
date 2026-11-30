@@ -145,30 +145,17 @@ A packet dropped for a full buffer shows up as lost in the call's own reports.
 using HPD.Audio.Calls;
 using HPD.Audio.Primitives;
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
-using HPD.RealtimeMedia;
-using HPD.RealtimeMedia.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddWebRtcAudioCallOpenApi();
-var app = builder.Build();
-
-await using var calls = new AudioCallHost(async (call, ct) =>
+builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 {
-    await call.WaitForConnectedAsync(ct);
     using var stop = new CancellationTokenSource();
     Task log = LogNetworkAsync(call, stop.Token);
     try
     {
-        while (true)
+        await foreach (AudioFrame frame in call.ReadAudioAsync())
         {
-            AudioReadResult frame = await call.InboundAudio!.ReadAsync();
-            if (!frame.HasFrame)
-            {
-                return; // The call ended.
-            }
-
-            call.OutboundAudio!.TryWrite(frame.Frame); // Echo, so Sender Reports go out.
+            call.OutboundAudio.TryWrite(frame); // Echo, so Sender Reports go out.
         }
     }
     finally
@@ -176,13 +163,13 @@ await using var calls = new AudioCallHost(async (call, ct) =>
         stop.Cancel();
         await log;
     }
-});
-await using var webrtc = new WebRtcAudioCallEndpoint(calls, RealtimeMediaDefaults.WebRtc);
+})
+.AddWebRtc();
 
+var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapWebRtcAudioCalls(webrtc);
-app.MapOpenApi();
+app.MapAudioCalls();
 app.Run();
 
 static async Task LogNetworkAsync(AudioCall call, CancellationToken cancellationToken)
