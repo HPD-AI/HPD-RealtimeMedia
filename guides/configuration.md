@@ -1,10 +1,10 @@
 # Configuration
 
-This guide configures SIP endpoints, Twilio, and WebRTC routes from `appsettings.json`, environment variables, and secret stores: what each section holds, how values are written, how secrets stay out of files, and what happens when a value is wrong. It is for developers moving a call server from code to configuration.
+This guide configures SIP endpoints, Twilio, WebRTC routes, and LiveKit routes from `appsettings.json`, environment variables, and secret stores: what each section holds, how values are written, how secrets stay out of files, and what happens when a value is wrong. It is for developers moving a call server from code to configuration.
 
 ## When To Use This
 
-Use it when routes come from `AddSip`, `AddTwilio`, or `AddWebRtc` with a configuration section. Each takes any `IConfigurationSection`, so the section names are yours; the samples use `Sip`, `Twilio`, and `WebRtc`. [Configuration Schema](/reference/configuration-schema) lists every key with its default.
+Use it when routes come from `AddSip`, `AddTwilio`, `AddWebRtc`, or `AddLiveKit` with a configuration section. Each takes any `IConfigurationSection`, so the section names are yours; the samples use `Sip`, `Twilio`, `WebRtc`, and `LiveKit`. [Configuration Schema](/reference/configuration-schema) lists every key with its default.
 
 ## Bind The Sections
 
@@ -71,7 +71,24 @@ Binding uses the configuration binding source generator, so it is trim and Nativ
 
 ## The WebRtc Section
 
-`Pattern` and `OpenApi` set the route. The media keys are shared with SIP: `Ports`, `BindAddress`, `AdvertisedAddress`, `Codecs`, and `JitterBuffer`. `GatheringTimeout`, `IcePolicy`, and `IceServers` (each with `Url`, `UserName`, `Credential`) set ICE.
+`Pattern` and `OpenApi` set the route. The media keys are shared with SIP: `Ports`, `BindAddress`, `AdvertisedAddress`, `Codecs`, and `JitterBuffer`. `GatheringTimeout`, `IcePolicy`, `IceTcp`, and `IceServers` (each with `Url`, `UserName`, `Credential`) set ICE.
+
+## The LiveKit Section
+
+```json
+{
+  "LiveKit": {
+    "Url": "wss://livekit.example.com",
+    "ApiKey": "APIxxxxxxxxxxxx",
+    "Rooms": [ "support" ],
+    "Participants": { "Kinds": [ "Standard", "Sip" ] },
+    "Network": { "Ports": "50000-50100" },
+    "Sip": { "TrunkId": "ST_xxxxxxxxxxxx" }
+  }
+}
+```
+
+`AddLiveKit(builder.Configuration.GetSection("LiveKit"))` reads it. `Url` and `ApiKey` name the server and the key that signs tokens and server API requests; `Rooms` are joined when the app starts. `Participants:Kinds` selects who becomes a call, `TrackVisibility` who hears each call's track, `Data` whether rooms carry data channels (default true; phone calls need them for DTMF), and `Audio` the Opus bitrate and DTX. `Network` sets the rooms' peer connections: `ForceRelay`, `IceServers`, `Ports`, `BindAddress`, `AdvertisedAddress`, `GatheringTimeout`, and `IceTcp` (default `Enabled`). `Sip:TrunkId` lets the route place phone calls through LiveKit SIP. See [LiveKit Rooms](/guides/livekit-rooms) and [Phone Calls Through LiveKit SIP](/guides/livekit-sip).
 
 ## Write Values
 
@@ -89,19 +106,20 @@ Every value is text, so a bad value is reported with its key rather than by the 
 
 ## Keep Secrets Out Of Files
 
-These keys are secrets: SIP `Password` (trunks and `Authentication`), `DigestKey`, and `Tls:Password`; Twilio `AuthToken`, `TokenKey`, `ApiKeySecret`, and `WebhookSharedKeySecret`; and each ICE server's `Credential`. They bind like any value, so set them where your app keeps secrets:
+These keys are secrets: SIP `Password` (trunks and `Authentication`), `DigestKey`, and `Tls:Password`; Twilio `AuthToken`, `TokenKey`, `ApiKeySecret`, and `WebhookSharedKeySecret`; LiveKit `ApiSecret`; and each ICE server's `Credential`. They bind like any value, so set them where your app keeps secrets:
 
 ```bash
 dotnet user-secrets set "Twilio:AuthToken" "<token>"
 export Sip__Trunks__0__Password="<password>"
 export Twilio__TokenKey="$(openssl rand -base64 32)"
+export LiveKit__ApiSecret="<secret>"
 ```
 
 A secret never appears in an error message or a log. `TokenKey` and `DigestKey` are base64 and at least 32 bytes; generate them with `openssl rand -base64 32`, and share each across instances.
 
 ## Validation
 
-The `Sip` and `Twilio` sections are validated when the app starts, before any route listens. A wrong value fails the start with an `OptionsValidationException` whose message starts with the key:
+The `Sip`, `Twilio`, and `LiveKit` sections are validated when the app starts, before any route listens. A wrong value fails the start with an `OptionsValidationException` whose message starts with the key:
 
 ```text:no-line-numbers
 Sip:Trunks:0:AllowedSources:1: '10.0.0.300/24' is not an address range.

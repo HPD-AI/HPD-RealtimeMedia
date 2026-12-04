@@ -1,12 +1,13 @@
 # Compatibility
 
-What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipment, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
+What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipment, LiveKit, TURN servers, .NET versions, operating systems, Native AOT targets, and the bundled libopus. This page is for developers deciding whether their platform is covered. Anything not listed here is not verified.
 
 | Area | Verified | Not verified |
 | --- | --- | --- |
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
 | Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
 | SIP equipment | Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker, driven by `HPD-Media.Sip` and by `SipEndpoint` with trunk configuration, over UDP, TCP, and TLS | Any SIP trunk from a carrier, SIP phone, SBC, or other PBX or proxy |
+| LiveKit | LiveKit server 1.13.11 (`livekit/livekit-server:v1.13.11 --dev`) in Docker: rooms, calls, data channels, ICE-TCP, recovery, the server API, and Chrome in a room; LiveKit SIP v1.26.0 with Asterisk 22 as the phone network | LiveKit Cloud, other server versions, LiveKit SIP with a carrier's trunk, browsers other than Chrome in a room |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -158,6 +159,61 @@ Call setup took 45 to 62 ms against Asterisk and through Kamailio, and 80 to 85 
 A Chrome 156 call over WebRTC, bridged with `AudioBridge` to a SIP call into Asterisk (Opus 48 kHz to PCMU 8 kHz), carried a tone at 36.0 dB from the browser to the PBX and 36.8 dB back, and RFC 4733 digits from Chrome reached the PBX's dialplan and returned.
 
 Not verified: SIP trunks from a carrier, SBCs, SIP phones, any other PBX or proxy, and SIP over WebSocket or SCTP.
+
+## LiveKit
+
+`HPD-Media.LiveKit` speaks the LiveKit signal protocol 18 over `/rtc/v1`, with client protocol 0 and SDK `DOTNET`, from the protocol definitions at livekit/protocol commit `36e1b27375d9`. Its protobuf codec is checked against golden vectors written by `@livekit/protocol` 1.54.2, LiveKit's JavaScript codec. LiveKit server 1.13.11 speaks this protocol.
+
+The interop tests ran the room client, calls, and the server API against `livekit/livekit-server:v1.13.11` started with `--dev` in Docker Desktop on macOS arm64, with the server advertising `127.0.0.1`. Audio was measured as the signal-to-noise ratio of a tone; every audio check passed at 30 dB or more.
+
+| Scenario | Result |
+| --- | --- |
+| Two room clients join, publish Opus, and subscribe to each other through the server's media-section requests | Audio both ways at 30 dB or more |
+| Three participants; one leaves | Every client sees the others, and the leave |
+| Subscription permissions | A track kept private is not available to another participant |
+| The room deleted through the server API | Every membership ends |
+| Relay-only through the server's built-in TURN | Audio at 30 dB or more |
+| A hosted app (`AddAudioCalls` and `AddLiveKit`) in a configured room: a user hears their own echo on a private track; a second user gets their own call and cannot hear the first | Echo at 30 dB or more |
+| A recorder (egress participant) subscribes to every private track | Yes |
+| The room deleted; the host stopped; a host at `MaxCalls` | Calls end `RemoteHungUp` and `HostStopped`; the second user is refused |
+| ICE-TCP: a second server whose UDP ports are not published and whose TURN is off, so only `rtc.tcp_port` reaches it | Two clients join over TCP to the server's `tcp passive` candidates and hear each other at 30 dB or more |
+| The signal connection cut | Resumed; the call stays, echo at 30 dB or more after |
+| Media dropped until ICE consent fails | Resumed with an ICE restart; echo at 30 dB or more after |
+| A full rejoin, forced by injecting the server's `RECONNECT` leave with `STATE_MISMATCH` through a test hook | The call is kept by identity; echo at 30 dB or more on the republished track |
+| The server killed | The call fails with `connection_lost` once `ReconnectTimeout` passes |
+| Server API: rooms created, listed, updated, and deleted; participants listed, read, updated, muted, subscribed, sent data, and removed | Yes |
+| Server API: a wrong API secret | `unauthenticated` |
+| Dialing through the route, against a server without Redis | The room is created and joined, the call admitted, then failed as the server answers (`internal`, SIP not connected), and the room deleted |
+| Data: two room clients exchange 1000 reliable messages, 60 KiB ones among them, and 200 lossy ones | Reliable ones arrive once and in order; at least 90 % of the lossy ones arrive |
+| Data: a message addressed to one identity; a message sent through the server API's `SendData` | Only the addressee receives it; the server API's message has no sender |
+| Data: a hosted app's call sends to its participant and reads theirs; the room reads the rest | Yes |
+| Data: reliable messages sent across a resume, and after a full rejoin | Each arrives once, in order; after the rejoin on fresh channels |
+| Chrome with `livekit-client` 2.25.0 joins a hosted app's configured room through the server's TURN relay and publishes a 440 Hz tone as its microphone; the page leaves | The echo arrives at 40 dB with no packets lost; the call ends `RemoteHungUp` |
+
+### LiveKit SIP
+
+Phone calls through LiveKit SIP ran against `livekit/livekit-server:v1.13.11` with Redis 7 (`redis:7`), `livekit/sip:v1.26.0`, and Asterisk 22 (`andrius/asterisk:22.11.0_debian-trixie`) as the phone network, all four on one Docker network in Docker Desktop on macOS arm64. `livekit/sip:v1.26.0` is the published image nearest the bridge source this library was written against, commit `c071285`; it is six commits later, with analytics, `tel:` URI parsing, an error message, and dependency updates. The trunks were an outbound trunk to Asterisk and an inbound trunk from it with a dispatch rule into a room.
+
+| Scenario | Result |
+| --- | --- |
+| A call dialed through the route to an extension that answers and echoes | Connected when answered; audio both ways and the echo at 36 to 37 dB |
+| A busy extension | The call fails with `RemoteBusy`; the room created for it is deleted |
+| An extension that rings and never answers | The call fails with `NoAnswer` after the ringing timeout |
+| The call hung up on this side | The phone leg is removed; Asterisk receives the BYE |
+| `TransferAsync` to another extension | Asterisk receives the REFER; the call ends `Transferred` |
+| A call from Asterisk into the inbound trunk | An inbound call of kind `Sip`, with `From.Number` the caller's number and `To.Number` the trunk's; hanging it up sends a BYE |
+| Keys sent by Asterisk as RFC 4733 events (`159#A`) | Read on the call once each, as `DtmfSource.DataChannel` |
+| `SendDtmfAsync("1937*")` | Read by the Asterisk dialplan as `1937*` |
+
+Not verified:
+
+- LiveKit SIP with a carrier's trunk or a phone network other than Asterisk.
+- Browsers other than Chrome in a LiveKit room, and Chrome with a real microphone (the run above publishes a generated tone as the microphone track).
+- LiveKit Cloud, and LiveKit server versions other than 1.13.11.
+- Data channels with a browser.
+- ICE-TCP through a real network that blocks UDP. The run above blocked UDP by not publishing the server's UDP ports.
+
+Not supported: video (video receive sections are answered with none, and no video track is subscribed), end-to-end encrypted tracks (refused, never subscribed), the agent dispatch protocol, and LiveKit's RPC and data streams.
 
 ## TURN Servers
 

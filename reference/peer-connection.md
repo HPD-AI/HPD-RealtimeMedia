@@ -17,6 +17,7 @@ Every public member of `WebRtcPeerConnection`, the bundled WebRTC peer connectio
 | `WebRtcUnknownSsrcOptions` | record | How RTP of SSRCs nothing names yet is held and dropped. |
 | `WebRtcHeaderExtensions` | static class | The two RTP header extensions the connection negotiates. |
 | `WebRtcDataChannelSection` | record | What became of the data channel m-line in the latest exchange. |
+| `IceTcpPolicy`, `IceCandidatePairTransport` | enums | Whether ICE also runs over TCP, and how the selected pair's media travels. |
 | `IWebRtcPacketProtectorFactoryProvider` | interface | Turns the keys DTLS exports into SRTP protectors. |
 | `WebRtcSignalingJson` | static class | Reads and writes descriptions and candidates as browser-shaped JSON. |
 
@@ -29,6 +30,7 @@ WebRtcPeerConnection
  +-- FullIceDatagramPathFactory     one ICE path, trickle, restarts
  +-- DTLS association               role from a=setup, fingerprint check
  |    +-- SRTP context per SSRC     protect and unprotect at the connection
+ |    +-- SCTP association          data channels, over DTLS application data
  +-- Transceivers[]                 mid, direction, SSRC, msid, extensions
  |    +-- WebRtcMediaStream         plaintext RTP/RTCP for an RtpAudioSession
  +-- Negotiation                    offers, answers, glare, offer ids
@@ -92,18 +94,20 @@ public static class PeerConnections
 | `AdvertisedAddress` | `IPAddress?` | null | The address host candidates advertise. |
 | `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers in the [URL forms](/guides/turn-and-relay#url-forms) `IceServerUri` parses, TURN over UDP, TCP, and TLS. `SetIceServers` replaces them later. |
 | `IcePolicy` | `IceGatheringPolicy` | `All` | `RelayOnly` gathers and pairs only relay candidates. See [Relay-Only And ICE-Lite Peers](#relay-only-and-ice-lite-peers). |
+| `IceTcp` | `IceTcpPolicy` | `Disabled` | `Enabled` also runs ICE over TCP to the peer's `tcp passive` candidates (RFC 6544, active side). `RelayOnly` excludes it. See [ICE-TCP](#ice-tcp). |
 | `GatheringTimeout` | `TimeSpan` | 5 s | How long gathering from the STUN and TURN servers may take; `WaitForGatheringCompleteAsync` completes when every server answered or this time passed. Connectivity checks never wait for it. Must be positive. |
 | `Polite` | `bool` | true | Whether this side yields when a remote offer collides with its own. See [Glare](#glare). |
 | `EnableNack` | `bool` | true | Offers and accepts generic NACK for every codec. See [NACK And Retransmission](#nack-and-retransmission). |
-| `EnableDataChannelSection` | `bool` | false | Adds a data channel m-line to local offers. See [Data Channel Section](#data-channel-section). |
+| `EnableDataChannelSection` | `bool` | false | Carries data channels: a data channel m-line in local offers, a peer's one accepted, and an SCTP association once both sides negotiated it. The DTLS provider must support `SecureHandshakeOptions.ApplicationData`. See [Data Channels](#data-channels). |
+| `Sctp` | `SctpAssociationOptions` | `new()` | The association's timers and buffers; the connection sets its ports, message sizes, clock, logger, and meter. See [Data Channels](/guides/data-channels#options). |
 | `SctpPort` | `int` | 5000 | The `a=sctp-port` of that m-line (RFC 8841), 1 to 65535. |
-| `MaxMessageSize` | `long` | 262144 | The `a=max-message-size` of that m-line. |
+| `MaxMessageSize` | `long` | 262144 | The `a=max-message-size` of that m-line: the largest data channel message this side accepts. |
 | `UnknownSsrc` | `WebRtcUnknownSsrcOptions` | `new()` | How RTP of SSRCs nothing names yet is held. See [Routing And Unknown SSRCs](#routing-and-unknown-ssrcs). |
 | `StreamReceiveCapacity` | `int` | 256 | Received packets each stream buffers for its reader before dropping the oldest, 1 to 65536. |
 | `CanonicalName` | `string?` | null | The RTCP CNAME written in `a=ssrc` lines and carried in the RTCP SDES of every stream's session: 1 to 255 visible ASCII characters, or null for a random one per connection (RFC 7022). |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock behind held-packet expiry and retransmission limits. |
 | `LoggerFactory` | `ILoggerFactory?` | null | Logs under `HPD.Media.WebRTC.WebRtcPeerConnection` (events 5710-5799) and gathering under `HPD.Media.WebRTC.FullIceDatagramPathFactory`. Null logs nothing. |
-| `MeterFactory` | `IMeterFactory?` | null | The meter of `hpd.webrtc.unknown_ssrc.dropped`; null uses the process-wide `HPD.RealtimeMedia` meter. |
+| `MeterFactory` | `IMeterFactory?` | null | The meter of `hpd.webrtc.unknown_ssrc.dropped`, `hpd.webrtc.ice_tcp.pairs`, and the SCTP counters; null uses the process-wide `HPD.RealtimeMedia` meter. |
 
 ## Members
 
@@ -120,6 +124,7 @@ public static class PeerConnections
 | `AddRemoteCandidateAsync(candidate, ct)` | method | Adds a trickled remote candidate. |
 | `EndRemoteCandidatesAsync(ct)` | method | Ends the remote candidates of the current ICE generation. |
 | `MapRemoteSsrc(ssrc, mid)` | method | Routes a remote SSRC to a transceiver as signaling says. |
+| `OpenDataChannelAsync(channel, ct)` | method | Opens a negotiated data channel. |
 | `SetIceServers(iceServers)` | method | Replaces the STUN and TURN servers for the next ICE restart. |
 | `ReadEventAsync(ct)` | method | Reads the next event, or null once closed and drained. |
 | `WaitForGatheringCompleteAsync(ct)` | method | Waits until gathering finished. |
@@ -134,6 +139,9 @@ public static class PeerConnections
 | `DataChannel` | property | The data channel section's latest negotiation, or null. |
 | `LocalIceCredentials`, `LocalCandidates` | properties | The ICE credentials in force and the candidates gathered so far. |
 | `LocalEndPoint`, `RemoteEndPoint` | properties | The selected pair's endpoints, null before ICE connects. |
+| `SelectedPairTransport` | property | How the selected pair's media travels: `Udp`, `Tcp` (ICE-TCP), `RelayUdp`, `RelayTcp`, or `RelayTls`; null before ICE connects. It changes when an ICE restart selects another pair. |
+| `IceTcpDroppedPackets` | property | Outbound packets dropped because an ICE-TCP connection did not drain. |
+| `Sctp` | property | The SCTP association that carries data channels, or null without `EnableDataChannelSection`. |
 | `RejectedSrtpPackets` | property | SRTP and SRTCP packets that failed authentication or replay checks. |
 | `DroppedUnknownSsrcPackets`, `HeldUnknownSsrcPackets` | properties | RTP packets of unknown SSRCs dropped so far, and the packets held. |
 
@@ -312,9 +320,9 @@ Trickle runs end to end (RFC 8838). Connectivity checks start as soon as candida
 
 Each `LocalCandidate` carries a `WebRtcIceCandidate`: `Candidate` (the `candidate:` line), `SdpMid` (the mid that tags the bundle, the first m-line not rejected), `SdpMLineIndex` (0), and `UsernameFragment`, the ICE username fragment of the generation the candidate belongs to. Candidates gathered before a description was written are in that description rather than trickled.
 
-`AddRemoteCandidateAsync` takes the peer's candidates, as W3C `RTCIceCandidateInit` carries them. It accepts any mid of the bundle: every m-line shares the one ICE transport. An `a=` prefix is removed. A candidate that arrives before the description it belongs to, or during this side's ICE restart, is held until it can be used. A candidate whose `UsernameFragment` (or `ufrag` attribute) names a retired ICE generation is dropped and logged (event 5735), so a late candidate from before a restart is never paired. A candidate of a transport other than UDP, such as the `tcp` candidates of ICE-TCP (RFC 6544) that some media servers send, or one that does not parse, is ignored and logged at Debug (event 5735), as RFC 8839 section 5.1 asks; it never throws for a candidate's content.
+`AddRemoteCandidateAsync` takes the peer's candidates, as W3C `RTCIceCandidateInit` carries them. It accepts any mid of the bundle: every m-line shares the one ICE transport. An `a=` prefix is removed. A candidate that arrives before the description it belongs to, or during this side's ICE restart, is held until it can be used. A candidate whose `UsernameFragment` (or `ufrag` attribute) names a retired ICE generation is dropped and logged (event 5735), so a late candidate from before a restart is never paired. A candidate the connection does not pair, or one that does not parse, is ignored and logged at Debug (event 5735), as RFC 8839 section 5.1 asks: a transport other than UDP and TCP, a `tcp active` or `tcp so` candidate, or any `tcp` candidate while `IceTcp` is `Disabled` or `IcePolicy` is `RelayOnly`. It never throws for a candidate's content.
 
-Candidate lines in a remote description are treated the same way: an unusable `a=candidate` line is ignored rather than refusing the description, and the rest applies. `WebRtcMediaDescription.IgnoredCandidateCount` counts them per m-line, and the connection logs the total once per applied description (event 5737).
+Candidate lines in a remote description are treated the same way: an unusable `a=candidate` line is ignored rather than refusing the description, and the rest applies. `WebRtcMediaDescription.IgnoredCandidateCount` counts them per m-line (a `tcp passive` candidate is kept there, since the description does not know the policy), and the connection logs the total once per applied description, `tcp passive` candidates it does not pair included (event 5737).
 
 An empty candidate, or `end-of-candidates`, ends the remote candidates, as `EndRemoteCandidatesAsync` does: from then on connecting fails as soon as every pair has failed, instead of after the ICE failed timeout. A restart opens a new generation whose candidates are open again.
 
@@ -426,16 +434,24 @@ With `EnableNack` on, every codec is offered and accepted with `a=rtcp-fb:<pt> n
 
 When the remote description has `a=ice-lite` at session level (RFC 8445 section 6.1.1), the connection is ICE controlling whatever its offer/answer role, nominates the pair itself, and treats a pair as valid from its own checks without waiting for checks from the peer. The connection itself is always a full ICE agent.
 
-## Data Channel Section
+## ICE-TCP
 
-With `EnableDataChannelSection`, local offers carry `m=application ... UDP/DTLS/SCTP webrtc-datachannel` with `a=sctp-port` and `a=max-message-size` (RFC 8841), in the bundle. `DataChannel` reports what the latest exchange made of it: `Mid`, `Accepted` (a non-zero port), `RemoteSctpPort`, and `RemoteMaxMessageSize` (null means 64 KiB). The connection negotiates the section only; it runs no SCTP association and opens no data channels.
+With `IceTcp = IceTcpPolicy.Enabled`, the connection offers a `tcp active` host candidate (port 9 in the SDP) and pairs it with each remote `tcp passive` candidate (RFC 6544, active side; it never listens). A check on such a pair opens the TCP connection; a selected pair carries STUN, DTLS, and media on it with RFC 4571 framing. UDP pairs rank above TCP pairs, and TCP pairs above relays. Writes never block: when the connection does not drain, audio is dropped and counted in `IceTcpDroppedPackets`. Relay-only and ICE-lite never use TCP. See [ICE-TCP](/guides/ice-tcp).
+
+## Data Channels
+
+With `EnableDataChannelSection`, local offers carry `m=application ... UDP/DTLS/SCTP webrtc-datachannel` with `a=sctp-port` and `a=max-message-size` (RFC 8841), in the bundle, and a peer's offer with that section is accepted; without it, a peer's data channel m-line is rejected. `DataChannel` reports what the latest exchange made of the section: `Mid`, `Accepted` (a non-zero port), `RemoteSctpPort`, and `RemoteMaxMessageSize` (null means 64 KiB).
+
+Once the section is negotiated on both sides and DTLS is up, the connection runs DTLS with `SecureHandshakeOptions.ApplicationData` and starts an SCTP association (`Sctp`) on its application data (RFC 8261); both sides initiate, and a collision resolves to one association. `OpenDataChannelAsync(new DataChannelOptions { Id = ..., Label = ... })` opens a negotiated channel (RFC 8831): the peer opens the same id with the same options. It may be called before connecting; the channel receives at once, and the task completes when the association is established. It throws `InvalidOperationException` when data channels are off or the id is in use, and `SctpAssociationException` when the association ended or could not be set up. The peer's `a=max-message-size` limits what is sent. An ICE restart keeps the association (its congestion state starts over); disposing the connection aborts it and sends DTLS `close_notify`. A DTLS provider without application data leaves data channels unavailable (event 5751) and audio unaffected. [Data Channels](/guides/data-channels) covers the channels.
+
+Against a LiveKit server, whose SCTP is pion/sctp, the association behaves as follows. The server answers `a=max-message-size:65535`, so sends are limited to 65535 bytes. Both sides send INIT, and the collision resolves to one association. When this side leaves the room, the server aborts the association, which logs event 5602 (`SctpAssociationAbortedByPeer`, Warning) during the leave; it is harmless there.
 
 ## Logs And Metrics
 
-The connection logs under `HPD.Media.WebRTC.WebRtcPeerConnection`, events 5710 to 5737: transceivers, offers and answers, glare, negotiation requests, ICE and DTLS outcomes, consent, restarts, ICE server changes, ignored remote candidates, and unknown SSRCs. Nothing is logged per packet; ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear, and addresses appear only at Debug. It counts dropped unknown-SSRC packets on `hpd.webrtc.unknown_ssrc.dropped`. [Metrics And Events](/reference/metrics-and-events#hpd-media-webrtc-peer-connection) lists every event.
+The connection logs under `HPD.Media.WebRTC.WebRtcPeerConnection`, events 5710 to 5737, 5750, and 5751: transceivers, offers and answers, glare, negotiation requests, ICE and DTLS outcomes, consent, restarts, ICE server changes, ignored remote candidates, unknown SSRCs, and the start of SCTP. ICE-TCP logs under `HPD.Media.WebRTC.FullIceDatagramPathFactory` (events 5738 to 5748), and the SCTP association under `HPD.Media.Sctp.SctpAssociation` (5600 to 5630). Nothing is logged per packet; ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear, and addresses appear only at Debug, except in event 5741, the selected ICE-TCP pair, at Information. It counts dropped unknown-SSRC packets on `hpd.webrtc.unknown_ssrc.dropped`, ICE-TCP pairs by outcome on `hpd.webrtc.ice_tcp.pairs`, and SCTP retransmissions and dropped messages on `hpd.sctp.retransmissions` and `hpd.sctp.data.dropped`. [Metrics And Events](/reference/metrics-and-events#hpd-media-webrtc-peer-connection) lists every event.
 
 ::: info
-The peer connection is verified between two HPD peers in the test suite: several transceivers each way with their own SSRCs, the header extensions under SRTP, NACK retransmission, glare, offer ids, unknown-SSRC holding, ICE restarts, and TURN relays. It is not verified against a browser or a media server on its own.
+The peer connection is verified between two HPD peers in the test suite: several transceivers each way with their own SSRCs, the header extensions under SRTP, NACK retransmission, glare, offer ids, unknown-SSRC holding, ICE restarts, TURN relays, ICE-TCP, and data channels. Against LiveKit server 1.13.11, through the LiveKit room client, it carried audio over UDP, through the server's TURN, and over ICE-TCP, and LiveKit's `_reliable` and `_lossy` data channels, across a resume and a full rejoin. It is not verified against a browser on its own, and data channels are not verified against a browser.
 :::
 
 ## Related
@@ -444,3 +460,4 @@ The peer connection is verified between two HPD peers in the test suite: several
 - [RTP Audio Session](/guides/rtp-audio-session#run-on-a-peer-connection-stream): run media on a transceiver's stream.
 - [Restart And Recovery](/guides/restart-and-recovery#restart-from-the-server): ICE restarts from either side.
 - [ICE Agent](/guides/ice-agent): the ICE factory the connection drives.
+- [Data Channels](/guides/data-channels): channels, reliability, and back-pressure.

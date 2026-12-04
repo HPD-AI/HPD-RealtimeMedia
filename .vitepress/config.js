@@ -14,6 +14,7 @@ const plan = [
     ['Answer A Phone Call', 'getting-started/answer-a-phone-call'],
     ['Answer A SIP Trunk', 'getting-started/answer-a-sip-trunk'],
     ['Place A Phone Call', 'getting-started/place-a-phone-call'],
+    ['Join A LiveKit Room', 'getting-started/join-a-livekit-room'],
     ['Troubleshooting', 'getting-started/troubleshooting']
   ]],
   ['Concepts', [
@@ -52,10 +53,16 @@ const plan = [
     ['SIP Media', 'guides/sip-media'],
     ['SRTP With SDES', 'guides/srtp-sdes']
   ]],
+  ['LiveKit', [
+    ['LiveKit Rooms', 'guides/livekit-rooms'],
+    ['Phone Calls Through LiveKit SIP', 'guides/livekit-sip'],
+    ['LiveKit Server API', 'guides/livekit-server-api']
+  ]],
   ['Networks And Deployment', [
     ['Network Scenarios', 'guides/network-scenarios'],
     ['Firewalls And Ports', 'guides/firewalls-and-ports'],
     ['TURN And Relay', 'guides/turn-and-relay'],
+    ['ICE-TCP', 'guides/ice-tcp'],
     ['Containers', 'guides/containers'],
     ['Native AOT', 'guides/native-aot']
   ]],
@@ -84,6 +91,7 @@ const plan = [
   ['Building Blocks', [
     ['RTP Audio Session', 'guides/rtp-audio-session'],
     ['ICE Agent', 'guides/ice-agent'],
+    ['Data Channels', 'guides/data-channels'],
     ['SDP Negotiation', 'guides/sdp-negotiation'],
     ['SRTP', 'guides/srtp'],
     ['RTP And RTCP', 'guides/rtp-and-rtcp']
@@ -106,6 +114,7 @@ const plan = [
     ['SipAudioCall', 'reference/sip-audio-call'],
     ['SipEndpoint', 'reference/sip-endpoint'],
     ['SIP Trunks', 'reference/sip-trunks'],
+    ['LiveKit Rooms And Calls', 'reference/livekit'],
     ['SipSdpNegotiator', 'reference/sip-sdp-negotiator'],
     ['SipStack', 'reference/sip-stack'],
     ['SipInviteSession', 'reference/sip-invite-session'],
@@ -124,6 +133,11 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['LiveKit Rooms', 'changelog/2026-12-04-livekit-rooms'],
+    ['ICE-TCP And TURN Over TCP/TLS', 'changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls'],
+    ['Bundled Peer Connection', 'changelog/2026-12-04-bundled-peer-connection'],
+    ['Data Channels', 'changelog/2026-12-04-data-channels'],
+    ['RTP Stream Restarts', 'changelog/2026-11-30-rtp-stream-restarts'],
     ['Developer Experience', 'changelog/2026-11-29-developer-experience'],
     ['SIP Calls', 'changelog/2026-11-29-sip-calls'],
     ['SIP Signaling And STUN', 'changelog/2026-11-29-sip-signaling'],

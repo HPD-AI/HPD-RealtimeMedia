@@ -1,6 +1,6 @@
 # Firewalls And Ports
 
-This guide lists the traffic an HPD-RealtimeMedia call sends and receives, and what to open in a host firewall or cloud security group so calls connect, for WebRTC calls and for SIP media. It is for anyone deploying a call server behind a firewall.
+This guide lists the traffic an HPD-RealtimeMedia call sends and receives, and what to open in a host firewall or cloud security group so calls connect, for WebRTC calls, SIP media, and LiveKit rooms. It is for anyone deploying a call server behind a firewall.
 
 ## When To Use This
 
@@ -140,6 +140,30 @@ No inbound UDP from browsers is needed at all. The TURN server's own firewall is
 
 A server whose network allows no outbound UDP can still make relay-only calls through `turn:host?transport=tcp` or `turns:host:443`: the relay reaches browsers over UDP from the TURN server, not from the call server. With all three transports configured, the call prefers the UDP relay, then TCP, then TLS; see [TURN And Relay](/guides/turn-and-relay#turn-over-tcp-and-tls).
 
+## LiveKit Rooms
+
+A server that joins LiveKit rooms opens every connection itself; it accepts none. Each room this side joins runs one peer connection, with one UDP socket from `Ports` (`LiveKit:Network:Ports`) or an ephemeral port, carrying every call of that room.
+
+| Traffic | Protocol | Destination | Direction at this server |
+| --- | --- | --- | --- |
+| Signaling: the WebSocket to `/rtc/v1` | TCP (TLS for `wss`) | The port of the configured `Url` | Outbound |
+| Server API (rooms, participants, SIP), with an API key and secret | HTTPS (TCP) | The same host and port | Outbound |
+| ICE checks, DTLS, SRTP, SRTCP | UDP | The LiveKit server's RTC UDP ports | Outbound, and the server's replies |
+| ICE-TCP, when UDP does not work | TCP | The LiveKit server's `rtc.tcp_port` | Outbound |
+| TURN, when the server asks for relaying or `ForceRelay` is set | UDP, or TCP with TLS | The LiveKit server's TURN ports | Outbound |
+
+The destination ports are the LiveKit server's configuration, not this library's. LiveKit's defaults are port 7880 for signaling, ICE over TCP on `rtc.tcp_port` 7881, and RTC UDP on `rtc.port_range_start` to `rtc.port_range_end` or a `rtc.udp_port` mux; a self-hosted server's built-in TURN is off unless its `turn` section enables it. The server's ICE servers and relay setting arrive with each join.
+
+A stateful firewall admits the server's replies as return traffic, so this side needs no inbound rule. Where outgoing UDP is blocked, allow outbound TCP to the server's `rtc.tcp_port`: [ICE-TCP](/guides/ice-tcp), on by default (`LiveKit:Network:IceTcp`), then carries the media with no TURN server. Data channels travel inside the same DTLS association on the selected path, so they need no port of their own. Relay-only (`ForceRelay`) excludes ICE-TCP and needs the server's TURN.
+
+```text:no-line-numbers
+  This server                          LiveKit server
+  -----------                          --------------
+  TCP  --------------------------->    7880   signal WebSocket, server API
+  UDP  <-------------------------->    RTC UDP ports   media (preferred)
+  TCP  --------------------------->    7881   ICE-TCP (UDP blocked)
+```
+
 ## Find Your Ephemeral Port Range
 
 Without `Ports`, the range comes from the operating system, not from HPD-RealtimeMedia:
@@ -171,6 +195,8 @@ A cloud VM usually sits behind a security group or network firewall rule set as 
 | Outbound UDP to the STUN server | When `IceServers` has a `stun:` entry | No |
 | Outbound UDP to the TURN server | When `IceServers` has a `turn:` entry over UDP | Yes, for a `turn:` entry over UDP |
 | Outbound TCP to the TURN server | When `IceServers` has a `?transport=tcp` or `turns:` entry | Yes, for those entries |
+
+A server that only joins LiveKit rooms needs outbound rules alone; see [LiveKit Rooms](#livekit-rooms).
 
 A VM with a private interface address and a public address also needs `AdvertisedAddress` set to the public address. See [Network Scenarios](/guides/network-scenarios#cloud-vm-with-a-private-and-a-public-address).
 
@@ -211,4 +237,4 @@ An open firewall does not help when the host candidate carries an address the br
 - [Network Scenarios](/guides/network-scenarios): which address or relay your network needs.
 - [TURN And Relay](/guides/turn-and-relay): run a TURN server and set up relay-only calls.
 - [Containers](/guides/containers): publish a port range from a container, or use the host network or TURN.
-- [SIP Media](/guides/sip-media): the SIP calls these port pairs carry.
+- [ICE-TCP](/guides/ice-tcp): media over TCP to a LiveKit server where UDP is blocked.

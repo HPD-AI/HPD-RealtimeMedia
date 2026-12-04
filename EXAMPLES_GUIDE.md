@@ -77,9 +77,13 @@ SIP examples default their `Sip:Listen` to their own port on `127.0.0.1`:
 | sip-transfer.cs | 5217 (SIP) |
 | phone-agent.cs | 5218 (SIP) |
 | observability.cs | 5219, 5220 (SIP) |
+| livekit-agent.cs | 5221 |
+| livekit-join-on-demand.cs | 5222 |
+| livekit-dial.cs | 5223 (no listener) |
+| livekit-data.cs | 5224 |
 | two-calls.cs | none |
 
-A new example takes the next free port, 5221 on.
+A new example takes the next free port, 5225 on.
 
 ## Configuration
 

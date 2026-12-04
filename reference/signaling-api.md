@@ -56,7 +56,7 @@ Answers a new call, or renegotiates the call named by `pc_id`. The operation ID 
 | 409 | `busy`, `invalid_state` |
 | 500 | `ice_failed` |
 
-The contract types every refusal body as the `AudioCallProblem` schema, whose `reason` is the `AudioCallFailure` schema: any of the eighteen reasons. The reasons above are the ones `POST` produces; the call outcomes such as `remote_busy` and `not_found` belong to outgoing phone calls and never come back from this endpoint (see [Failure Reasons](/reference/failure-reasons)). `ice_failed` here means the server could not set up ICE for the call: every port in `Ports` is in use (the `detail` names the range), or it gathered no local ICE candidate, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
+The contract types every refusal body as the `AudioCallProblem` schema, whose `reason` is the `AudioCallFailure` schema: any of the nineteen reasons. The reasons above are the ones `POST` produces; the call outcomes such as `remote_busy` and `not_found` belong to outgoing phone calls, and `connection_lost` to calls that run through a media service such as LiveKit; they never come back from this endpoint (see [Failure Reasons](/reference/failure-reasons)). `ice_failed` here means the server could not set up ICE for the call: every port in `Ports` is in use (the `detail` names the range), or it gathered no local ICE candidate, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
 
 ### Example: A New Call
 

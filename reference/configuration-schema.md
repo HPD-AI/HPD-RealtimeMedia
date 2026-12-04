@@ -1,12 +1,13 @@
 # Configuration Schema
 
-Every configuration key `AddSip`, `AddTwilio`, and `AddWebRtc` read, generated from the settings classes in `HPD.RealtimeMedia.Hosting` and `HPD.RealtimeMedia.AspNetCore`.
+Every configuration key `AddSip`, `AddTwilio`, `AddWebRtc`, and `AddLiveKit` read, generated from the settings classes in `HPD.RealtimeMedia.Hosting` and `HPD.RealtimeMedia.AspNetCore`.
 
 | Section | Read by | Settings class | Built into |
 | --- | --- | --- | --- |
 | `Sip` | `AddSip(section)` | `SipSettings` | `SipEndpointOptions` |
 | `Twilio` | `AddTwilio(section)` | `TwilioSettings` | `TwilioCarrierOptions` and the carrier endpoint's settings |
 | `WebRtc` | `AddWebRtc(section)` | `WebRtcSettings` | `WebRtcRouteOptions` |
+| `LiveKit` | `AddLiveKit(section)` | `LiveKitSettings` | `LiveKitOptions` |
 
 The section names are yours; the tables use the names of the samples. Every scalar is text, written as [Configuration](/guides/configuration#write-values) describes: durations as `hh:mm:ss`, booleans as `true` or `false`, enumerations by name in any case. A key that is not set takes the default in its row, or the option record's default when the row names none. An error names the full key, such as `Sip:Trunks:0:Name`. Keys marked "A secret" never appear in messages or logs.
 
@@ -218,6 +219,7 @@ Present turns real-time playout on.
 | `OpenApi` | text | Whether the signaling operations are published in the OpenAPI document. Default false. |
 | `GatheringTimeout` | text | How long candidate gathering may take before an answer is sent. Default 00:00:05. |
 | `IcePolicy` | text | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly` (only relay candidates, so the host address is never sent). |
+| `IceTcp` | text | Whether ICE also runs over TCP to peers that listen for it (RFC 6544, active side): `Enabled` or `Disabled`. Default `Disabled`; browsers offer nothing to connect to. See [ICE-TCP](/guides/ice-tcp). |
 | `IceServers` | list | The STUN and TURN servers. |
 
 ### WebRtc:IceServers:n
@@ -228,9 +230,72 @@ Present turns real-time playout on.
 | `UserName` | text | The TURN user name. |
 | `Credential` | text | The TURN credential. A secret. |
 
+## LiveKit
+
+`LiveKit` is validated when the app starts, like `Sip` and `Twilio`: a wrong value fails the start with an `OptionsValidationException` whose message starts with the key, such as `LiveKit:Url: 'livekit.example.com' is not a wss, ws, https or http URL.` A route that needs the API key names it: `LiveKit:ApiKey: rooms joined at start need the API key and secret to mint their tokens.` The options configuration does not hold, such as a participant predicate, are set in the `configure` callback. [LiveKit Rooms And Calls](/reference/livekit#livekitoptions) lists every option.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `Url` | text | The LiveKit server: `wss`, `ws`, `https`, or `http`, such as `wss://livekit.example.com`. Required. |
+| `ApiKey` | text | The API key that signs access tokens and server API requests. Required with `Rooms` or `Sip:TrunkId`. Set it with `ApiSecret` or not at all. |
+| `ApiSecret` | text | The API secret. A secret: set it as `LiveKit__ApiSecret`. |
+| `RouteName` | text | The calls' route, in logs, metrics, and health checks, and the dialer's route. Default `livekit`. Two `AddLiveKit` need two names. |
+| `Identity` | text | A fixed participant identity; unset for `IdentityPrefix` and eight random hex digits per membership. |
+| `IdentityPrefix` | text | The prefix of generated identities. Default `hpd-agent`. |
+| `Name` | text | This side's display name in rooms. |
+| `Kind` | text | The participant kind of this side: `Agent` or `Standard`. Default `Agent`. |
+| `Rooms` | list | The rooms joined when the app starts, each kept joined. A name listed twice is refused. |
+| `Participants` | section | Which participants become calls. |
+| `TrackVisibility` | text | Who may subscribe to the calls' tracks: `Private` (each call's participant and egress participants) or `Room` (everyone). Default `Private`. |
+| `LeaveWhenEmpty` | text | Whether a configured room is left when its last call ends. Default false. |
+| `ReconnectTimeout` | text | How long a room may take to recover a lost session before its calls fail with `connection_lost`, and how long a configured room may stay unjoined before its health check is Unhealthy. Default 00:01:00. |
+| `TokenTimeToLive` | text | The lifetime of minted tokens. Default 06:00:00. |
+| `Data` | text | Whether rooms carry LiveKit data channels: data messages, chat, transcriptions, and DTMF with phone participants. Default true; false leaves phone calls without DTMF. |
+| `Audio` | section | The calls' Opus encoding. |
+| `Network` | section | The peer connections the rooms run on. |
+| `Sip` | section | Phone calls through LiveKit SIP: dialing and hanging up phone participants. |
+
+### LiveKit:Participants
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `Kinds` | list | The participant kinds that become calls: `Standard`, `Sip`, `Agent`, `Egress`, `Ingress`, `Connector`, `Bridge`. Default `Standard` and `Sip`. `Unknown` and a kind listed twice are refused. |
+
+### LiveKit:Audio
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `Dtx` | text | Whether subscribers may use Opus DTX on the calls' tracks. Default true. |
+| `Bitrate` | text | The Opus encoder bitrate in bits per second, 6000 to 510000. Default 32000. |
+
+### LiveKit:Network
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `ForceRelay` | text | Whether only relay (TURN) candidates are used. Default false; the server can also ask for it. |
+| `IceServers` | list | STUN and TURN servers used after the ones the LiveKit server sends, each with `Url`, `UserName`, and `Credential` (a secret), written as in [WebRtc:IceServers:n](#webrtc-iceservers-n). |
+| `Ports` | text | The UDP port range of the rooms' peer connections, such as `50000-50100`. |
+| `BindAddress` | text | The local address the peer connections bind. Default `0.0.0.0`. |
+| `AdvertisedAddress` | text | The public address host candidates advertise. |
+| `GatheringTimeout` | text | How long gathering candidates from STUN and TURN servers may take. Default 00:00:05. |
+| `IceTcp` | text | Whether the peer connections also run ICE over TCP to the server's `tcp passive` candidates, for networks that block outgoing UDP: `Enabled` or `Disabled`. Default `Enabled`. |
+
+### LiveKit:Sip
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `TrunkId` | text | The LiveKit SIP outbound trunk calls are placed through (`ST_...`). Without it the route does not dial. Needs `ApiKey` and `ApiSecret`. |
+| `From` | text | The caller number. Default the trunk's number. |
+| `RingingTimeout` | text | How long a call or a transfer target may ring. Default 00:01:00, at most 00:10:00. |
+| `DialRoomPrefix` | text | The prefix of the room each dialed call gets, `{prefix}-{call id}`. Default `hpd-call`. |
+| `RemoveOnHangUp` | text | Whether a phone participant is removed from the room, hanging up its leg, when its call ends on this side. Default true; needs `ApiKey` and `ApiSecret`. |
+
+`From`, `RingingTimeout`, or `DialRoomPrefix` without `TrunkId` are refused, naming the key.
+
 ## Related
 
 - [Configuration](/guides/configuration): a walkthrough of the sections, secrets, and validation.
 - [Hosting Extensions](/reference/hosting-extensions): the methods that read these sections.
 - [SIP Trunks](/reference/sip-trunks): the trunk options the `Trunks` keys build, and the presets.
 - [SipEndpoint](/reference/sip-endpoint): the endpoint options the `Sip` keys build.
+- [LiveKit Rooms And Calls](/reference/livekit): the options the `LiveKit` keys build.

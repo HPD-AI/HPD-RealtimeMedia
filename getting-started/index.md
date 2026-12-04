@@ -12,6 +12,8 @@ The stack covers what a browser call needs: SDP offer and answer, ICE with STUN 
 
 It also answers and places phone calls through a carrier such as Twilio, which carries the call's audio to your server over a WebSocket, and it connects any two calls with `AudioBridge`.
 
+It joins LiveKit rooms as a participant too, so a voice agent can talk to everyone in a room, one call per person.
+
 Your code sees one object per call, an `AudioCall`, passed to the handler you give an `AudioCallHost`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`. Browser calls and phone calls reach the same handler.
 
 ## What You Need
@@ -42,7 +44,8 @@ The server packages are all you need to answer a call. The browser client is opt
 2. [Call From The Browser](/getting-started/call-from-the-browser): the same call from the browser client, with call states, the microphone, playback, and hanging up.
 3. [Work With Audio](/getting-started/work-with-audio): the PCM frames your code reads and writes, their format and timing, and sending your own audio.
 4. [Answer A Phone Call](/getting-started/answer-a-phone-call): a server of about 30 lines that answers calls to a Twilio number, echoes the caller, and reads the keys they press.
-5. [Troubleshooting](/getting-started/troubleshooting): what to check when the browser asks for the microphone and nothing else happens, the call never connects, it connects and stays silent, or a phone webhook gets 403.
+5. [Join A LiveKit Room](/getting-started/join-a-livekit-room): a worker service that joins a LiveKit room as an agent and echoes each person who joins.
+6. [Troubleshooting](/getting-started/troubleshooting): what to check when the browser asks for the microphone and nothing else happens, the call never connects, it connects and stays silent, or a phone webhook gets 403.
 
 ## Next
 

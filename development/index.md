@@ -39,6 +39,10 @@ The test projects that matter most when you change the call or its signaling:
 | `HPD.Audio.Calls.Tests` | `AudioCallHost`: admission, state broadcast, ending, and handler failures |
 | `HPD.Audio.Rtp.Tests.Pipeline` | `RtpKeying.ProtectedByPath` on stream paths, `RtpAudioMediaMap`, and `RtpAudioInboundPump` |
 | `HPD.Media.Dtls.BouncyCastle.Tests` | The DTLS-SRTP handshake, `RtpAudioSession`, `WebRtcPeerConnection` (negotiation, routing, restarts), and the `WebRtcAudioCall` end-to-end tests |
+| `HPD.Media.Sctp.Tests` | SCTP and data channels: chunk codecs, the association's states, a loss, reorder, and duplicate simulator, fuzzing of the chunk parser, and telemetry |
+| `HPD.Media.LiveKit.Tests` | The LiveKit protobuf codec and its generator against the golden vectors, access tokens, the signal client, the room connection and its recovery against a scripted signal server, and `LiveKitServerClient` |
+| `HPD.Audio.LiveKit.Tests` | `LiveKitRooms`, `LiveKitAudioCall`, and `LiveKitDialer`: which participants become calls, how calls end, recovery, SIP participants, dialing, and the options |
+| `HPD.Media.LiveKit.Interop.Tests` | The room client, calls, ICE-TCP, recovery, the server API, and LiveKit SIP against a real LiveKit server in Docker; see [LiveKit Interop Tests](#livekit-interop-tests) |
 | `HPD.RealtimeMedia.AspNetCore.Tests` | The HTTP mapping and the committed contract |
 | `HPD.RealtimeMedia.Sdk.Tests` | The contract reader, client drift, and server-side conformance |
 | `HPD.Audio.Codecs.Opus.Tests` | Opus encoding and decoding through libopus |
@@ -82,6 +86,16 @@ Five tests need a real TURN server: two relayed audio tests in `HPD.Media.Dtls.B
 ### libopus Tests
 
 The Opus tests and the Opus call tests load the libopus that `HPD-Audio.Codecs.Opus.Native` copies into each test's output from its staged build. Set `HPD_LIBOPUS_PATH` to test another library file instead. With neither, they look in common system locations, and skip with a message if nothing is found. A fresh clone has nothing staged until you [build libopus](#build-libopus).
+
+### LiveKit Interop Tests
+
+`HPD.Media.LiveKit.Interop.Tests` runs against `livekit/livekit-server:v1.13.11 --dev` in Docker. It needs Docker running; it uses `~/.docker/bin/docker` when that file exists (Docker Desktop on macOS), else `docker` on the `PATH`. Without Docker every test is skipped with the reason. A missing image is pulled on first use.
+
+```bash
+dotnet test dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.LiveKit.Interop.Tests -f net11.0
+```
+
+The tests run one at a time. Each server runs in its own container, with the signal port and an RTC UDP range published on `127.0.0.1` and `node_ip: 127.0.0.1`, since Docker Desktop on macOS has no host networking. The main server has its built-in TURN on; the ICE-TCP test starts a second server whose UDP ports are not published and whose TURN is off, so only `rtc.tcp_port` carries media. The SIP tests start `redis:7`, a server configured with it, `livekit/sip:v1.26.0`, and Asterisk 22 (`andrius/asterisk:22.11.0_debian-trixie`) as the phone network. Each container's log is written next to the test assembly. [Compatibility](/reference/compatibility#livekit) lists what the runs verified.
 
 ## The Browser Harness
 
@@ -156,10 +170,10 @@ Builds and tests use whatever is staged: projects that reference the package get
 
 ## The Native AOT Smoke App
 
-`HPD.Media.AotSmoke.App` is a console app that exercises the trim-sensitive code paths without xUnit or reflection: the signaling JSON, SDP parsing and negotiation, STUN and TURN messages, RTP and RTCP, SRTP, the DTLS-SRTP handshake, libopus, the RTP audio pumps, and a full `WebRtcAudioCall` over loopback with the endpoint JSON. Publish it with Native AOT. This command, for zsh on macOS arm64, filters warning lines from the output and keeps `dotnet publish`'s exit code:
+`HPD.Media.AotSmoke.App` is a console app that exercises the trim-sensitive code paths without xUnit or reflection: the signaling JSON, SDP parsing and negotiation, STUN and TURN messages, RTP and RTCP, SRTP, the DTLS-SRTP handshake, libopus, the RTP audio pumps, and a full `WebRtcAudioCall` over loopback with the endpoint JSON. Publish it with Native AOT. This command, for zsh on macOS arm64, prints every warning, IL trim and AOT warnings included, and keeps `dotnet publish`'s exit code. It hides only the linker's notice about the clang module cache (lines with `clang/ModuleCache` or `built with -gmodules`), which comes from the macOS SDK. A clean publish prints no `warning IL` line:
 
 ```bash
-dotnet publish './dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.AotSmoke.App/HPD.Media.AotSmoke.App.csproj' --framework net10.0 -c Release -r osx-arm64 /p:PublishAot=true --nologo -m:1 2>&1 | awk 'tolower($0) !~ /warning/ { print }'; exit ${pipestatus[1]}
+dotnet publish './dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.AotSmoke.App/HPD.Media.AotSmoke.App.csproj' --framework net10.0 -c Release -r osx-arm64 /p:PublishAot=true --nologo -m:1 2>&1 | grep -v -e 'clang/ModuleCache' -e 'built with -gmodules'; exit ${pipestatus[1]}
 ```
 
 Then run the binary:

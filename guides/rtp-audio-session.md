@@ -196,7 +196,7 @@ public static class SessionAudio
 | --- | --- |
 | `InboundAudio` | Decoded 16-bit PCM frames. Null when the map does not receive, or when `InboundAudioSink` is set. |
 | `OutboundAudio` | The `IClearableAudioSink` for frames to send. Null when the map does not send, or the codec factory has no encoder for the sending payload type. |
-| `ReceivedRtpPackets`, `DroppedRtpPackets` | RTP packets accepted on arrival (audio, telephone events, and comfort noise), and dropped for protection, format, unknown payload types, another stream from an address latching does not take, or backpressure, plus, with a jitter buffer, duplicates and packets that arrived after their playout time. |
+| `ReceivedRtpPackets`, `DroppedRtpPackets` | RTP packets accepted on arrival (audio, telephone events, and comfort noise), and dropped for protection, format, unknown payload types, another stream from an address latching does not take, or backpressure, plus, with a jitter buffer, duplicates, packets that arrived after their playout time, and stray packets outside the sequence window that no packet continued. |
 | `UnknownPayloadPackets` | Authenticated packets of a payload type the map does not receive, such as RED or stray video; dropped without restarting the stream. |
 | `RemoteRtpEndPoint`, `RemoteRtcpEndPoint` | Where RTP and the separate RTCP path send now; null while sending is suspended, or without a separate RTCP path. |
 | `RemoteSwitches`, `PacketsFromUnexpectedSource` | With latching: how many times the destination changed, and packets from an address other than the current remote. |

@@ -22,6 +22,7 @@ Every `AudioCallFailure` value, with its wire name, the HTTP status a problem bo
 | `Unreachable` | `unreachable` | 502 | The call could not be delivered: DNS, transport, a timeout without a response, a 5xx, or a redirect that could not be followed (Q.850 cause 27, 34, 38, 41, 42, 47, or 102). |
 | `AuthenticationFailed` | `authentication_failed` | 401 | The peer refused this side's credentials, or asked for credentials it does not have (SIP 401 or 407 after the retry). |
 | `NotAcceptable` | `not_acceptable` | 400 | The two sides share no media they both accept, including the media encryption (SIP 488, 606, 415, or 406, or a description this side cannot use). |
+| `ConnectionLost` | `connection_lost` | 400 | The connection to the service that carries the call was lost and could not be recovered, such as a LiveKit room membership that ended. The far end may still be there. |
 
 The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProblem.StatusCodeFor`: `unknown_call` and `not_found` are 404, `busy`, `invalid_state`, and `remote_busy` are 409, `ice_failed` and `dtls_failed` are 500, `no_answer` is 408, `declined` is 403, `unreachable` is 502, `authentication_failed` is 401, and every other reason is 400.
 
@@ -32,7 +33,7 @@ The enum lives in `HPD.Audio.Calls`. The HTTP status comes from `AudioCallProble
 A reason reaches you in one of three ways:
 
 - **An exception.** A `WebRtcAudioCall`, `WebRtcAudioCallEndpoint`, `AudioCallHost`, or dialer method throws `AudioCallException`, whose `Reason` property holds the value.
-- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way on a running call, and the seven outcome reasons from `remote_busy` to `not_acceptable` on a placed call that does not connect (SIP, or through a carrier), or a SIP call whose media can no longer be negotiated. A call that fails before it connects never runs the host's handler under the default `AudioCallHandlerStart.Connected`; it reaches `AudioCallHostOptions.CallEnded`, the logs, and the metrics.
+- **A failed call.** A call that fails after it started connecting sets `call.Failure`, moves `call.State` to `Failed`, and makes `WaitForConnectedAsync` throw an `AudioCallException` with the same reason. `End` becomes `AudioCallEnd.Failed`. `ice_failed`, `dtls_failed`, and `media_timeout` arrive this way on a running call, and the seven outcome reasons from `remote_busy` to `not_acceptable` on a placed call that does not connect (SIP, or through a carrier), or a SIP call whose media can no longer be negotiated; `connection_lost` on a LiveKit call whose room membership ended. A call that fails before it connects never runs the host's handler under the default `AudioCallHandlerStart.Connected`; it reaches `AudioCallHostOptions.CallEnded`, the logs, and the metrics.
 - **An HTTP refusal.** The WebRTC routes `MapAudioCalls` maps turn an exception from `HandleOfferAsync`, `HandleCandidatesAsync`, or `HandleHangUpAsync` into an `application/problem+json` response, described in [The Problem Body](#the-problem-body).
 
 | Wire name | HTTP refusal from the WebRTC routes | On a running call (`call.Failure`) |
@@ -55,8 +56,9 @@ A reason reaches you in one of three ways:
 | `unreachable` | Never | Yes, on a call placed through SIP or a carrier |
 | `authentication_failed` | Never | Yes, on an outgoing SIP call |
 | `not_acceptable` | Never | Yes, on an outgoing SIP call, or a SIP call whose renegotiation removes or cannot carry its audio |
+| `connection_lost` | Never | Yes, on a LiveKit call |
 
-`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all eighteen the same way. The seven outcome reasons are never HTTP refusals from the WebRTC routes; the contract lists them so every client knows every reason.
+`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all nineteen the same way. The seven outcome reasons and `connection_lost` are never HTTP refusals from the WebRTC routes; the contract lists them so every client knows every reason.
 
 ## offer_rejected
 
@@ -259,6 +261,20 @@ The two sides share no media they both accept.
 
 **Fix.** Offer a codec the far end supports (PCMU and PCMA work with every trunk), and make the media encryption policy match the far end's.
 
+## connection_lost
+
+The connection to the service that carries the call was lost and could not be recovered. The far end may still be there; the call cannot continue on this side.
+
+**Where it surfaces.** On a LiveKit call, as `call.Failure`. Never an HTTP refusal.
+
+**Causes.**
+
+- The room membership ended without this side leaving it and without the room being deleted or closed: another client joined with the same identity (`DUPLICATE_IDENTITY`), the server disconnected this side for another reason, or a lost session was not recovered within `ReconnectTimeout` (one minute by default). Every call of the room fails this way.
+- A call's track could not be published because the server did not answer in time (`PublishTimeout`).
+- A call placed through LiveKit SIP could not be bound to its room because the room was left while the call was placed.
+
+**Fix.** Give each instance of the application its own identity (leave `Identity` unset, so each membership gets a generated one), check that the LiveKit server stays reachable, and raise `ReconnectTimeout` when network outages last longer. [LiveKit Rooms](/guides/livekit-rooms#reconnection) describes recovery.
+
 ## Handle Failures On The Server
 
 Under the default `AudioCallHandlerStart.Connected`, the host's handler runs only for calls that connect. A call that fails before it connects, such as with `ice_failed` or `no_answer`, reaches `AudioCallHostOptions.CallEnded` instead, with `End` and `Failure` set. A call that fails later ends its inbound audio, so the read loop finishes, `End` is `AudioCallEnd.Failed`, and `Failure` holds the reason:
@@ -332,7 +348,7 @@ Outside ASP.NET Core, `AudioCallProblem.From(exception)` builds the same body fr
 | `problem` | `unknown` | The parsed problem body, or the raw response text. |
 | `message` | `string` | The problem's `detail`, else its `title`, else a sentence naming the HTTP status. |
 
-When the response is a problem body whose `reason` is one of the eighteen wire names, `reason` is that name. Four reasons come from the client itself:
+When the response is a problem body whose `reason` is one of the nineteen wire names, `reason` is that name. Four reasons come from the client itself:
 
 | Reason | When |
 | --- | --- |

@@ -439,10 +439,11 @@ export type AudioCallFailure =
   | 'not_found'
   | 'unreachable'
   | 'authentication_failed'
-  | 'not_acceptable';
+  | 'not_acceptable'
+  | 'connection_lost';
 ```
 
-Why a call operation failed. Each value is described in [Failure Reasons](/reference/failure-reasons).
+Why a call operation failed: the nineteen reasons of contract version `2.3.0`. `connection_lost` is a server-side outcome of calls that run through a media service, such as LiveKit rooms; the WebRTC routes never refuse a request with it. Each value is described in [Failure Reasons](/reference/failure-reasons).
 
 ## AudioCallFailureValues
 
@@ -466,6 +467,7 @@ export const AudioCallFailureValues = [
   'unreachable',
   'authentication_failed',
   'not_acceptable',
+  'connection_lost',
 ] as const;
 ```
 

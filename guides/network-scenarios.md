@@ -1,6 +1,6 @@
 # Network Scenarios
 
-This guide tells you what network setup each deployment needs for a browser call to connect, on the server and in the browser. It is for anyone moving a call off a single development machine.
+This guide tells you what network setup each deployment needs for a browser call to connect, on the server and in the browser, and what a server that joins LiveKit rooms needs. It is for anyone moving a call off a single development machine.
 
 ## When To Use This
 
@@ -16,6 +16,7 @@ Read this before you deploy, or when a call that works on your machine fails els
 | Strict or symmetric NAT, UDP blocked | TURN in `IceServers`, optionally `IcePolicy = IceGatheringPolicy.RelayOnly`; `turn:host?transport=tcp` or `turns:` where the server's UDP is blocked | TURN; over TCP or TLS where UDP is blocked |
 | Server in a container | `Ports` published with `AdvertisedAddress`, `AdvertisedAddress` on the host network, or TURN | None, or STUN with TURN |
 | Caller on a mobile or VPN network | What the server's own network needs | STUN; TURN if the network blocks UDP |
+| Server joining LiveKit rooms | Outbound access to the LiveKit server; see [LiveKit Rooms](#livekit-rooms) | Not applicable |
 
 ::: info What each `IceServers` entry gives the server
 `WebRtcAudioCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` or `turns:` entry adds a relay candidate, at most one per transport to the TURN server: UDP, TCP, or TLS. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
@@ -176,6 +177,18 @@ The server's settings follow from its own network, from the sections above. When
 
 Give the browser a STUN server so it signals a usable address, and a TURN server if the VPN or network blocks UDP. A caller who changes networks mid-call drops the path; the client's reconnect policy restarts ICE on the same call. ICE restart through a relay over TCP is verified in the tests, not in Chrome.
 
+## LiveKit Rooms
+
+A server that joins LiveKit rooms is a client of the LiveKit server: it opens every connection itself, and nothing has to reach it from outside. The LiveKit server sends its own ICE servers with each join; `LiveKitAudioCallOptions` (`IceServers`, `IcePolicy`, `IceTcp`, `Ports`, `BindAddress`, `AdvertisedAddress`) adds to them and configures the one peer connection each room runs on. Paths are tried in this order of preference:
+
+| Path | Needs | When it is used |
+| --- | --- | --- |
+| UDP to the server's RTC ports | Outbound UDP | Wherever UDP works |
+| ICE-TCP to the server's `rtc.tcp_port` | Outbound TCP to that port | Outbound UDP is blocked; on for every room the LiveKit route joins unless `LiveKit:Network:IceTcp` is `Disabled`. See [ICE-TCP](/guides/ice-tcp). |
+| The server's TURN | TURN enabled in the LiveKit server's configuration | The server asks for relaying (`force_relay`), or `IcePolicy = IceGatheringPolicy.RelayOnly` (setting `LiveKit:Network:ForceRelay`) |
+
+Relay-only excludes ICE-TCP. [Firewalls And Ports](/guides/firewalls-and-ports#livekit-rooms) lists the traffic, and [LiveKit Rooms](/guides/livekit-rooms) the route.
+
 ## Which Ports Does A Call Use
 
 Each call binds one UDP socket to `BindAddress`. By default the operating system picks an ephemeral port per call. With `Ports = new UdpPortRange(first, last)`, the call binds the first free port in that range instead, and a call that finds every port in use fails at creation with `IceFailed`, naming the range. ICE checks, STUN requests, DTLS, RTP, RTCP, and TURN traffic over UDP all use that one socket. A relay over TCP or TLS has its own outbound TCP connection. Open inbound UDP on your OS's ephemeral range or on `Ports`, or use TURN. See [Firewalls And Ports](/guides/firewalls-and-ports).
@@ -209,11 +222,11 @@ With `RelayOnly` and no TURN server that allocates, the call gathers no candidat
 
 ### UDP Blocked Entirely On The Server
 
-A server with no outbound UDP connects only through a relay it reaches over TCP or TLS. Add `turn:host?transport=tcp` or `turns:host:443` to `IceServers`; the TURN server still needs UDP to the browser's candidates or its relay. See [Firewalls And Ports](/guides/firewalls-and-ports#outbound-udp-blocked).
+A server with no outbound UDP connects only through a relay it reaches over TCP or TLS. Add `turn:host?transport=tcp` or `turns:host:443` to `IceServers`; the TURN server still needs UDP to the browser's candidates or its relay. See [Firewalls And Ports](/guides/firewalls-and-ports#outbound-udp-blocked). A server that joins LiveKit rooms also connects over ICE-TCP to the LiveKit server's `rtc.tcp_port`, with no TURN server; see [ICE-TCP](/guides/ice-tcp).
 
 ## Next
 
 - [TURN And Relay](/guides/turn-and-relay): run a TURN server and set up relay-only calls.
 - [Firewalls And Ports](/guides/firewalls-and-ports): the UDP traffic a call sends and what to open.
 - [Connecting](/concepts/connecting): how ICE, candidates, STUN, and TURN fit together.
-- [Containers](/guides/containers): Docker and Kubernetes networking for calls.
+- [ICE-TCP](/guides/ice-tcp): media over TCP where UDP is blocked.

@@ -165,7 +165,7 @@ Adds a trickled remote candidate: the `candidate:` line from the peer, as `RTCIc
 | `ArgumentNullException` | `candidate` is null. |
 | `ObjectDisposedException` | The call has ended or is ending. |
 
-A candidate the call cannot use is ignored, not thrown: one whose transport is not UDP (such as ICE-TCP's `tcp` candidates, RFC 6544), one that does not parse, or an mDNS `.local` name, which the call does not resolve (RFC 8839 section 5.1). The call's peer connection logs it at Debug (event 5735), and the other candidates apply.
+A candidate the call cannot use is ignored, not thrown: one whose transport is neither UDP nor TCP, an ICE-TCP `tcp` candidate (RFC 6544) while `IceTcp` is `Disabled` (the default), a `tcp active` or `tcp so` candidate in any case, one that does not parse, or an mDNS `.local` name, which the call does not resolve (RFC 8839 section 5.1). The call's peer connection logs it at Debug (event 5735), and the other candidates apply.
 
 ### LocalDescription
 
@@ -209,6 +209,7 @@ public sealed record WebRtcAudioCallOptions : RtpAudioCallOptions
     public required Func<DtlsRole, ISecureHandshake> Dtls { get; init; }
     public ReadOnlyMemory<IceServerOptions> IceServers { get; init; }
     public IceGatheringPolicy IcePolicy { get; init; } = IceGatheringPolicy.All;
+    public IceTcpPolicy IceTcp { get; init; } = IceTcpPolicy.Disabled;
     public X509Certificate2? Certificate { get; init; }
     public IReadOnlyList<SrtpProtectionProfile> SrtpProfiles { get; init; } =
         [SrtpProtectionProfile.AeadAes128Gcm, SrtpProtectionProfile.Aes128CmHmacSha1_80];
@@ -224,6 +225,7 @@ The WebRTC level of the options, on top of [`RtpAudioCallOptions`](#rtpaudiocall
 | `Dtls` | `Func<DtlsRole, ISecureHandshake>` | required | Creates the DTLS-SRTP handshake for a call in the role the SDP gives it. `BouncyCastleDtlsSrtpHandshake.ForCalls()` is the implementation the defaults use. |
 | `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry is asked from the call's own socket and gives a server-reflexive candidate when its mapped address differs from the host candidate's; `turn:` and `turns:` entries give relay candidates, the first that allocates over each transport to the server (UDP, TCP, TLS), ranked in that order. URLs follow RFC 7064 and RFC 7065; see [URL Forms](/guides/turn-and-relay#url-forms). |
 | `IcePolicy` | `IceGatheringPolicy` | `All` | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates. `RelayOnly` gathers and pairs only relay candidates: the host candidate is hidden and direct checks are never answered. |
+| `IceTcp` | `IceTcpPolicy` | `Disabled` | Whether ICE also runs over TCP to the peer's `tcp passive` candidates (RFC 6544, active side). Browsers offer no passive TCP candidate, so it matters only for a peer that listens for ICE over TCP; `RelayOnly` excludes it. Setting `WebRtc:IceTcp`. See [ICE-TCP](/guides/ice-tcp). |
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a fresh self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |

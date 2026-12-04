@@ -6,6 +6,7 @@ Every extension method and type `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMed
 | --- | --- | --- | --- |
 | `AddAudioCalls` (three overloads) | `IServiceCollection` | Hosting | `Microsoft.Extensions.DependencyInjection` |
 | `AddSip` (two overloads) | `IAudioCallsBuilder` | Hosting | `Microsoft.Extensions.DependencyInjection` |
+| `AddLiveKit` (two overloads) | `IAudioCallsBuilder` | Hosting | `Microsoft.Extensions.DependencyInjection` |
 | `AddFrontEnd` | `IAudioCallsBuilder` | Hosting | `Microsoft.Extensions.DependencyInjection` |
 | `AddAudioCalls(params string[] tags)` | `IHealthChecksBuilder` | Hosting | `Microsoft.Extensions.DependencyInjection` |
 | `AddWebRtc` (two overloads) | `IAudioCallsBuilder` | AspNetCore | `Microsoft.Extensions.DependencyInjection` |
@@ -13,7 +14,7 @@ Every extension method and type `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMed
 | `AddCarriers` | `IAudioCallsBuilder` | AspNetCore | `Microsoft.Extensions.DependencyInjection` |
 | `MapAudioCalls` | `IEndpointRouteBuilder` | AspNetCore | `Microsoft.AspNetCore.Builder` |
 
-The types they use are in `HPD.RealtimeMedia.Hosting` (`IAudioCallsBuilder`, `IAudioCallFrontEnd`, `SipSettings`) and `HPD.RealtimeMedia.AspNetCore` (`WebRtcRouteOptions`, `AudioCallRoutes`, `TwilioSettings`, `WebRtcSettings`). Every `configure` callback receives an immutable options record and returns the one to use, usually `options => options with { ... }`; one that returns null throws `InvalidOperationException`.
+The types they use are in `HPD.RealtimeMedia.Hosting` (`IAudioCallsBuilder`, `IAudioCallFrontEnd`, `SipSettings`, `LiveKitSettings`) and `HPD.RealtimeMedia.AspNetCore` (`WebRtcRouteOptions`, `AudioCallRoutes`, `TwilioSettings`, `WebRtcSettings`). Every `configure` callback receives an immutable options record and returns the one to use, usually `options => options with { ... }`; one that returns null throws `InvalidOperationException`.
 
 ## AddAudioCalls
 
@@ -43,6 +44,25 @@ IAudioCallsBuilder AddSip(this IAudioCallsBuilder builder, Func<IServiceProvider
 Adds a `SipEndpoint`. The first overload binds `section` to `SipSettings` ([Configuration Schema](/reference/configuration-schema#sip)), validates it when the app starts with errors that start with the key, and then applies `configure`. The second takes the options from a factory that runs once, before the routes start. Logger and meter factories come from the app unless the options set them.
 
 Call it once per endpoint; each needs a distinct `Name`, and two with one name fail the start. Each endpoint is registered as `SipEndpoint`, resolvable with `GetServices<SipEndpoint>()` or `GetRequiredKeyedService<SipEndpoint>(name)`. Its route in logs is `sip:{Name}`. A trunk's `OptionsPing` starts a pinger with the endpoint and reports it in the health check.
+
+## AddLiveKit
+
+```csharp
+IAudioCallsBuilder AddLiveKit(this IAudioCallsBuilder builder, IConfigurationSection section, Func<LiveKitOptions, LiveKitOptions>? configure = null);
+IAudioCallsBuilder AddLiveKit(this IAudioCallsBuilder builder, Func<IServiceProvider, LiveKitOptions> options);
+```
+
+Adds a LiveKit route. The first overload binds `section` to `LiveKitSettings` ([Configuration Schema](/reference/configuration-schema#livekit)) on top of `RealtimeMediaDefaults.LiveKit`, validates it when the app starts with errors that start with the key, and then applies `configure`, for what configuration does not hold, such as a participant predicate. The second takes the options from a factory that runs once, before the routes start. Logger and meter factories and the `TimeProvider` come from the app unless the options set them.
+
+The route joins its configured rooms when the app starts; a room that fails is joined again in the background and the app starts anyway. When the app stops, every room is left and its calls end with `HostStopped`. It registers, as singletons:
+
+| Service | When |
+| --- | --- |
+| `LiveKitRooms` and `ILiveKitRooms` | Always; also keyed by route name, `GetRequiredKeyedService<ILiveKitRooms>(routeName)`. |
+| `LiveKitServerClient` | With `ApiKey` and `ApiSecret`; also keyed by route name. Its requests go through `IHttpClientFactory`'s named client `HPD.RealtimeMedia.LiveKit`. Resolving it for a route without credentials throws `InvalidOperationException`. |
+| A dialer on the route's name | With `Sip:TrunkId`; the app's `IAudioCallDialer` routes `Route = "livekit"` to it. |
+
+Call it once per LiveKit deployment, each with a distinct `RouteName`; two routes with one name fail the start. See [LiveKit Rooms](/guides/livekit-rooms).
 
 ## AddWebRtc
 
@@ -107,7 +127,7 @@ A carrier media request without the WebSocket middleware gets a 400 problem nami
 
 ## Health Checks
 
-`AddAudioCalls(params string[] tags)` on `IHealthChecksBuilder` registers `audio-calls-host` (`HostCheckName`) and `sip-{name}` (`SipCheckPrefix` plus the endpoint's name) for every SIP endpoint, each with `tags`. [Metrics And Events](/reference/metrics-and-events#health-checks) lists their states and data.
+`AddAudioCalls(params string[] tags)` on `IHealthChecksBuilder` registers `audio-calls-host` (`HostCheckName`), `sip-{name}` (`SipCheckPrefix` plus the endpoint's name) for every SIP endpoint, and `livekit` (`LiveKitCheck`) for every LiveKit route, or `livekit-{route}` for a route not named `livekit` (`LiveKitCheckName(routeName)`), each with `tags`. The LiveKit check is Healthy when every configured room is joined, Degraded while one is joining, recovering, or retrying, and Unhealthy before the rooms start, after they stop, when a room failed for `ReconnectTimeout` or longer, or when another client took its identity over. Rooms joined on demand do not affect it. [Metrics And Events](/reference/metrics-and-events#health-checks) lists their states and data.
 
 ## IAudioCallsBuilder And Front Ends
 
@@ -127,4 +147,5 @@ Every front end is created before any starts, then started in the order added an
 - [ASP.NET Core](/guides/aspnet-core) and [Generic Host](/guides/generic-host): these methods in an app.
 - [Configuration Schema](/reference/configuration-schema): every key the section overloads read.
 - [AudioCallHost](/reference/audio-call-host): the host options `configure` returns.
+- [LiveKit Rooms And Calls](/reference/livekit): the options `AddLiveKit` builds.
 - [IAudioCallDialer](/reference/audio-call-dialer): the dialer `AddAudioCalls` registers.

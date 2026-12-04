@@ -131,6 +131,7 @@ With relay-only:
 - The SDP carries only the relay candidate, written with `raddr 0.0.0.0 rport 0`, and no `typ host` candidate.
 - The call forms no direct candidate pairs, and anything that arrives directly is neither answered nor learned from. This holds even when no relay allocated: the call then has no pair at all.
 - The browser's candidates are still used: the relay reaches them on the call's behalf.
+- No ICE-TCP candidate is offered or paired, even with `IceTcp` on (event 5748). To reach a peer over TCP without a relay, see [ICE-TCP](/guides/ice-tcp).
 
 Relay-only limits only the local candidates. It hides the server's host address from the browser and from anyone who sees the signaling.
 

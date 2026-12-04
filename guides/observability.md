@@ -16,7 +16,10 @@ Every message has a stable event id and a category named after the type that wri
 | `HPD.Audio.Sip.SipEndpoint`, `HPD.Audio.Sip.SipAudioCall` | Endpoint start (with a configuration summary) and stop, startup warnings, trunk registration, refusals, transfers. |
 | `HPD.Media.Sip.*` | The SIP stack: transports, transactions, dialogs, sessions, registration, and at Trace every SIP message, redacted. |
 | `HPD.Audio.Carriers.CarrierCallEndpoint`, `HPD.Audio.Carriers.CarrierAudioCall`, `HPD.Audio.Carriers.Twilio.TwilioCarrier` | Carrier webhooks, refusals, startup warnings, dialing, and REST hang-ups. |
-| `HPD.Audio.WebRTC.*`, `HPD.Media.WebRTC.WebRtcPeerConnection`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.RtpAudioSession` | Offers, answers, renegotiations, transceivers, candidate gathering, TURN relays over TCP and TLS and relays that are removed, ICE and DTLS outcomes, ICE restarts, unknown SSRCs, and RTP session events. |
+| `HPD.Audio.WebRTC.*`, `HPD.Media.WebRTC.WebRtcPeerConnection`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.RtpAudioSession` | Offers, answers, renegotiations, transceivers, candidate gathering, TURN relays over TCP and TLS and relays that are removed, ICE-TCP connections, ICE and DTLS outcomes, ICE restarts, unknown SSRCs, and RTP session events. |
+| `HPD.Audio.LiveKit.LiveKitRoom` | LiveKit rooms joined, left, and retried, participants selected and refused, calls bound to participants, recovery, DTMF and data on calls, SIP leg removal, transfers, dialing, and startup warnings. |
+| `HPD.Media.LiveKit.LiveKitSignalClient`, `HPD.Media.LiveKit.LiveKitRoomConnection`, `HPD.Media.LiveKit.LiveKitServerClient` | The LiveKit signal connection and join failures, negotiation, tracks, permissions, data channels and their replay, participants, resume and rejoin, and server API calls. |
+| `HPD.Media.Sctp.SctpAssociation` | Data channel associations up and down, aborts, channels opened and closed, and summaries of retransmissions and drops. |
 | `HPD.RealtimeMedia.Hosting.AudioCalls`, `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` | Routes started and stopped; a missing `UseWebSockets`. |
 
 Information covers the call lifecycle, trunk registration, and routes starting and stopping. Warning covers misconfiguration and refused requests an operator acts on. Error covers handler, transport, and executor faults. Debug covers decisions, retries, and re-INVITEs. No message is written per media packet. Raise one area at a time:
@@ -33,9 +36,9 @@ Information covers the call lifecycle, trunk registration, and routes starting a
 }
 ```
 
-**Call scopes.** The host runs each handler inside a log scope with `CallId`, `Route`, and `Direction`, so your own log lines from the handler carry them too. A WebRTC call's own messages carry `CallId` and `Route`. Console logging shows scopes with `"Logging": { "Console": { "IncludeScopes": true } }`.
+**Call scopes.** The host runs each handler inside a log scope with `CallId`, `Route`, and `Direction`, so your own log lines from the handler carry them too. A WebRTC call's own messages carry `CallId` and `Route`; a LiveKit call's carry `CallId`, `Route`, and `Direction`, and a LiveKit room's carry `Room` and `RoomSid`. Console logging shows scopes with `"Logging": { "Console": { "IncludeScopes": true } }`.
 
-**Personal data.** Phone numbers, SIP URIs, and a browser caller's identity appear only at Debug and below. Set `LogCallerIdentity` to `true` (on the `Sip` or `Twilio` section, or the options) to name callers at Information. Passwords, digest responses, tokens, auth tokens, keys, and signatures are never written.
+**Personal data.** Phone numbers, SIP URIs, and a browser caller's identity appear only at Debug and below. Set `LogCallerIdentity` to `true` (on the `Sip` or `Twilio` section, or the options) to name callers at Information. Passwords, digest responses, tokens, auth tokens, keys, signatures, the LiveKit API secret, and data channel payloads are never written. LiveKit participant identities are written: they are not secrets.
 
 A SIP endpoint and a Twilio route starting look like this:
 
@@ -67,12 +70,24 @@ Every instrument lives on one meter, `HPD.RealtimeMedia` (`AudioCallDiagnostics.
 | `hpd.sip.authentication.refused` | Counter | INVITEs refused for their credentials. |
 | `hpd.carrier.webhooks.rejected` | Counter | Carrier webhooks and media sockets refused, by `reason`. |
 | `hpd.webrtc.unknown_ssrc.dropped` | Counter | RTP packets a peer connection dropped because nothing named their SSRC in time. |
+| `hpd.webrtc.ice_tcp.pairs` | Counter | ICE-TCP candidate pairs, by `outcome`. |
+| `hpd.livekit.rooms` | UpDownCounter | LiveKit room memberships, by `state`. |
+| `hpd.livekit.reconnects` | Counter | Attempts to recover a lost LiveKit session, by `kind` and `outcome`. |
+| `hpd.livekit.signal.rtt` | Histogram, `ms` | Round-trip time of the LiveKit signal connection. |
+| `hpd.livekit.server.requests` | Counter | LiveKit server API calls, by `method` and `outcome`. |
+| `hpd.livekit.server.duration` | Histogram, `ms` | LiveKit server API call duration, retries included, by `method`. |
+| `hpd.livekit.data.messages` | Counter | LiveKit data packets sent and received, by `direction` and `channel`. |
+| `hpd.livekit.data.dropped` | Counter | LiveKit data packets dropped, by `direction`, `channel`, and `reason`. |
+| `hpd.sctp.retransmissions` | Counter | SCTP DATA chunks retransmitted. |
+| `hpd.sctp.data.dropped` | Counter | Data channel messages dropped, by `reason`. |
 
-Tags hold only bounded values: route names (`webrtc`, `twilio`, `sip:` and a trunk name), directions, and the names of end and failure reasons. Call ids, numbers, and addresses never appear in tags. For a dashboard, chart `hpd.calls.active` by `route`, the rate of `hpd.calls.ended` by `failure`, the 95th percentile of `hpd.call.setup.duration`, and `hpd.sip.trunk.registered`.
+Tags hold only bounded values: route names (`webrtc`, `twilio`, `sip:` and a trunk name, `livekit`), directions, and the names of end and failure reasons. Call ids, numbers, and addresses never appear in tags. For a dashboard, chart `hpd.calls.active` by `route`, the rate of `hpd.calls.ended` by `failure`, the 95th percentile of `hpd.call.setup.duration`, and `hpd.sip.trunk.registered`. For LiveKit rooms, add `hpd.livekit.rooms` by `state` and the rate of `hpd.livekit.reconnects` by `outcome`.
 
 ## Traces
 
 The host starts one span per call, `call.setup`, on the activity source `HPD.RealtimeMedia` (`AudioCallDiagnostics.ActivitySourceName`). It runs from admission, or from the dial, until the call connects or fails, and carries `hpd.call.id`, `hpd.call.route`, `hpd.call.direction`, and `hpd.call.outcome`. A failed setup has an error status.
+
+LiveKit rooms add spans on the same source: `livekit.join` for each join, `livekit.resume` and `livekit.rejoin` for each recovery attempt, `livekit.server` for each server API call, and, linked to the call's `call.setup` span, `livekit.publish` for each call's track and `livekit.dial` for each call placed through LiveKit SIP. [Metrics And Events](/reference/metrics-and-events#livekit-spans) lists their tags.
 
 The rest of the call is not a span, because long spans suit few tracing backends. `AudioCall.SetupActivityContext` holds the span's context, so a handler can link its own spans to it, for example with `new ActivityLink(call.SetupActivityContext)`.
 
@@ -91,12 +106,15 @@ app.MapHealthChecks("/healthz/ready");
 app.Run();
 ```
 
-`AddAudioCalls` registers `audio-calls-host` and one `sip-{name}` per SIP endpoint, each with the tags you pass:
+`AddAudioCalls` registers `audio-calls-host`, one `sip-{name}` per SIP endpoint, and one `livekit` per LiveKit route (`livekit-{route}` for a route with another name), each with the tags you pass:
 
 | Check | Degraded | Unhealthy |
 | --- | --- | --- |
 | `audio-calls-host` | At 90% or more of `MaxCalls` | Once the host is stopped |
 | `sip-{name}` | A registration trunk is not registered, or a trunk with `OptionsPing` stops answering | Before the endpoint starts and after it stops |
+| `livekit` | A configured room is joining, recovering its session, or retrying its join | Before the rooms start and after they stop; a configured room failing for `ReconnectTimeout` or longer, or taken over by another client with the same identity |
+
+Rooms joined on demand do not affect the `livekit` check.
 
 Each check's data holds counts only, never addresses or numbers. On the generic host, resolve `HealthCheckService` and call `CheckHealthAsync`.
 
@@ -145,3 +163,4 @@ The OTLP exporter sends to the collector named by `OTEL_EXPORTER_OTLP_ENDPOINT`,
 - [Metrics And Events](/reference/metrics-and-events): every instrument, tag, event id, and health check.
 - [Deploy A Phone Service](/guides/deploy-a-phone-service): the startup warnings and their fixes.
 - [Debugging A Call](/guides/debugging-a-call): reading one call's state and statistics.
+- [LiveKit Rooms](/guides/livekit-rooms#reconnection): what the recovery logs and metrics describe.

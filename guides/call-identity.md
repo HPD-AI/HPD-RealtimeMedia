@@ -10,7 +10,7 @@ Every `AudioCall` has three identity members, set when the call is created and f
 | --- | --- | --- |
 | `From` | `AudioCallParty?` | The caller, whatever the direction: the remote party of an incoming call, this side's caller ID on a placed call. |
 | `To` | `AudioCallParty?` | The called party. |
-| `Route` | `string` | `webrtc`, `twilio`, `sip:` and a trunk name, or `sip` for a SIP call without a trunk. |
+| `Route` | `string` | `webrtc`, `twilio`, `sip:` and a trunk name, `sip` for a SIP call without a trunk, or a LiveKit route's name (`livekit` by default). |
 
 Read them without casting. Cast to `SipAudioCall` or `CarrierAudioCall` only for route-specific detail, in `Info`: Diversion and History-Info on SIP, custom parameters on a carrier.
 
@@ -35,8 +35,10 @@ Read them without casting. Cast to `SipAudioCall` or `CarrierAudioCall` only for
 | `twilio`, incoming | Twilio's `From`: `Number` when it is a phone number, else `Uri` with Twilio's text. | Twilio's `To`, the same way. |
 | `twilio`, placed | The caller ID. | The number dialed. |
 | `sip:<trunk>` or `sip` | `Number` from the caller's number, `Uri` from the From URI, `DisplayName` from the From display name. | `Number` from the called number, `Uri` from the Request-URI, `DisplayName` from the To display name. |
+| `livekit`, a participant in a room | The participant: `UserId` its identity, `DisplayName` its name, and for a SIP participant `Number` from its `sip.phoneNumber` attribute. | This side: `UserId` its identity, `Uri` `livekit:{room}`, and for a SIP participant `Number` from `sip.trunkPhoneNumber`. |
+| `livekit`, placed through LiveKit SIP | This side: `UserId` its identity, `Uri` `livekit:{room}`, `Number` the caller number the request or the route sets (null for the trunk's own number). | `UserId` the SIP participant's identity, `sip-{call id}`, and `Number` the number dialed. |
 
-On SIP, a national number becomes E.164 with the trunk's `DefaultCountryCode`; a number that cannot be made E.164 leaves `Number` null, and the URI still holds it. When the trunk sets `TrustIdentity` and the INVITE carries `P-Asserted-Identity`, the asserted identity wins over the From. When the caller asked for privacy, `From` has no number or URI, only `DisplayName = "Anonymous"`; `SipAudioCall.Info.IsPrivate` is true. A trusted trunk's asserted number stays in `Info.CallerNumber` for applications that may see it.
+On LiveKit, a number that is not E.164 leaves `Number` null. On SIP, a national number becomes E.164 with the trunk's `DefaultCountryCode`; a number that cannot be made E.164 leaves `Number` null, and the URI still holds it. When the trunk sets `TrustIdentity` and the INVITE carries `P-Asserted-Identity`, the asserted identity wins over the From. When the caller asked for privacy, `From` has no number or URI, only `DisplayName = "Anonymous"`; `SipAudioCall.Info.IsPrivate` is true. A trusted trunk's asserted number stays in `Info.CallerNumber` for applications that may see it.
 
 A SIP call that was transferred to you is a new call with its own identity.
 

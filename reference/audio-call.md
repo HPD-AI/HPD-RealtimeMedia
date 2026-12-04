@@ -42,7 +42,7 @@ Code that needs a kind's own members casts: `WebRtcAudioCall` for `LocalDescript
 | `Id` | property | The call id, such as `pc_3f9a0c51d2e87b46` for a WebRTC call, or the carrier's call id for a phone call. |
 | `Direction` | property | Which side placed the call. |
 | `From`, `To` | property | The caller and the called party, or null when the route does not know them. |
-| `Route` | property | The route that carries the call, such as `webrtc`, `twilio`, or `sip:telnyx`. |
+| `Route` | property | The route that carries the call, such as `webrtc`, `twilio`, `sip:telnyx`, or `livekit`. |
 | `SetupActivityContext` | property | The context of the call's `call.setup` span. |
 | `State` | property | The call's state. |
 | `Failure` | property | Why the call failed, or null. |
@@ -103,7 +103,7 @@ See [AudioCallParty](#audiocallparty) and [Call Identity](/guides/call-identity)
 public string Route { get; }
 ```
 
-The route that carries the call: `webrtc` (`WebRtcAudioCall.RouteName`), a carrier name such as `twilio` (`TwilioCarrier.CarrierName`), `sip:` and a trunk name, or `sip` for a SIP call without a trunk (`SipAudioCall.RouteName(trunk)`). Route names come from configuration, so they are safe in logs and metric tags.
+The route that carries the call: `webrtc` (`WebRtcAudioCall.RouteName`), a carrier name such as `twilio` (`TwilioCarrier.CarrierName`), `sip:` and a trunk name, or `sip` for a SIP call without a trunk (`SipAudioCall.RouteName(trunk)`), or a LiveKit route's name, `livekit` by default (`LiveKitOptions.RouteName`). Route names come from configuration, so they are safe in logs and metric tags.
 
 ### SetupActivityContext
 
@@ -256,7 +256,7 @@ await foreach (AudioCallState state in call.ReadStateChangesAsync(ct))
 public virtual bool CanSendDtmf { get; }
 ```
 
-Whether `SendDtmfAsync` can send digits on this call now. False unless the call kind overrides it. An RTP call, such as a `WebRtcAudioCall`, returns its session's `CanSendDtmf`: true while the session sends and either a telephone-event payload type is negotiated or `RtpDtmfOptions.Mode` allows in-band tones on a G.711 or L16 sending codec; false before the call connects. A `CarrierAudioCall` returns `CarrierAudioCallOptions.SendDtmfAsTones`, true by default.
+Whether `SendDtmfAsync` can send digits on this call now. False unless the call kind overrides it. An RTP call, such as a `WebRtcAudioCall`, returns its session's `CanSendDtmf`: true while the session sends and either a telephone-event payload type is negotiated or `RtpDtmfOptions.Mode` allows in-band tones on a G.711 or L16 sending codec; false before the call connects. A `CarrierAudioCall` returns `CarrierAudioCallOptions.SendDtmfAsTones`, true by default. A `LiveKitAudioCall` returns true when its participant is a phone participant (a SIP participant, or a dialed call's phone leg) and its room carries data (`LiveKitRoom.DataEnabled`).
 
 ### ReadDtmfAsync
 
@@ -266,7 +266,7 @@ public IAsyncEnumerable<DtmfEvent> ReadDtmfAsync(CancellationToken cancellationT
 
 Reads the DTMF digits received from the peer, from the moment the reader starts until the call closes. Any number of readers can read at once, and each sees every digit received while it reads; earlier digits are not replayed. Each reader holds up to 64 unread digits and drops its oldest beyond that. A reader that starts after the call closed ends at once. Canceling `cancellationToken` stops only that reader.
 
-A call kind delivers digits through the protected `PublishDtmf` method. An RTP call, such as a `WebRtcAudioCall`, publishes each RFC 4733 event once, when it ends, with `DtmfSource.Rfc4733`, its start, and its duration. `CarrierAudioCall` publishes each key the caller presses, from the carrier's media stream, with `DtmfSource.Carrier`. With `AudioCallOptions.DetectInBandDtmf`, both also publish tones found in the decoded inbound audio, with `DtmfSource.InBand`, 200 ms after the tone ends unless the same key arrived out-of-band within 200 ms. [DTMF](/guides/dtmf) covers every path.
+A call kind delivers digits through the protected `PublishDtmf` method. An RTP call, such as a `WebRtcAudioCall`, publishes each RFC 4733 event once, when it ends, with `DtmfSource.Rfc4733`, its start, and its duration. `CarrierAudioCall` publishes each key the caller presses, from the carrier's media stream, with `DtmfSource.Carrier`. A `LiveKitAudioCall` publishes each `sip_dtmf` packet from its phone participant once, at once, with `DtmfSource.DataChannel` and no duration. With `AudioCallOptions.DetectInBandDtmf`, each also publishes tones found in the decoded inbound audio, with `DtmfSource.InBand`, 200 ms after the tone ends unless the same key arrived out-of-band within 200 ms. [DTMF](/guides/dtmf) covers every path.
 
 ```csharp
 await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
@@ -293,7 +293,7 @@ The checks run in this order, and the first that fails throws:
 | `NotSupportedException` | `CanSendDtmf` is false. |
 | `AudioCallException` with `InvalidState` | The call is not `Connected`. |
 
-A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. An RTP call sends RFC 4733 events when telephone-event is negotiated, else in-band tones on G.711 or L16, and completes after the last end packet. A `CarrierAudioCall` queues dual tones behind its outbound audio. Cancellation lets the digit in progress finish and drops the rest.
+A call kind that can send overrides `CanSendDtmf` and the protected `SendDtmfCoreAsync`, which receives the parsed digits. An RTP call sends RFC 4733 events when telephone-event is negotiated, else in-band tones on G.711 or L16, and completes after the last end packet. A `CarrierAudioCall` queues dual tones behind its outbound audio. A `LiveKitAudioCall` sends one LiveKit `sip_dtmf` packet per digit to its phone participant on the room's reliable data channel, and waits the tone duration plus 50 ms after each. Cancellation lets the digit in progress finish and drops the rest.
 
 ### ClearOutboundAudioAsync
 
@@ -580,7 +580,8 @@ public enum AudioCallFailure
     NotFound,
     Unreachable,
     AuthenticationFailed,
-    NotAcceptable
+    NotAcceptable,
+    ConnectionLost
 }
 ```
 
@@ -606,6 +607,7 @@ Each member serializes to a snake_case wire name through `JsonStringEnumMemberNa
 | `Unreachable` | `unreachable` | The call could not be delivered: the destination did not resolve, did not respond, or failed on its side. |
 | `AuthenticationFailed` | `authentication_failed` | The far end refused this side's credentials, or asked for credentials this side does not have. |
 | `NotAcceptable` | `not_acceptable` | The two sides share no media they both accept, including the media encryption. |
+| `ConnectionLost` | `connection_lost` | The connection to the service that carries the call was lost and could not be recovered, such as a LiveKit room membership that ended. The far end may still be there. |
 
 Causes, HTTP statuses, and fixes for each reason are in [Failure Reasons](/reference/failure-reasons).
 
@@ -641,9 +643,9 @@ public enum AudioCallEnd
 | `RemoteHungUp` | The peer hung up. A WebRTC client's `DELETE /offer` ends the call this way, and so does an offer with `restart_pc: true` for the call it replaces. A SIP call ends this way on the peer's BYE, whatever its `Reason`, or a caller's CANCEL. |
 | `Failed` | The call failed; `Failure` says why. A browser that closes its peer connection without hanging up ends the call this way, once ICE consent expires, with `ice_failed`. |
 | `HandlerFaulted` | The host's handler threw before the call ended. See [AudioCallHost](/reference/audio-call-host#handler-exceptions). |
-| `HostStopped` | The host or the endpoint that admitted the call was disposed. |
+| `HostStopped` | The host or the endpoint that admitted the call was disposed, or the LiveKit rooms stopped. |
 | `Rejected` | This side refused an incoming call before answering it: `SipAudioCall.RejectAsync` or `RedirectAsync`. |
-| `Transferred` | The call left this side through a transfer: a successful `SipAudioCall.TransferAsync`, a REFER the endpoint accepted, or an INVITE with Replaces. |
+| `Transferred` | The call left this side through a transfer: a successful `SipAudioCall.TransferAsync`, a REFER the endpoint accepted, an INVITE with Replaces, or a completed `LiveKitAudioCall.TransferAsync`. |
 
 ## AudioCallStatistics
 
@@ -680,7 +682,8 @@ public enum DtmfSource
     Rfc4733,
     Carrier,
     InBand,
-    SipInfo
+    SipInfo,
+    DataChannel
 }
 ```
 
@@ -690,6 +693,7 @@ public enum DtmfSource
 | `Carrier` | The carrier's own signaling, such as a media-stream event from a telephony provider. |
 | `InBand` | Q.23 dual tones in the call's decoded audio, found by `DtmfToneDetector`. |
 | `SipInfo` | A SIP INFO request carrying the digit, as `application/dtmf-relay` or `application/dtmf`. |
+| `DataChannel` | A message on the media service's data channel, such as a LiveKit `sip_dtmf` packet from a phone participant that LiveKit SIP bridges into a room. It carries no duration. |
 
 ## DtmfEvent
 
@@ -787,7 +791,7 @@ public sealed class DtmfDeduplicator
 }
 ```
 
-Merges in-band digits with out-of-band ones (`Rfc4733` or `Carrier`) of the same call. An in-band and an out-of-band digit match when they are the same key and their spans are no more than `Window` apart (`DefaultWindow`, 200 ms; 0 to 2 s). The out-of-band digit is delivered at once and the matching in-band one suppressed. An in-band digit is held for `Window` and delivered only if nothing matched it; call `Release` when `TryGetNextRelease` says one is due, and `Flush` when the media ends. Each digit matches at most one of the other kind. Up to 16 digits are held and 16 out-of-band digits remembered. Thread-safe; `deliver` runs under the instance's lock and must not call back into it.
+Merges in-band digits with out-of-band ones (`Rfc4733`, `Carrier`, `SipInfo`, or `DataChannel`) of the same call. An in-band and an out-of-band digit match when they are the same key and their spans are no more than `Window` apart (`DefaultWindow`, 200 ms; 0 to 2 s). The out-of-band digit is delivered at once and the matching in-band one suppressed. An in-band digit is held for `Window` and delivered only if nothing matched it; call `Release` when `TryGetNextRelease` says one is due, and `Flush` when the media ends. Each digit matches at most one of the other kind. Up to 16 digits are held and 16 out-of-band digits remembered. Thread-safe; `deliver` runs under the instance's lock and must not call back into it.
 
 ## Related
 

@@ -4,13 +4,13 @@ This guide drives the ICE layer directly: creating an ICE factory, gathering can
 
 ## When To Use This
 
-A [`WebRtcPeerConnection`](/reference/peer-connection), and so every `WebRtcAudioCall`, creates one `FullIceDatagramPathFactory` and sets nine of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `IceServers`, `GatheringTimeout`, `LoggerFactory`). It drives the factory for you: trickle, connecting, consent, and ICE restarts. Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
+A [`WebRtcPeerConnection`](/reference/peer-connection), and so every `WebRtcAudioCall`, creates one `FullIceDatagramPathFactory` and sets eleven of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `TcpPolicy`, `IceServers`, `GatheringTimeout`, `LoggerFactory`, `MeterFactory`). It drives the factory for you: trickle, connecting, consent, and ICE restarts. Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
 
 The ICE types are in `HPD.Media.WebRTC`:
 
 | Type | What it does |
 | --- | --- |
-| `PublicHostFullIceDatagramPathFactory` | Full ICE on one UDP socket, gathering only the host candidate. |
+| `PublicHostFullIceDatagramPathFactory` | Full ICE on one UDP socket, gathering only the host candidate (and, with `TcpPolicy` on, the `tcp active` one). |
 | `FullIceDatagramPathFactory` | The same agent, plus server-reflexive candidates from `stun:` servers and TURN relay candidates, one per transport to the TURN server. UDP relays share the one socket; TCP and TLS relays each have their own connection. This is what `WebRtcPeerConnection` uses. |
 | `IceLiteDatagramPathFactory` | ICE-lite, with `Mode = IceMode.IceLite`: answers checks and waits to be nominated, never sending checks of its own. |
 
@@ -115,7 +115,7 @@ public static class IceConnecting
 
 `SetRemoteIceLiteAsync(true)` records that the peer is ICE-lite (`a=ice-lite` at session level, read as `WebRtcParsedSessionDescription.IceLite` and `WebRtcMediaGeneration.RemoteIceLite`). A lite peer only answers checks, so the full agent is controlling whatever its `Role`, nominates with `USE-CANDIDATE`, and treats a pair as valid from its own checks alone (RFC 8445 sections 6.1.1 and 8.1). It applies from the next `ConnectAsync` or `RestartAsync`. On an `IceLiteDatagramPathFactory` it throws `InvalidOperationException`, because two lite agents cannot connect.
 
-`AddRemoteCandidateAsync` does not throw for a candidate it cannot use. It reports a `CandidateRejected` event with a `RejectReason`: `InvalidSyntax`, `UnsupportedTransport` (only UDP is accepted), `Duplicate`, or `MdnsResolutionFailed`. Accepted candidates report `RemoteCandidateAccepted`. Read these from `ReadCandidateEventAsync` after gathering. When a TURN relay's TCP or TLS connection drops, or the relay expires, the factory reports `LocalCandidateRemoved` for its candidate and stops using it; see [TURN And Relay](/guides/turn-and-relay#when-a-connection-drops).
+`AddRemoteCandidateAsync` does not throw for a candidate it cannot use. It reports a `CandidateRejected` event with a `RejectReason`: `InvalidSyntax`, `UnsupportedTransport` (a transport other than UDP, or a TCP candidate other than `tcp passive` with `TcpPolicy` on), `Duplicate`, or `MdnsResolutionFailed`. Accepted candidates report `RemoteCandidateAccepted`. Read these from `ReadCandidateEventAsync` after gathering. When a TURN relay's TCP or TLS connection drops, or the relay expires, the factory reports `LocalCandidateRemoved` for its candidate and stops using it; see [TURN And Relay](/guides/turn-and-relay#when-a-connection-drops).
 
 `EndRemoteCandidatesAsync` records that the peer has sent all its candidates for the current ICE generation (RFC 8838) and reports `RemoteEndOfCandidatesAccepted`. From then on, `ConnectAsync` fails as soon as every candidate pair has failed, instead of waiting for `FailedTimeout`. With no pair at all it keeps waiting until `FailedTimeout`, since a peer-reflexive candidate can still arrive. You can call it before or during `ConnectAsync`; a restart starts a generation whose candidates are open again. `WebRtcPeerConnection` calls it for an empty trickled candidate and for `a=end-of-candidates` in a remote description.
 
@@ -217,6 +217,28 @@ Gathering reports a `typ srflx` candidate after the host candidate, one for each
 - Requests are retransmitted from 250 ms, doubling, for up to 3 seconds. A server that never answers, or whose name does not resolve, adds nothing; gathering goes on to the relay.
 - `stun:host` without a port uses 3478. `stuns:` entries are skipped.
 
+## ICE Over TCP
+
+With `TcpPolicy = IceTcpPolicy.Enabled`, a full agent also runs ICE over TCP (RFC 6544, active side). Gathering adds one `tcp active` host candidate, with port 9 in its `candidate:` line, and each remote `tcp passive` candidate is paired with it. A check on such a pair opens the TCP connection within `DegradedTimeout`, then sends its checks over it; a selected TCP pair carries everything on that connection with RFC 4571 framing, and the connections of pairs not selected are closed. UDP pairs rank above TCP pairs, and TCP pairs above relays.
+
+```csharp
+using System.Net;
+using HPD.Media.WebRTC;
+
+public static class TcpIce
+{
+    public static IceDatagramPathOptions Options() => new()
+    {
+        Mode = IceMode.Full,
+        BindEndPoint = new IPEndPoint(IPAddress.Any, 0),
+        Role = IceRole.Controlling,
+        TcpPolicy = IceTcpPolicy.Enabled
+    };
+}
+```
+
+Remote `tcp active` and `tcp so` candidates are rejected with `UnsupportedTransport`: this side never listens. ICE-lite agents and `GatheringPolicy = IceGatheringPolicy.RelayOnly` never use TCP. A lost selected connection counts as lost consent on its pair. `WebRtcPeerConnection.SelectedPairTransport` reports the selected pair's transport as an `IceCandidatePairTransport`: `Udp`, `Tcp`, `RelayUdp`, `RelayTcp`, or `RelayTls`. See [ICE-TCP](/guides/ice-tcp).
+
 ## Resolve mDNS Candidates
 
 Chrome signals its host address as a `.local` name. With no `MdnsResolver`, the factory rejects those candidates with `MdnsResolutionFailed`, which is what a call does. At this layer you can set one:
@@ -252,6 +274,8 @@ public static class MdnsOptions
 | `Role` | `IceRole` | `Controlled` | `Controlling` for the offerer, `Controlled` for the answerer. |
 | `IceServers` | `ReadOnlyMemory<IceServerOptions>` | empty | Each `stun:` entry gives a server-reflexive candidate. `turn:` and `turns:` entries give relay candidates: the first relay that allocates over each transport to the server, UDP, TCP, and TLS, ranked in that order. Only `FullIceDatagramPathFactory` uses them. |
 | `GatheringPolicy` | `IceGatheringPolicy` | `All` | `HostOnly` skips server-reflexive and relay. `RelayOnly` gathers and pairs only relay candidates and never answers or learns from a direct check, even with no relay. See [TURN And Relay](/guides/turn-and-relay#relay-only-calls). |
+| `TcpPolicy` | `IceTcpPolicy` | `Disabled` | `Enabled` also runs ICE over TCP to remote `tcp passive` candidates. See [ICE Over TCP](#ice-over-tcp). |
+| `MeterFactory` | `IMeterFactory?` | null | The meter of `hpd.webrtc.ice_tcp.pairs`; null uses the process-wide `HPD.RealtimeMedia` meter. |
 | `EnableMdnsCandidateResolution` | `bool` | true | False rejects `.local` candidates outright. |
 | `MdnsResolver` | `IIceMdnsResolver?` | null | Resolves `.local` candidates; null rejects them. |
 | `MdnsResolutionTimeout` | `TimeSpan` | 2 s | Per resolution attempt. |
@@ -285,4 +309,4 @@ Only `FullIceDatagramPathFactory` allocates a relay or asks a STUN server. `Publ
 - [RTP Audio Session](/guides/rtp-audio-session): run RTP and RTCP on the path.
 - [Peer Connection](/reference/peer-connection): the bundled connection that drives this factory.
 - [SDP Negotiation](/guides/sdp-negotiation): carry credentials and candidates in the offer and answer.
-- [TURN And Relay](/guides/turn-and-relay): relay candidates and relay-only calls.
+- [ICE-TCP](/guides/ice-tcp): when media travels over TCP.

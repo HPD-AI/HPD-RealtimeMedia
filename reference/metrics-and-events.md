@@ -1,6 +1,6 @@
 # Metrics And Events
 
-Every metric instrument, the call setup span, every log event, and every health check the library reports. The log event tables are generated from the `[LoggerMessage]` attributes in the source.
+Every metric instrument, span, log event, and health check the library reports. The log event tables are generated from the `[LoggerMessage]` attributes in the source.
 
 | Instrument | Type | Unit | Tags | Recorded |
 | --- | --- | --- | --- | --- |
@@ -15,10 +15,20 @@ Every metric instrument, the call setup span, every log event, and every health 
 | `hpd.sip.authentication.refused` | Counter | `{request}` | `endpoint`, `limited` | When an INVITE is refused for failed credentials or a rate-limited source. |
 | `hpd.carrier.webhooks.rejected` | Counter | `{request}` | `carrier`, `reason` | When the carrier endpoint refuses a webhook or media socket. |
 | `hpd.webrtc.unknown_ssrc.dropped` | Counter | `{packet}` | none | When a `WebRtcPeerConnection` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
+| `hpd.webrtc.ice_tcp.pairs` | Counter | `{pair}` | `outcome` | When an ICE-TCP candidate pair settles: selected, failed to connect, failed its check, closed while checking, closed unused, or lost after selection. |
+| `hpd.livekit.rooms` | UpDownCounter | `{room}` | `state` | +1 when a LiveKit room membership enters a state, -1 when it leaves it. |
+| `hpd.livekit.reconnects` | Counter | `{attempt}` | `kind`, `outcome` | When an attempt to recover a lost LiveKit session ends. |
+| `hpd.livekit.signal.rtt` | Histogram | `ms` | none | When a `pong_resp` answers a `ping_req` on the LiveKit signal connection. |
+| `hpd.livekit.server.requests` | Counter | `{request}` | `method`, `outcome` | When a LiveKit server API call ends, after its retries. |
+| `hpd.livekit.server.duration` | Histogram | `ms` | `method` | When a LiveKit server API call ends, with its duration including retries. |
+| `hpd.livekit.data.messages` | Counter | `{message}` | `direction`, `channel` | When a LiveKit data packet is sent or received on a room's data channels. |
+| `hpd.livekit.data.dropped` | Counter | `{message}` | `direction`, `channel`, `reason` | When LiveKit data packets are dropped, sent or received. |
+| `hpd.sctp.retransmissions` | Counter | `{chunk}` | none | When an SCTP association retransmits DATA chunks. |
+| `hpd.sctp.data.dropped` | Counter | `{message}` | `reason` | When an SCTP association drops data channel messages. |
 
 ## The Meter
 
-Every instrument is on the meter `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `AudioCallMetrics.Get(meterFactory)` returns the host's instruments, and `AudioCallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` comes from `WebRtcPeerConnectionOptions.MeterFactory`, or the process-wide meter when it is null; a `WebRtcAudioCall` passes none, so a listener on the meter name `HPD.RealtimeMedia` sees it either way.
+Every instrument is on the meter `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `AudioCallMetrics.Get(meterFactory)` returns the host's instruments, and `AudioCallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` and `hpd.webrtc.ice_tcp.pairs` come from `WebRtcPeerConnectionOptions.MeterFactory`, the LiveKit instruments from `LiveKitOptions.MeterFactory` (or `LiveKitRoomOptions.MeterFactory` and `LiveKitServerOptions.MeterFactory`), and the SCTP instruments from `SctpAssociationOptions.MeterFactory`; each uses the process-wide meter when its factory is null, so a listener on the meter name `HPD.RealtimeMedia` sees them either way.
 
 The histograms advise these bucket boundaries:
 
@@ -33,7 +43,7 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 
 | Tag | Values |
 | --- | --- |
-| `route` | The call's `Route`: `webrtc`, a carrier name such as `twilio`, `sip:` and a trunk name, or `sip`. Trunk names come from configuration. |
+| `route` | The call's `Route`: `webrtc`, a carrier name such as `twilio`, `sip:` and a trunk name, `sip`, or a LiveKit route's `RouteName` (`livekit` by default). Trunk and route names come from configuration. |
 | `direction` | `inbound` or `outbound`. |
 | `end` | `hung_up`, `remote_hung_up`, `failed`, `handler_faulted`, `host_stopped`, `rejected`, `transferred`. |
 | `failure` | `none`, or the failure's wire name, such as `remote_busy` or `no_answer`; [Failure Reasons](/reference/failure-reasons) lists them. |
@@ -44,6 +54,16 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 | `trunk` | The trunk's `Name`. |
 | `limited` | `true` when the source was over its authentication limit, `false` for failed credentials. |
 | `carrier` | The carrier's name, such as `twilio`. |
+| `outcome` on `hpd.webrtc.ice_tcp.pairs` | `selected`, `connect_failed`, `check_failed`, `closed`, `unused`, `lost`. |
+| `state` on `hpd.livekit.rooms` | `connecting`, `connected`, `reconnecting`. |
+| `kind` on `hpd.livekit.reconnects` | `resume`, `rejoin`. |
+| `outcome` on `hpd.livekit.reconnects` | `success`, `failure`, or `timeout` when the recovery gave up after `ReconnectTimeout`. |
+| `method` | The LiveKit server API method, such as `RoomService/CreateRoom` or `SIP/CreateSIPParticipant`. |
+| `outcome` on `hpd.livekit.server.requests` | `ok`, `canceled`, or the Twirp error code, such as `not_found` or `unavailable`. |
+| `direction` on `hpd.livekit.data.messages` and `hpd.livekit.data.dropped` | `sent`, `received`. |
+| `channel` on `hpd.livekit.data.messages` and `hpd.livekit.data.dropped` | `reliable`, `lossy`. |
+| `reason` on `hpd.livekit.data.dropped` | `send_buffer_full`, `unavailable` (a lossy send with the channel not open or the session being recovered), `receive_queue_full`, `duplicate`, `not_addressed`, `malformed`, `unsupported`, `rejoin`. |
+| `reason` on `hpd.sctp.data.dropped` | `no_channel`, `receive_queue_full`, `send_buffer_full`, `abandoned`, `too_large`, `unsupported_ppid`. |
 
 ## The Call Setup Span
 
@@ -58,12 +78,29 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 
 The span never becomes the parent of what runs after the admission.
 
+## LiveKit Spans
+
+Every span is on the activity source `HPD.RealtimeMedia`, kind `Client`.
+
+| Name | Runs | Tags |
+| --- | --- | --- |
+| `livekit.join` | From opening the signal connection until the join response is processed, or the join fails | `server.address`, then `livekit.room`, `livekit.room.sid`, `livekit.participant.sid` |
+| `livekit.resume` | One resume attempt: reconnecting the signal connection until the ICE restart settled, or the attempt failed | `server.address`, `livekit.room`, `livekit.room.sid`, `livekit.participant.sid`, `livekit.reconnect.attempt` |
+| `livekit.rejoin` | One full rejoin attempt: a new signal and peer connection until the tracks are published again, or the attempt failed | The same as `livekit.resume`; `livekit.participant.sid` is the new id on success |
+| `livekit.server` | One server API call with all its attempts; display name `livekit.server {method}` | `rpc.system` (`twirp`), `rpc.service`, `rpc.method`, `server.address`, `livekit.room` when the call names a room |
+| `livekit.publish` | Publishing a call's track until the server published it | `hpd.call.id`, `hpd.call.route`, `livekit.room`, `livekit.track.cid`, then `livekit.track.sid` |
+| `livekit.dial` | Placing a call through LiveKit SIP until it is answered or ends | `hpd.call.id`, `hpd.call.route`, `livekit.room`, `livekit.sip.trunk_id`, `livekit.participant.identity`, `livekit.sip.call_id`, and `livekit.dial.outcome`: `answered`, `hung_up`, `no_answer`, `busy`, `unreachable`, `canceled`, another failure's name, or the Twirp code of a refused request |
+
+`livekit.publish` and `livekit.dial` link to the call's `call.setup` span instead of becoming its children. A failed span has status `Error`.
+
 ## Log Scopes
 
 | Scope | Keys | Around |
 | --- | --- | --- |
 | The host's call scope | `CallId`, `Route`, `Direction` | Each call's handler and the host's messages about it |
 | A WebRTC call's scope | `CallId`, `Route` | The call's own messages from its media and signaling work |
+| A LiveKit call's scope | `CallId`, `Route`, `Direction` | The call's own messages, such as its track, transfer, and dial lines |
+| A LiveKit room's scope | `Room`, `RoomSid` | The room's messages in `HPD.Audio.LiveKit.LiveKitRoom`, and the room client's in `HPD.Media.LiveKit.LiveKitRoomConnection` (written `Room {Room} ({RoomSid})`) |
 
 ## Event Id Ranges
 
@@ -76,12 +113,16 @@ The span never becomes the parent of what runs after the admission.
 | 4200-4399 | `HPD-Audio.Carriers.Twilio` | `HPD.Audio.Carriers.Twilio.TwilioCarrier` |
 | 5000-5199 | `HPD-Audio.WebRTC`, `HPD-Media.WebRTC` | `HPD.Audio.WebRTC.WebRtcAudioCallEndpoint`, `HPD.Audio.WebRTC.WebRtcAudioCall`, `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
 | 5200-5399 | `HPD-Audio.Rtp` | `HPD.Audio.Rtp.RtpAudioSession` |
+| 5400-5499 | `HPD-Media.LiveKit` | `HPD.Media.LiveKit.LiveKitSignalClient`, `HPD.Media.LiveKit.LiveKitRoomConnection`, `HPD.Media.LiveKit.LiveKitServerClient` |
+| 5500-5599 | `HPD-Audio.LiveKit` | `HPD.Audio.LiveKit.LiveKitRoom` |
+| 5600-5699 | `HPD-Media.Sctp` | `HPD.Media.Sctp.SctpAssociation` |
 | 5700-5709 | `HPD-Media.WebRTC` (TURN over TCP and TLS) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
-| 5710-5799 | `HPD-Media.WebRTC` (peer connection) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
+| 5710-5737, 5750-5799 | `HPD-Media.WebRTC` (peer connection) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
+| 5738-5749 | `HPD-Media.WebRTC` (ICE-TCP) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
 | 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.AudioCalls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
 
-Every id is unique across the packages. Phone numbers, URIs, and caller identities appear at Information only when `LogCallerIdentity` is set, and otherwise only at Debug and below. Passwords, digest responses, tokens, auth tokens, keys, and signatures never appear.
+Every id is unique across the packages. Phone numbers, URIs, and caller identities appear at Information only when `LogCallerIdentity` is set, and otherwise only at Debug and below. Passwords, digest responses, tokens, auth tokens, keys, signatures, the LiveKit API secret, TURN credentials, and data channel payloads never appear. LiveKit participant identities and track ids do appear: they are not secrets.
 
 ## Log Events
 
@@ -327,7 +368,7 @@ Ids 5150 to 5157 and 5700 to 5706, 15 events, all in the category `HPD.Media.Web
 
 ### HPD-Media.WebRTC Peer Connection
 
-Ids 5710 to 5737, 28 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, and unknown SSRCs. Nothing is logged per packet: an unknown SSRC is logged once when its first packet is held (event 5727) and once per expiry sweep when its packets are dropped (event 5728). ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
+Ids 5710 to 5737 and 5750 to 5751, 30 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, unknown SSRCs, and the data channel association. Nothing is logged per packet: an unknown SSRC is logged once when its first packet is held (event 5727) and once per expiry sweep when its packets are dropped (event 5728). ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -358,9 +399,11 @@ Ids 5710 to 5737, 28 events, all in the category `HPD.Media.WebRTC.WebRtcPeerCon
 | 5734 | `WebRtcPeerConnectionClosed` | Debug | Peer connection closed: {TransceiverCount} transceivers, {DroppedUnknown} RTP packets of unknown SSRCs dropped, {Retransmitted} packets retransmitted. |
 | 5735 | `WebRtcRemoteCandidateIgnored` | Debug | Peer connection: a remote candidate is ignored ({Reason}). |
 | 5736 | `WebRtcIceServersReplaced` | Information | Peer connection: ICE servers replaced ({ServerCount} servers); the next ICE restart gathers from them. |
-| 5737 | `WebRtcRemoteCandidatesIgnored` | Debug | Peer connection: {Count} candidate lines of the remote description are ignored (a transport other than UDP, or they do not parse); the rest applies. |
+| 5737 | `WebRtcRemoteCandidatesIgnored` | Debug | Peer connection: {Count} candidate lines of the remote description are ignored (a transport or TCP type this side does not pair, TCP with ICE-TCP off, or they do not parse); the rest applies. |
+| 5750 | `WebRtcSctpStarted` | Debug | Peer connection: the data channel section is negotiated; SCTP starts over DTLS (local port {LocalPort}, remote port {RemotePort}, the peer accepts messages up to {RemoteMaxMessageSize} bytes). |
+| 5751 | `WebRtcDataChannelsUnavailable` | Warning | Peer connection: data channels are unavailable: {Reason}. |
 
-`{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: its transport is not UDP, it does not parse, or it belongs to a retired ICE generation. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored.
+`{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: it does not parse, it belongs to a retired ICE generation, it is a `tcp active` or `tcp so` candidate (this side only opens TCP connections), or it is a TCP candidate while ICE-TCP is disabled or the relay-only policy is on. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored for the same reasons. Event 5750 is written when the data channel section is negotiated and SCTP starts; event 5751 when data channels are on but cannot run, such as a DTLS provider that does not keep the association open for application data.
 
 ### HPD-Audio.Rtp
 
@@ -380,6 +423,196 @@ Ids 5200 to 5210 and 5300, 12 events. Ids 5200 to 5299 report the session's life
 | 5209 | `RtpSessionMediaTimeout` | Warning | RTP audio session: no RTP arrived for {Timeout}; the peer is presumably gone. |
 | 5210 | `RtpSessionKeyExpired` | Warning | RTP audio session: an SRTP master key reached its lifetime; new keys must be exchanged. |
 | 5300 | `RtpSessionStreamResynchronized` | Debug | RTP audio session: the remote stream restarted its sequence numbers or timestamps on the same SSRC; the jitter buffer resynchronized ({Resyncs} so far). |
+
+### HPD-Media.WebRTC ICE-TCP
+
+Ids 5738 to 5748, 11 events, in the category `HPD.Media.WebRTC.FullIceDatagramPathFactory`, the ICE factory's own: the active candidate, each TCP connection a check opens, the selected connection, and back-pressure. Nothing is logged per frame: back-pressure is logged once when it starts (event 5745) and once when it ends (event 5746).
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5738 | `IceTcpCandidateOffered` | Debug | ICE-TCP: the active host candidate {Address} (port 9, RFC 6544) is offered; checks open connections from it to the peer's passive candidates. |
+| 5739 | `IceTcpConnectFailed` | Debug | ICE-TCP: connecting to {RemoteEndPoint} failed ({Reason}); the pair failed. |
+| 5740 | `IceTcpConnected` | Debug | ICE-TCP: connected from {LocalEndPoint} to {RemoteEndPoint}; checks run over it with RFC 4571 framing. |
+| 5741 | `IceTcpPairSelected` | Information | ICE-TCP: the TCP pair {LocalEndPoint} -> {RemoteEndPoint} is selected; STUN, DTLS and media go over it, framed per RFC 4571. |
+| 5742 | `IceTcpConnectionClosedWhileChecking` | Debug | ICE-TCP: the connection to {RemoteEndPoint} closed while ICE was checking ({Reason}); the pair failed. |
+| 5743 | `IceTcpSelectedConnectionLost` | Warning | ICE-TCP: the selected connection to {RemoteEndPoint} was lost ({Reason}); consent on the pair is lost. |
+| 5744 | `IceTcpOutOfSync` | Warning | ICE-TCP: {RemoteEndPoint} sent a frame that is not STUN, DTLS, RTP or RTCP; the stream is out of sync and the connection is closed. |
+| 5745 | `IceTcpBackpressure` | Warning | ICE-TCP: the connection to {RemoteEndPoint} is not draining; outbound audio is dropped until it does. |
+| 5746 | `IceTcpBackpressureRelieved` | Information | ICE-TCP: the connection to {RemoteEndPoint} drains again; {Dropped} outbound packets were dropped meanwhile. |
+| 5747 | `IceTcpSelectedConnectionClosed` | Debug | ICE-TCP: the selected connection to {RemoteEndPoint} closed: {Sent} frames sent, {Dropped} outbound packets dropped on backpressure. |
+| 5748 | `IceTcpExcludedByRelayOnly` | Debug | ICE-TCP is enabled, but the relay-only policy excludes it: no TCP candidate is offered or paired. |
+
+### HPD-Media.LiveKit
+
+Ids 5400 to 5499, in three categories: `HPD.Media.LiveKit.LiveKitSignalClient` (5400 to 5408: the signal connection, join failures, keepalive), `HPD.Media.LiveKit.LiveKitRoomConnection` (5420 to 5495: the membership, negotiation, tracks, permissions, data channels, participants, recovery), and `HPD.Media.LiveKit.LiveKitServerClient` (5496 to 5499: the server API). Room lines run inside the scope `Room {Room} ({RoomSid})`. Tokens, the API secret, TURN credentials, and data payloads never appear; identities and track ids do.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5400 | `LiveKitSignalConnecting` | Debug | LiveKit: connecting the signal connection to {Endpoint} (join request {JoinRequestBytes} bytes, compressed: {Compressed}). |
+| 5401 | `LiveKitSignalConnected` | Debug | LiveKit: signal connection to {Endpoint} open; waiting for the join response. |
+| 5402 | `LiveKitJoinFailed` | Warning | LiveKit: joining through {Endpoint} failed ({Failure}, HTTP {StatusCode}): {Reason} |
+| 5403 | `LiveKitSignalClosed` | Information | LiveKit: the signal connection closed ({Reason}): {Detail} |
+| 5404 | `LiveKitSignalProtocolError` | Warning | LiveKit: signal protocol error ({Reason}); the connection is closed: {Detail} |
+| 5405 | `LiveKitPingTimeout` | Warning | LiveKit: no pong within {TimeoutSeconds} s; the signal connection is lost. |
+| 5406 | `LiveKitKeepaliveStarted` | Debug | LiveKit: keepalive every {IntervalSeconds} s, timeout {TimeoutSeconds} s. |
+| 5407 | `LiveKitSignalWriteFailed` | Debug | LiveKit: a {Request} request could not be written; the signal connection is closed. |
+| 5408 | `LiveKitDroppedBeforeReconnect` | Debug | LiveKit: a {Message} message arrived before the reconnect response; dropped. |
+| 5420 | `LiveKitJoined` | Information | LiveKit: joined room {Room} ({RoomSid}) as {Identity} ({ParticipantSid}); {OtherCount} other participants, server {ServerVersion} protocol {ServerProtocol}. |
+| 5421 | `LiveKitLeaving` | Information | LiveKit: leaving the room. |
+| 5422 | `LiveKitDisconnected` | Information | LiveKit: the room membership ended ({Kind}, server reason {Reason}): {Detail} |
+| 5423 | `LiveKitServerLeave` | Information | LiveKit: the server asks to leave (action {Action}, reason {Reason}, can reconnect: {CanReconnect}). |
+| 5424 | `LiveKitTokenRefreshed` | Debug | LiveKit: the server sent a refreshed token; it is kept for the next connection. |
+| 5425 | `LiveKitEventsDropped` | Warning | LiveKit: the room event queue is full; {Dropped} events dropped so far. Read events faster or resynchronize from the snapshot. |
+| 5426 | `LiveKitMediaState` | Debug | LiveKit: peer connection {State}. |
+| 5427 | `LiveKitMediaFailed` | Warning | LiveKit: the peer connection failed ({Failure}): {Detail} |
+| 5428 | `LiveKitIceServerSkipped` | Warning | LiveKit: an ICE server URL from the join response is skipped: {Reason} |
+| 5429 | `LiveKitUnexpectedSignal` | Debug | LiveKit: signal message {Message} is not handled by this client and is ignored. |
+| 5430 | `LiveKitRequestFailed` | Warning | LiveKit: the server refused a {Request} request ({Reason}): {Detail} |
+| 5431 | `LiveKitSelectionFailed` | Warning | LiveKit: the audio subscription selector threw for {Identity}; the participant is treated as not selected. |
+| 5432 | `LiveKitMetadataUpdateRequested` | Debug | LiveKit: updating this participant (request {RequestId}, {Attributes} attributes). |
+| 5440 | `LiveKitOfferSent` | Debug | LiveKit: offer {OfferId} sent ({Transceivers} audio m-lines). |
+| 5441 | `LiveKitAnswerApplied` | Debug | LiveKit: answer {OfferId} applied; {Mapped} m-lines carry remote tracks. |
+| 5442 | `LiveKitAnswerIgnored` | Debug | LiveKit: answer {OfferId} ignored ({Status}). |
+| 5443 | `LiveKitNegotiationFailed` | Warning | LiveKit: negotiation failed: {Detail} |
+| 5444 | `LiveKitMediaSectionsRequired` | Debug | LiveKit: the server asks for {Audios} audio and {Videos} video receive sections; re-offering. |
+| 5445 | `LiveKitVideoSectionsIgnored` | Warning | LiveKit: the server asks for {Videos} video receive sections; this audio client adds none (it never subscribes to video). |
+| 5446 | `LiveKitRemoteOfferAnswered` | Debug | LiveKit: the server offered ({OfferId}); answered. |
+| 5447 | `LiveKitRemoteCandidateRejected` | Debug | LiveKit: a trickled candidate is ignored: {Reason} |
+| 5455 | `LiveKitSubscriptionUpdated` | Debug | LiveKit: {Action} {Count} audio tracks. |
+| 5456 | `LiveKitRemoteTrackMapped` | Debug | LiveKit: track {TrackSid} of {Identity} arrives on m-line {Mid}. |
+| 5457 | `LiveKitRemoteTrackUnmapped` | Debug | LiveKit: track {TrackSid} of {Identity} left m-line {Mid} ({Reason}). |
+| 5458 | `LiveKitSubscriptionFailed` | Warning | LiveKit: subscribing to track {TrackSid} failed ({Error}). |
+| 5459 | `LiveKitEncryptedTrackRefused` | Warning | LiveKit: track {TrackSid} of {Identity} is end-to-end encrypted ({Encryption}); it is not subscribed. |
+| 5460 | `LiveKitPublishRequested` | Debug | LiveKit: publishing audio track {Cid} ({Name}). |
+| 5461 | `LiveKitPublished` | Information | LiveKit: audio track {Cid} published as {TrackSid} on m-line {Mid}. |
+| 5462 | `LiveKitPublishFailed` | Warning | LiveKit: publishing audio track {Cid} failed: {Detail} |
+| 5463 | `LiveKitUnpublished` | Information | LiveKit: audio track {TrackSid} ({Cid}) unpublished (by the server: {ByServer}). |
+| 5464 | `LiveKitTrackMuted` | Debug | LiveKit: audio track {TrackSid} muted: {Muted} (by the server: {ByServer}). |
+| 5465 | `LiveKitPermissionsSent` | Debug | LiveKit: subscription permissions sent (all participants: {AllParticipants}, {Entries} entries). |
+| 5466 | `LiveKitPermissionChanged` | Debug | LiveKit: permission to subscribe to track {TrackSid} is now {Allowed}. |
+| 5467 | `LiveKitDataChannelOpen` | Debug | LiveKit: data channel {Label} (stream {StreamId}) is open; the server accepts messages up to {MaxMessageBytes} bytes (0: no limit). |
+| 5468 | `LiveKitDataChannelClosed` | Warning | LiveKit: data channel {Label} closed while the membership lasts ({Reason}); the room is rejoined for fresh channels. |
+| 5469 | `LiveKitDataReplayed` | Information | LiveKit: replayed {Packets} reliable data packet(s) above sequence {LastMessageSeq} after the session was recovered. |
+| 5470 | `LiveKitDataReplayFailed` | Warning | LiveKit: replaying reliable data stopped after {Sent} of {Packets} packet(s): {Reason} |
+| 5471 | `LiveKitDataFreshChannels` | Information | LiveKit: the full rejoin opens fresh data channels; {Queued} queued reliable packet(s) go out on them, {Forgotten} sent before the session was lost may not have reached the server. |
+| 5472 | `LiveKitDataDropped` | Debug | LiveKit: {Count} {Direction} data packet(s) dropped so far ({Reason}). |
+| 5473 | `LiveKitDataMalformed` | Warning | LiveKit: a data packet on {Channel} could not be decoded ({Count} so far): {Detail} |
+| 5474 | `LiveKitDataUnsupported` | Debug | LiveKit: data packets of kind {Kind} are not supported and are ignored (reported once per kind). |
+| 5475 | `LiveKitDataOldServer` | Warning | LiveKit: the server speaks protocol {Protocol}; negotiated data channels need 18 or later, so data may not flow. |
+| 5476 | `LiveKitDataDeferred` | Debug | LiveKit: the session is being recovered; reliable data packets are queued for the replay. |
+| 5480 | `LiveKitParticipantJoined` | Information | LiveKit: participant {Identity} ({ParticipantSid}, {Kind}) is in the room (present at join: {AlreadyPresent}). |
+| 5481 | `LiveKitParticipantRejoined` | Information | LiveKit: participant {Identity} rejoined as {ParticipantSid} (was {PreviousSid}). |
+| 5482 | `LiveKitParticipantLeft` | Information | LiveKit: participant {Identity} ({ParticipantSid}) left ({Reason}). |
+| 5483 | `LiveKitParticipantUpdateDropped` | Trace | LiveKit: an update of {Identity} ({ParticipantSid}) at version {Version} is not newer than version {Current}; dropped. |
+| 5484 | `LiveKitSessionLost` | Warning | LiveKit: the session is lost ({Reason}); recovering it, first by {Kind}. |
+| 5485 | `LiveKitReconnectScheduled` | Information | LiveKit: {Kind} attempt {Attempt} in {DelayMilliseconds:F0} ms. |
+| 5486 | `LiveKitReconnectAttemptFailed` | Warning | LiveKit: {Kind} attempt {Attempt} failed: {Detail} |
+| 5487 | `LiveKitReconnected` | Information | LiveKit: the session is recovered by {Kind} after {Attempts} attempt(s) in {DurationMilliseconds:F0} ms. |
+| 5488 | `LiveKitReconnectGaveUp` | Warning | LiveKit: the session could not be recovered within {TimeoutSeconds:0.#} s ({Attempts} attempt(s)). |
+| 5489 | `LiveKitResumeAnswered` | Debug | LiveKit: the server resumed the session (last reliable sequence {LastMessageSeq}, {IceServers} ICE server URL(s)); state synchronized, restarting ICE. |
+| 5490 | `LiveKitRejoined` | Information | LiveKit: rejoined the room as {ParticipantSid} (was {PreviousSid}); publishing {Tracks} track(s) again. |
+| 5491 | `LiveKitTrackRepublished` | Information | LiveKit: audio track {Cid} published again as {TrackSid} (was {PreviousSid}) on m-line {Mid}. |
+| 5492 | `LiveKitMediaDown` | Debug | LiveKit: media disconnected; the session is resumed in {DelayMilliseconds:F0} ms unless it recovers. |
+| 5493 | `LiveKitRejoinRequired` | Information | LiveKit: the session cannot be resumed; the next attempt rejoins the room: {Reason} |
+| 5494 | `LiveKitOfferRolledBack` | Debug | LiveKit: offer {OfferId} was outstanding when the session was lost; it is rolled back before the ICE restart. |
+| 5495 | `LiveKitMediaRecovered` | Debug | LiveKit: media is connected again ({How}). |
+| 5496 | `LiveKitServerCall` | Debug | LiveKit server API {Method} answered in {DurationMilliseconds:F0} ms (attempt {Attempt}). |
+| 5497 | `LiveKitServerCallFailed` | Warning | LiveKit server API {Method} failed ({Code}, HTTP {Status}) after {Attempts} attempt(s): {Detail} |
+| 5498 | `LiveKitServerCallRetry` | Information | LiveKit server API {Method} attempt {Attempt} failed ({Code}): retrying in {DelayMilliseconds:F0} ms. |
+| 5499 | `LiveKitServerTokenMinted` | Trace | LiveKit server API: minted an admin token ({Grants}), valid for {Minutes} minutes. |
+
+`{Kind}` in events 5484 to 5488 is `Resume` or `Rejoin`. `{Failure}` in event 5402 is the `LiveKitJoinFailure`. Event 5497 carries the Twirp code name and the HTTP status (empty when no answer arrived).
+
+### HPD-Audio.LiveKit
+
+Ids 5500 to 5570, all in the category `HPD.Audio.LiveKit.LiveKitRoom`: rooms joined, left, and retried, participants selected and refused, calls bound to participants, tracks, endings, the outbound gap during recovery, DTMF and data on calls, SIP leg removal, transfers, dialing, and the startup warnings 5540, 5541, 5551, and 5570. Call lines carry the call's scope (`CallId`, `Route`, `Direction`); room lines carry `Room` and `RoomSid`.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5500 | `LiveKitRoomJoined` | Information | LiveKit room {Room} ({RoomSid}) joined as {Identity} on route {Route}; {Participants} other participant(s). |
+| 5501 | `LiveKitRoomLeft` | Information | LiveKit room {Room} left ({Kind}, {Reason}). |
+| 5502 | `LiveKitRoomJoinFailed` | Warning | Joining LiveKit room {Room} failed ({Failure}): {Detail} |
+| 5503 | `LiveKitRoomJoinRetry` | Information | Joining LiveKit room {Room} again in {DelayMilliseconds:F0} ms (attempt {Attempt}). |
+| 5504 | `LiveKitRoomReconnecting` | Warning | LiveKit room {Room} lost its session; its {Calls} call(s) are disconnected while it recovers. |
+| 5505 | `LiveKitRoomReconnected` | Information | LiveKit room {Room} recovered its session; its {Calls} call(s) are connected again. |
+| 5506 | `LiveKitRoomLeavingEmpty` | Information | The last call of LiveKit room {Room} ended; leaving the room. |
+| 5507 | `LiveKitPermissionsUpdated` | Debug | LiveKit room {Room}: track permissions set for {Calls} call(s) and {Recorders} recorder(s) (visibility {Visibility}). |
+| 5508 | `LiveKitRoomRequestFailed` | Warning | LiveKit room {Room}: {Request} failed. |
+| 5509 | `LiveKitAttributesUpdated` | Debug | LiveKit room {Room}: {Attributes} attribute(s) of this side updated. |
+| 5510 | `LiveKitParticipantSelected` | Debug | Participant {Identity} ({Kind}) is selected; admitting call {CallId}. |
+| 5511 | `LiveKitParticipantNotSelected` | Debug | Participant {Identity} ({Kind}) is not selected; it does not become a call. |
+| 5512 | `LiveKitParticipantRefused` | Warning | Participant {Identity} refused: {Detail} No track is published for them; they stay refused until they leave and rejoin. |
+| 5513 | `LiveKitCallBound` | Information | Call {CallId} is bound to participant {Identity} ({ParticipantSid}, {Kind}). |
+| 5514 | `LiveKitCallTrackPublished` | Debug | Call {CallId}: track {Cid} published as {TrackSid} on m-line {Mid}. |
+| 5515 | `LiveKitCallConnected` | Debug | Call {CallId}: the track is published and permitted for {Identity}; the call is connected. |
+| 5516 | `LiveKitCallSetupFailed` | Warning | Call {CallId} could not start ({Failure}). |
+| 5517 | `LiveKitCallAudioStarted` | Debug | Call {CallId}: receiving track {TrackSid} on m-line {Mid}. |
+| 5518 | `LiveKitCallAudioStopped` | Debug | Call {CallId}: track {TrackSid} stopped arriving ({Reason}). |
+| 5519 | `LiveKitCallParticipantLeft` | Information | Call {CallId}: participant {Identity} left ({Reason}); the call ends ({End}). |
+| 5520 | `LiveKitCallsEndedWithRoom` | Information | LiveKit room {Room}: the membership ended ({Kind}, {Reason}); {Calls} call(s) end ({End}). |
+| 5521 | `LiveKitCallTrackRefused` | Warning | Call {CallId}: track {TrackSid} is end-to-end encrypted ({Encryption}) and is not received; the call hears nothing from it. |
+| 5522 | `LiveKitCallSubscriptionFailed` | Warning | Call {CallId}: subscribing to track {TrackSid} failed ({Error}). |
+| 5523 | `LiveKitCallTrackUnpublishedByServer` | Warning | Call {CallId}: the server unpublished the call's track {TrackSid}; the call ends. |
+| 5524 | `LiveKitParticipantChangedHandlerFailed` | Warning | Call {CallId}: a ParticipantChanged handler threw. |
+| 5525 | `LiveKitCallReleased` | Debug | Call {CallId} ended ({End}): its track is unpublished and {Identity} is unsubscribed; they are not called again until they leave and rejoin. |
+| 5526 | `LiveKitCallReleaseFailed` | Debug | Call {CallId}: releasing its track or subscription failed. |
+| 5527 | `LiveKitCallOutboundPaused` | Debug | Call {CallId}: the room's media is down; outbound audio is dropped and counted until it is back. |
+| 5528 | `LiveKitCallOutboundResumed` | Information | Call {CallId}: outbound audio flows again; {DroppedMilliseconds:F0} ms ({DroppedFrames} frames) written meanwhile were dropped and are reported as not played. |
+| 5529 | `LiveKitCallTrackRepublished` | Information | Call {CallId}: its track {Cid} was published again as {TrackSid} after the room rejoined; sending on m-line {Mid}. |
+| 5530 | `LiveKitCallDtmfReceived` | Debug | Call {CallId}: a DTMF digit arrived from {Identity} on the data channel. |
+| 5531 | `LiveKitCallDtmfIgnored` | Debug | A sip_dtmf packet from {Identity} was ignored: {Reason} |
+| 5532 | `LiveKitCallDtmfSent` | Debug | Call {CallId}: sent {Digits} DTMF digit(s) to {Identity} as sip_dtmf packets. |
+| 5533 | `LiveKitCallDataDropped` | Debug | Call {CallId}: {Count} data message(s) from {Identity} dropped so far because a ReadDataAsync reader fell behind. |
+| 5540 | `LiveKitInsecureUrl` | Warning | LiveKit route {Route}: the URL {Url} is not encrypted (ws or http) and its host is not loopback; access tokens travel in clear. Use wss or https. |
+| 5541 | `LiveKitRoomVisibilityShared` | Warning | LiveKit route {Route}: track visibility is Room and {Kinds} participant kinds are selected; every participant hears the calls of the others. |
+| 5542 | `LiveKitRoomsStarting` | Information | LiveKit route {Route}: joining {Rooms} configured room(s) at {Url}. |
+| 5543 | `LiveKitRoomsStopped` | Information | LiveKit route {Route}: left {Rooms} room(s). |
+| 5544 | `LiveKitConfiguredRoomEnded` | Warning | LiveKit room {Room}: the membership ended ({Kind}, {Reason}); joining it again. |
+| 5545 | `LiveKitConfiguredRoomTakenOver` | Error | LiveKit room {Room}: another client joined with this side's identity; the room is not joined again (give each instance its own Identity, or leave it unset). |
+| 5546 | `LiveKitSipLegRemoved` | Information | Call {CallId}: SIP participant {Identity} removed from the room; its phone leg is hung up. |
+| 5547 | `LiveKitSipLegRemoveFailed` | Warning | Call {CallId}: removing SIP participant {Identity} failed ({Code}); its phone leg may stay in the room: {Detail} |
+| 5548 | `LiveKitTransferStarted` | Information | Call {CallId}: transferring SIP participant {Identity} to {Target}. |
+| 5549 | `LiveKitTransferCompleted` | Information | Call {CallId}: the transfer of {Identity} completed ({Reason}); the call ends as transferred. |
+| 5550 | `LiveKitTransferFailed` | Warning | Call {CallId}: the transfer of {Identity} failed ({Failure}, {Code}); the call goes on: {Detail} |
+| 5551 | `LiveKitSipLegsStayWithoutCredentials` | Warning | LiveKit route {Route}: RemoveSipOnHangUp is on but no API key and secret are configured, so a SIP participant's phone leg stays in the room when its call ends here (and SIP participants cannot be transferred). Configure ApiKey and ApiSecret, or set RemoveSipOnHangUp to false. |
+| 5552 | `LiveKitTransferLegLingered` | Debug | Call {CallId}: SIP participant {Identity} was still in the room {WaitMilliseconds:F0} ms after its transfer; the call ends as transferred. |
+| 5553 | `LiveKitDialStarted` | Information | Call {CallId}: dialing {To} through LiveKit SIP trunk {TrunkId} into room {Room} as {Identity}. |
+| 5554 | `LiveKitDialRoomCreated` | Debug | Call {CallId}: room {Room} created for the call (empty timeout {EmptyTimeoutSeconds:F0} s). |
+| 5555 | `LiveKitDialRequested` | Information | Call {CallId}: LiveKit SIP placed the call ({SipCallId}); participant {Identity} ({ParticipantSid}) joined the room. |
+| 5556 | `LiveKitDialStatus` | Information | Call {CallId}: SIP call status {Status}. |
+| 5557 | `LiveKitDialAnswered` | Information | Call {CallId}: answered. |
+| 5558 | `LiveKitDialFailed` | Warning | Call {CallId}: placing the call failed ({Failure}, {Code}): {Detail} |
+| 5559 | `LiveKitDialConfigurationError` | Error | Call {CallId}: LiveKit refused to place the call ({Code}); check the route's SIP trunk id {TrunkId} and that the API key has the SIP call grant: {Detail} |
+| 5560 | `LiveKitDialNotAnswered` | Warning | Call {CallId}: not answered within {TimeoutSeconds:F0} s (ringing timeout and grace); the call fails with no answer. |
+| 5561 | `LiveKitDialRoomDeleted` | Debug | Call {CallId}: room {Room}, created for the call, deleted after the call. |
+| 5562 | `LiveKitDialRoomKept` | Debug | Call {CallId}: room {Room} is kept after the call: {Reason}. |
+| 5563 | `LiveKitDialRoomCleanupFailed` | Warning | Call {CallId}: cleaning up room {Room} after the call failed ({Code}); the server closes it after its departure timeout: {Detail} |
+| 5564 | `LiveKitDialCanceled` | Information | Call {CallId}: hung up before LiveKit SIP was asked to place it; nothing was dialed. |
+| 5565 | `LiveKitDialIdentityMismatch` | Warning | Call {CallId}: LiveKit SIP created participant {Actual}, not {Expected}; the call follows {Expected} and removes {Actual} when it ends. |
+| 5570 | `LiveKitDataOffWithDialing` | Warning | LiveKit route {Route}: Data is off while Sip:TrunkId is set, so phone calls placed through LiveKit SIP cannot send or receive DTMF (LiveKit SIP carries DTMF only as data packets). Turn Data on. |
+
+### HPD-Media.Sctp
+
+Ids 5600 to 5630, all in the category `HPD.Media.Sctp.SctpAssociation`. Retransmissions (5610), discarded packets (5611), and drops (5630) are summaries written at most once every five seconds. Payloads never appear. On a LiveKit room, event 5602 appears when this side leaves: the server aborts the association then, and the warning is harmless.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5600 | `SctpAssociationEstablished` | Debug | SCTP association established (initiate collision: {Collision}; peer forward TSN: {ForwardTsn}, stream reset: {Reconfig}; packet size {PacketSize}). |
+| 5601 | `SctpAssociationShutDown` | Debug | SCTP association shut down gracefully. |
+| 5602 | `SctpAssociationAbortedByPeer` | Warning | SCTP association aborted by the peer: {Cause}. |
+| 5603 | `SctpAssociationAborted` | Information | SCTP association aborted by this side: {Reason}. |
+| 5604 | `SctpAssociationSetupFailed` | Warning | SCTP association could not be set up: {Reason}. |
+| 5605 | `SctpAssociationRestarted` | Warning | SCTP association restarted by the peer; data in flight is dropped and stream sequence numbers start over. |
+| 5606 | `SctpTransportClosed` | Information | SCTP association ended because its secure transport closed ({Kind}: {Reason}). |
+| 5607 | `SctpStaleCookie` | Debug | SCTP: the peer reported a stale cookie ({StalenessMicroseconds} us); setup restarts with a cookie preservative. |
+| 5608 | `SctpPeerError` | Debug | SCTP: the peer reported an error: {Cause}. |
+| 5610 | `SctpRetransmissions` | Debug | SCTP: {Chunks} chunks retransmitted in {Seconds:F1} s ({Timeouts} retransmission timeouts, {FastRetransmits} fast retransmits); congestion window {Cwnd} bytes, RTO {RtoMs} ms. |
+| 5611 | `SctpMalformedPackets` | Debug | SCTP: {Count} packets discarded in {Seconds:F1} s (bad checksum, wrong port or verification tag, or malformed chunks). |
+| 5620 | `SctpDataChannelOpened` | Debug | SCTP: data channel {Id} ({Label}) opened (ordered: {Ordered}, max retransmits: {MaxRetransmits}, max lifetime: {MaxLifetime}). |
+| 5621 | `SctpDataChannelClosed` | Debug | SCTP: data channel {Id} ({Label}) closed ({Reason}). |
+| 5622 | `SctpDataChannelRemoteClose` | Debug | SCTP: the peer reset stream {Id}; data channel {Label} closes. |
+| 5623 | `SctpStreamResetRefused` | Information | SCTP: the peer answered the reset of {StreamCount} streams with {Result}; their channels close on this side only. |
+| 5630 | `SctpMessagesDropped` | Debug | SCTP: data messages dropped in {Seconds:F1} s: {NoChannel} on streams with no channel, {ReceiveQueueFull} from full lossy receive queues, {SendBufferFull} from full lossy send buffers, {Abandoned} abandoned (retransmit or lifetime limit), {TooLarge} too large, {UnsupportedPpid} with an unsupported PPID. |
 
 ### HPD-RealtimeMedia.Hosting
 
@@ -410,8 +643,9 @@ Ids 6100 to 6100, 1 event.
 | --- | --- | --- | --- | --- |
 | `audio-calls-host` | Otherwise | At 90% or more of `MaxCalls` | The host is stopped | `activeCalls`, `maxCalls` when set |
 | `sip-{name}`, one per SIP endpoint | The endpoint runs, its registration trunks are registered, its pinged trunks answer | A registration trunk is not registered, or a trunk with `OptionsPing` is down | Before the endpoint starts and after it stops | `trunks`, `registrationTrunks`, `registeredTrunks`, `pingedTrunks`, `unreachableTrunks`, `trunkCalls` |
+| `livekit`, or `livekit-{route}` for a LiveKit route not named `livekit` | Every configured room is joined | A configured room is joining, recovering its session, or retrying its join | Before the rooms start and after they stop, a configured room failing for `ReconnectTimeout` or longer, or one taken over by another client with the same identity | `configuredRooms`, `joinedRooms`, `pendingRooms`, `failingRooms`, `rooms`, `calls` |
 
-The names are `AudioCallsHealthChecksBuilderExtensions.HostCheckName` and `SipCheckPrefix` plus the endpoint's name. The data holds counts only.
+The names are `AudioCallsHealthChecksBuilderExtensions.HostCheckName`, `SipCheckPrefix` plus the endpoint's name, and `LiveKitCheckName(routeName)` (`LiveKitCheck` is `livekit`). Rooms joined on demand do not affect the LiveKit check. The data holds counts only.
 
 ## Related
 

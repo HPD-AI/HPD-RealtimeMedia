@@ -168,17 +168,17 @@ The validator then requires the signaling rules, and reports every rule broken a
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 26 fixtures for contract version `2.3.0`. Every
+`contracts/conformance/signaling.json` holds 27 fixtures for contract version `2.3.0`. Every
 client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types,
 the endpoint itself, and `AudioCallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
 | `request` | 6 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult`; for a refused request, `responseContentType` and `expectedReason` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response, or throws an error with reason `expectedReason` and status `responseStatus`. |
-| `refusal` | 20 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
+| `refusal` | 21 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
 
 The request fixtures cover a new call, a renegotiation at `/calls/offer`, a `restart_pc` offer,
-trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the eighteen reasons, plus two that must give
+trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the nineteen reasons, plus two that must give
 `unexpected_response` (an unknown reason and an HTML error page), which the server's test skips.
 
 In TypeScript, `conformance.mjs` runs them against the built package: `errorFromResponse` for the

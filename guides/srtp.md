@@ -208,6 +208,13 @@ any of them fails. Its `Handshake` holds the completed handshake, so for a call
 `(call as WebRtcAudioCall)?.PeerConnection.Handshake?.NegotiatedSrtpProfile` is the profile in use.
 [Peer Connection](/reference/peer-connection#create-a-connection) shows the provider in place.
 
+With `SecureHandshakeOptions.ApplicationData = true`, the association stays open after the handshake and
+`result.ApplicationData` (an `ISecureApplicationDataTransport`) carries its application data, such as SCTP for data
+channels (RFC 8261). `BouncyCastleDtlsSrtpHandshake` then keeps reading the path for DTLS records, which also answers a
+retransmitted final flight, until that transport is disposed, which sends `close_notify`. The peer's `close_notify` or a
+fatal alert ends it with that reason, and the cancellation token bounds only the handshake. A `WebRtcPeerConnection`
+sets it when data channels are on; see [Data Channels](/guides/data-channels).
+
 `result.NegotiatedSrtpProfile` is the profile the DTLS server chose from the client's offer.
 `Derive` throws `NotSupportedException` for a profile it does not know and
 `InvalidOperationException` if the exporter produces nothing. To key from another source, implement
