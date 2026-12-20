@@ -1,12 +1,12 @@
 # Place A Call
 
-This guide shows how HPD-RealtimeMedia starts a call as the offering side, and how to answer calls over signaling of your own instead of `WebRtcAudioCallEndpoint`. It is for developers connecting two HPD processes, calling out to a browser, or carrying SDP over a transport other than the endpoint's HTTP.
+This guide shows how HPD-RealtimeMedia starts a call as the offering side, and how to answer calls over signaling of your own instead of `WebRtcCallEndpoint`. It is for developers connecting two HPD processes, calling out to a browser, or carrying SDP over a transport other than the endpoint's HTTP.
 
 ## When To Use This
 
-`WebRtcAudioCallEndpoint` only answers: a client posts an offer and the endpoint replies. Use this guide when your side must write the offer, or when the offer arrives over a WebSocket, a queue, or any other channel. In both cases you carry the SDP strings, and you own each `WebRtcAudioCall` you create: no handler runs for it, and you dispose it, or call `HangUpAsync`, to hang up. [Signaling](/concepts/signaling) explains what the descriptions contain.
+`WebRtcCallEndpoint` only answers: a client posts an offer and the endpoint replies. Use this guide when your side must write the offer, or when the offer arrives over a WebSocket, a queue, or any other channel. In both cases you carry the SDP strings, and you own each `WebRtcCall` you create: no handler runs for it, and you dispose it, or call `HangUpAsync`, to hang up. [Signaling](/concepts/signaling) explains what the descriptions contain.
 
-To place a phone call or a SIP call, use `IAudioCallDialer` instead, as [Place A Phone Call](/getting-started/place-a-phone-call) shows. To keep one `AudioCallHost` handler for calls your own signaling creates, admit them through `AudioCallHost.AdmitAsync`; see [AudioCallHost](/reference/audio-call-host).
+To place a phone call or a SIP call, use `ICallDialer` instead, as [Place A Phone Call](/getting-started/place-a-phone-call) shows. To keep one `CallHost` handler for calls your own signaling creates, admit them through `CallHost.AdmitAsync`; see [CallHost](/reference/call-host).
 
 ## Offer, Then Accept The Answer
 
@@ -23,10 +23,10 @@ WaitForConnectedAsync <======== ICE, DTLS, SRTP ========>
                       state Connected
 ```
 
-1. `WebRtcAudioCall.OfferAsync(options, id, ct)` binds the socket, gathers local candidates for up to `GatheringTimeout`, and writes the offer. The call stays `New`. `id` names the call; leave it null for a random one such as `pc_3f9a0c51d2e87b46`, the form `WebRtcAudioCall.NewId()` returns. Because `id` comes before the cancellation token, pass a token by name (`cancellationToken: ct`) when you leave `id` out.
+1. `WebRtcCall.OfferAsync(options, id, ct)` binds the socket, gathers local candidates for up to `GatheringTimeout`, and writes the offer. The call stays `New`. `id` names the call; leave it null for a random one such as `pc_3f9a0c51d2e87b46`, the form `WebRtcCall.NewId()` returns. Because `id` comes before the cancellation token, pass a token by name (`cancellationToken: ct`) when you leave `id` out.
 2. Send `LocalDescription` to the peer. It carries every local candidate and `a=end-of-candidates`; HPD sends no candidates later.
 3. Pass the peer's answer to `AcceptAnswerAsync(answerSdp)`. The call moves to `Connecting` and connects in the background.
-4. Await `WaitForConnectedAsync`. It completes when ICE and DTLS finish, or throws an `AudioCallException` with `ice_failed` or `dtls_failed`, or `invalid_state` if the call is hung up first.
+4. Await `WaitForConnectedAsync`. It completes when ICE and DTLS finish, or throws a `CallException` with `ice_failed` or `dtls_failed`, or `invalid_state` if the call is hung up first.
 
 If the peer trickles candidates after its answer, pass each to `AddRemoteCandidateAsync`.
 
@@ -48,26 +48,26 @@ The repository's tests pass `"not sdp"` to `AcceptAnswerAsync`, get `answer_reje
 
 ### What The Offering Side Cannot Do
 
-- **Start a renegotiation or an ICE restart.** `WebRtcAudioCall` has no method that writes a later offer. Only the peer can send one, and it goes to `RenegotiateAsync`, which needs a connected call. A peer-driven ICE restart on a call HPD offered has not been verified.
-- **Offer through the endpoint.** `WebRtcAudioCallEndpoint` and `@hpd/realtime-media-client` cover the browser-offers case only; the client always writes the offer.
+- **Start a renegotiation or an ICE restart.** `WebRtcCall` has no method that writes a later offer. Only the peer can send one, and it goes to `RenegotiateAsync`, which needs a connected call. A peer-driven ICE restart on a call HPD offered has not been verified.
+- **Offer through the endpoint.** `WebRtcCallEndpoint` and `@hpd/realtime-media-client` cover the browser-offers case only; the client always writes the offer.
 - **Trickle its own candidates.** They are all in `LocalDescription`.
 
 ## Two HPD Calls In One Process
 
-This program places a call from one `WebRtcAudioCall` to another over loopback and sends a second of tone between them. It follows the shape of the repository's own offer-and-answer test. Create a console project with `dotnet new console`, add `HPD-RealtimeMedia`, and replace `Program.cs`:
+This program places a call from one `WebRtcCall` to another over loopback and sends a second of tone between them. It follows the shape of the repository's own offer-and-answer test. Create a console project with `dotnet new console`, add `HPD-RealtimeMedia`, and replace `Program.cs`:
 
 ```csharp
 using System.Buffers.Binary;
 using System.Net;
 using HPD.Audio.Primitives;
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with { BindAddress = IPAddress.Loopback };
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with { BindAddress = IPAddress.Loopback };
 
 // The offering side writes an offer; the answering side answers it.
-await using WebRtcAudioCall offerer = await WebRtcAudioCall.OfferAsync(options);
-await using WebRtcAudioCall answerer = await WebRtcAudioCall.AnswerAsync(offerer.LocalDescription, options);
+await using WebRtcCall offerer = await WebRtcCall.OfferAsync(options);
+await using WebRtcCall answerer = await WebRtcCall.AnswerAsync(offerer.LocalDescription, options);
 await offerer.AcceptAnswerAsync(answerer.LocalDescription);
 
 await Task.WhenAll(offerer.WaitForConnectedAsync(), answerer.WaitForConnectedAsync())
@@ -75,10 +75,10 @@ await Task.WhenAll(offerer.WaitForConnectedAsync(), answerer.WaitForConnectedAsy
 Console.WriteLine($"Offerer {offerer.State}, answerer {answerer.State}");
 
 // One second of a 440 Hz tone from the offerer to the answerer.
-Task<int> received = ReceiveAsync(answerer.InboundAudio, frames: 50);
-await SendToneAsync(offerer.OutboundAudio, 440, frames: 50);
+Task<int> received = ReceiveAsync(answerer.Audio.Inbound, frames: 50);
+await SendToneAsync(offerer.Audio.Outbound, 440, frames: 50);
 Console.WriteLine($"Answerer received {await received.WaitAsync(TimeSpan.FromSeconds(10))} frames " +
-    $"at {answerer.InboundAudio.Format.SampleRate} Hz");
+    $"at {answerer.Audio.Inbound.Format.SampleRate} Hz");
 
 static async Task SendToneAsync(IAudioSink sink, double frequency, int frames)
 {
@@ -128,15 +128,15 @@ Answerer received 50 frames at 48000 Hz
 The browser can answer instead. This sketch follows the "HPD offers" path of the repository's browser harness: the page fetches HPD's offer from `GET /hpd-offer`, answers it with a plain `RTCPeerConnection`, and posts the answer SDP to `POST /hpd-answer`. It keeps one pending offer at a time. The server echoes the audio:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
-WebRtcAudioCall? pending = null; // one offer at a time in this sketch
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc;
+WebRtcCall? pending = null; // one offer at a time in this sketch
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -144,7 +144,7 @@ app.UseStaticFiles();
 // HPD writes the offer; the page fetches it as plain SDP.
 app.MapGet("/hpd-offer", async () =>
 {
-    WebRtcAudioCall call = await WebRtcAudioCall.OfferAsync(options);
+    WebRtcCall call = await WebRtcCall.OfferAsync(options);
     if (Interlocked.Exchange(ref pending, call) is { } unanswered)
     {
         await unanswered.DisposeAsync();
@@ -166,7 +166,7 @@ app.MapPost("/hpd-answer", async (HttpRequest request) =>
     {
         await call.AcceptAnswerAsync(answerSdp);
     }
-    catch (AudioCallException exception)
+    catch (CallException exception)
     {
         await call.DisposeAsync();
         return Results.BadRequest($"{exception.Reason}: {exception.Message}");
@@ -178,7 +178,7 @@ app.MapPost("/hpd-answer", async (HttpRequest request) =>
 
 app.Run();
 
-static async Task EchoAsync(WebRtcAudioCall call)
+static async Task EchoAsync(WebRtcCall call)
 {
     await using (call)
     {
@@ -186,16 +186,16 @@ static async Task EchoAsync(WebRtcAudioCall call)
         {
             await call.WaitForConnectedAsync();
         }
-        catch (AudioCallException exception)
+        catch (CallException exception)
         {
             Console.WriteLine($"Not connected: {exception.Reason}");
             return;
         }
 
         Console.WriteLine("Call connected");
-        await foreach (AudioFrame frame in call.ReadAudioAsync())
+        await foreach (AudioFrame frame in call.Audio.ReadAsync())
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
 
         Console.WriteLine($"Ended: {call.End} {call.Failure}");
@@ -203,7 +203,7 @@ static async Task EchoAsync(WebRtcAudioCall call)
 }
 ```
 
-No host runs this call, so `EchoAsync` waits for it to connect itself, then reads `InboundAudio` until it completes, which happens when the call fails or closes, then prints why it ended. Leaving the `await using` block hangs up the call.
+No host runs this call, so `EchoAsync` waits for it to connect itself, then reads `Audio.Inbound` until it completes, which happens when the call fails or closes, then prints why it ended. Leaving the `await using` block hangs up the call.
 
 The page, as `wwwroot/index.html`, waits for its own ICE gathering before it posts, because the sketch has no route for trickled candidates:
 
@@ -245,37 +245,37 @@ Open the page in Chrome on the same machine, wear headphones, and click **Answer
 
 ## Answer With Your Own Signaling
 
-On the answering side, `WebRtcAudioCall.AnswerAsync(offerSdp, options)` answers the offer and starts connecting at once; send `LocalDescription` back. Later candidates from the peer go to `AddRemoteCandidateAsync(candidate, sdpMid)`, and later offers to `RenegotiateAsync`. [Signaling](/concepts/signaling#bring-your-own-signaling) has the basic sample. Two details matter in practice:
+On the answering side, `WebRtcCall.AnswerAsync(offerSdp, options)` answers the offer and starts connecting at once; send `LocalDescription` back. Later candidates from the peer go to `AddRemoteCandidateAsync(candidate, sdpMid)`, and later offers to `RenegotiateAsync`. [Signaling](/concepts/signaling#bring-your-own-signaling) has the basic sample. Two details matter in practice:
 
 - `AddRemoteCandidateAsync` treats an empty candidate as the end-of-candidates marker: once every candidate pair has failed, the call fails with `ice_failed` at once. A candidate the call cannot use, such as Chrome's mDNS `.local` names, a `tcp` candidate, or a line that does not parse, is ignored rather than thrown.
 - `ReadStateChangesAsync` can be read by any number of readers at once. Each reader starts with the current state, sees every later change, and ends after `Closed`.
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
+using HPD.Calls;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 public static class Answering
 {
     // Your transport delivered an offer: answer it and send LocalDescription back.
-    public static async Task<WebRtcAudioCall> AnswerAsync(string offerSdp)
+    public static async Task<WebRtcCall> AnswerAsync(string offerSdp)
     {
-        WebRtcAudioCall call = await WebRtcAudioCall.AnswerAsync(offerSdp, RealtimeMediaDefaults.WebRtc);
+        WebRtcCall call = await WebRtcCall.AnswerAsync(offerSdp, RealtimeMediaDefaults.WebRtc);
         _ = WatchAsync(call);
         return call;
     }
 
     // Your transport delivered a trickled candidate.
-    public static async Task AddCandidateAsync(WebRtcAudioCall call, string candidate, string? sdpMid)
+    public static async Task AddCandidateAsync(WebRtcCall call, string candidate, string? sdpMid)
     {
         // A candidate the call cannot use, such as an mDNS .local name, is ignored.
         await call.AddRemoteCandidateAsync(candidate, sdpMid);
     }
 
     // Prints each state until the call closes.
-    private static async Task WatchAsync(WebRtcAudioCall call)
+    private static async Task WatchAsync(WebRtcCall call)
     {
-        await foreach (AudioCallState state in call.ReadStateChangesAsync())
+        await foreach (CallState state in call.ReadStateChangesAsync())
         {
             Console.WriteLine($"Call {state}{(call.Failure is { } reason ? $" ({reason})" : "")}");
         }
@@ -283,13 +283,13 @@ public static class Answering
 }
 ```
 
-When the offer cannot be answered, `AnswerAsync` throws an `AudioCallException`, such as `offer_rejected`, `no_common_codec`, or `ice_failed`, and returns no call. Send the reason back over your signaling so the peer can stop waiting.
+When the offer cannot be answered, `AnswerAsync` throws a `CallException`, such as `offer_rejected`, `no_common_codec`, or `ice_failed`, and returns no call. Send the reason back over your signaling so the peer can stop waiting.
 
 ## Pitfalls
 
 ### Audio Written Before The Call Connects Is Lost
 
-`OutboundAudio` drops frames until the call is `Connected`. Await `WaitForConnectedAsync` first.
+`Audio.Outbound` drops frames until the call is `Connected`. Await `WaitForConnectedAsync` first.
 
 ### The Offer Is Never Answered
 

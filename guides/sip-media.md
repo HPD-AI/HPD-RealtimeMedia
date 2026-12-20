@@ -1,26 +1,26 @@
 # SIP Media
 
-This guide runs the media of a SIP call yourself with `SipSdpNegotiator` and `SipRtpMedia`: the SDP offer and answer for one audio stream, and the RTP session that carries it. It is for developers who bring their own SIP signaling, or who need the layer beneath `SipAudioCall`.
+This guide runs the media of a SIP call yourself with `SipSdpNegotiator` and `SipRtpMedia`: the SDP offer and answer for one audio stream, and the RTP transport and audio pipeline that carry it. It is for developers who bring their own SIP signaling, or who need the layer beneath `SipCall`.
 
 ## When To Use This
 
-Most applications do not need this page. [`SipEndpoint`](/guides/sip-calls) answers and places SIP calls through trunks, and each [`SipAudioCall`](/reference/sip-audio-call) runs its media with exactly these two types: a `SipSdpNegotiator` behind its session's description handler and a `SipRtpMedia` beneath its audio endpoints. Use them directly when the call model does not fit: another SIP stack, a B2BUA of your own, or media tests.
+Most applications do not need this page. [`SipEndpoint`](/guides/sip-calls) answers and places SIP calls through trunks, and each [`SipCall`](/reference/sip-call) runs its media with exactly these two types: a `SipSdpNegotiator` behind its session's description handler and a `SipRtpMedia` beneath its audio endpoints. Use them directly when the call model does not fit: another SIP stack, a B2BUA of your own, or media tests.
 
-On their own, the negotiator and the media handle SDP and RTP and send no SIP messages. The signaling hands them the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP they write. With `HPD-Media.Sip`, [`SipInviteSession`](/reference/sip-invite-session) carries session descriptions as opaque bodies through an `ISipSessionDescriptionHandler`: put a `SipSdpNegotiator` behind that handler, as `SipAudioCall` does.
+On their own, the negotiator and the media handle SDP and RTP and send no SIP messages. The signaling hands them the SDP bodies of INVITE, re-INVITE, UPDATE, 183, 200, and ACK, and sends the SDP they write. With `HPD-Media.Sip`, [`SipInviteSession`](/reference/sip-invite-session) carries session descriptions as opaque bodies through an `ISipSessionDescriptionHandler`: put a `SipSdpNegotiator` behind that handler, as `SipCall` does.
 
 `HPD-RealtimeMedia` brings the package; a project without it adds it:
 
 ```bash
-dotnet add package HPD-Audio.Sip
+dotnet add package HPD-Calls.Sip
 ```
 
-The package is Native AOT and trim safe. Its types are in `HPD.Audio.Sip`:
+The package is Native AOT and trim safe. Its types are in `HPD.Calls.Sip`:
 
 | Type | Job |
 | --- | --- |
 | [`SipSdpNegotiator`](/reference/sip-sdp-negotiator) | RFC 3264 offer/answer for one dialog: creates offers, answers offers, applies answers, including provisional ones. |
-| `SipRtpMedia` | Binds the RTP/RTCP port pair, starts the `RtpAudioSession` for negotiated media, and applies renegotiations. |
-| `SipMediaOptions` | Codecs, telephone events, packet time, rtcp-mux, SDES, hold style, latching, media timeout, idle fill, DTMF, jitter buffer, pacing. |
+| `SipRtpMedia` | Binds the RTP/RTCP port pair, starts the `RtpTransport` and the `AudioPipeline` for negotiated media, and applies renegotiations. |
+| `SipMediaOptions` | Codecs, telephone events, packet time, rtcp-mux, SDES, hold style, latching, media timeout, idle fill, DTMF, jitter buffer, send scheduling. |
 | `SipNegotiatedMedia` | What one exchange produced: the media map, remote addresses, rtcp-mux, SRTP keys, the send packet time, and what changed. |
 | `SipSdpException` | A description that cannot be used, with a `SipSdpFailure` your signaling turns into a status such as 488. |
 
@@ -30,9 +30,9 @@ This program binds two media endpoints on loopback, has one offer and the other 
 
 ```csharp
 using System.Net;
-using HPD.Audio.Calls;
 using HPD.Audio.Rtp;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 using HPD.Media.Rtp.Audio;
 using HPD.Media.Sdp;
 
@@ -48,8 +48,8 @@ string offer = alice.CreateOffer();
 SipNegotiatedMedia aliceNegotiated = await alice.ApplyAnswerAsync(answer);
 
 var received = new TaskCompletionSource<RtpTelephoneEventObservation>();
-RtpAudioSession aliceSession = await aliceMedia.StartAsync(aliceNegotiated, inbound: null);
-RtpAudioSession bobSession = await bobMedia.StartAsync(
+AudioPipeline alicePipeline = await aliceMedia.StartAsync(aliceNegotiated, inbound: null);
+AudioPipeline bobPipeline = await bobMedia.StartAsync(
     bobNegotiated,
     inbound: null,
     new SipRtpMediaHandlers { TelephoneEventReceived = digit => received.TrySetResult(digit) });
@@ -57,19 +57,19 @@ RtpAudioSession bobSession = await bobMedia.StartAsync(
 Console.WriteLine($"{aliceNegotiated.MediaMap.PrimaryFormat.EncodedFormat.Encoding}, {aliceNegotiated.Suite?.ToString() ?? "plain RTP"}, " +
     $"{aliceNegotiated.SendPacketTime.TotalMilliseconds} ms packets, rtcp-mux {aliceNegotiated.RtcpMux}");
 
-await aliceSession.SendDtmfAsync(new[] { DtmfDigit.Five }, TimeSpan.FromMilliseconds(100));
+await alicePipeline.SendDtmfAsync(new[] { DtmfDigit.Five }, TimeSpan.FromMilliseconds(100));
 RtpTelephoneEventObservation digit = await received.Task.WaitAsync(TimeSpan.FromSeconds(2));
 Console.WriteLine($"Bob received event {digit.Code}, {digit.Duration.TotalMilliseconds} ms");
 
 // Alice puts Bob on hold with a sendonly re-offer, then resumes.
 (string holdAnswer, SipNegotiatedMedia bobHeld) = await bob.AnswerAsync(alice.CreateOffer(SdpMediaDirection.SendOnly));
-bobSession = await bobMedia.ApplyAsync(bobHeld);
-aliceSession = await aliceMedia.ApplyAsync(await alice.ApplyAnswerAsync(holdAnswer));
+bobPipeline = await bobMedia.ApplyAsync(bobHeld);
+alicePipeline = await aliceMedia.ApplyAsync(await alice.ApplyAnswerAsync(holdAnswer));
 Console.WriteLine($"Bob on hold: {bobHeld.MediaMap.LocalDirection}, changed {bobHeld.Changes}");
 
 (string resumeAnswer, SipNegotiatedMedia bobResumed) = await bob.AnswerAsync(alice.CreateOffer());
-bobSession = await bobMedia.ApplyAsync(bobResumed);
-aliceSession = await aliceMedia.ApplyAsync(await alice.ApplyAnswerAsync(resumeAnswer));
+bobPipeline = await bobMedia.ApplyAsync(bobResumed);
+alicePipeline = await aliceMedia.ApplyAsync(await alice.ApplyAnswerAsync(resumeAnswer));
 Console.WriteLine($"Bob resumed: {bobResumed.MediaMap.LocalDirection}, changed {bobResumed.Changes}");
 ```
 
@@ -82,7 +82,7 @@ Bob on hold: RecvOnly, changed Direction
 Bob resumed: SendRecv, changed Direction
 ```
 
-Read and write audio on the session as on any [RTP audio session](/guides/rtp-audio-session): `InboundAudio` gives decoded 8 kHz frames, and `OutboundAudio` takes frames of any size, regrouped into packets of the send packet time.
+Read and write audio on the pipeline as on any [audio pipeline](/guides/audio-pipeline): `InboundAudio` gives decoded 8 kHz frames, and `OutboundAudio` takes frames of any size, regrouped into packets of the send packet time. `SipRtpMedia.Transport` is the pipeline's [`RtpTransport`](/reference/rtp-transport).
 
 With the defaults, Alice's offer looks like this (the session id and ports differ every run):
 
@@ -111,7 +111,7 @@ A UAS answers the INVITE's offer and starts media. A `SipSdpException` means the
 ```csharp
 using System.Net;
 using HPD.Audio.Rtp;
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Transport;
 
 public sealed class SipCallMedia : IAsyncDisposable
@@ -126,7 +126,7 @@ public sealed class SipCallMedia : IAsyncDisposable
         negotiator = new SipSdpNegotiator(options, media.LocalAddresses);
     }
 
-    public RtpAudioSession? Session { get; private set; }
+    public AudioPipeline? Pipeline { get; private set; }
 
     // The SDP for the 200 OK, or null to answer 488.
     public async Task<string?> AnswerInviteAsync(string offer, CancellationToken cancellationToken)
@@ -134,7 +134,7 @@ public sealed class SipCallMedia : IAsyncDisposable
         try
         {
             (string answer, SipNegotiatedMedia negotiated) = await negotiator.AnswerAsync(offer, cancellationToken: cancellationToken);
-            Session = await media.StartAsync(
+            Pipeline = await media.StartAsync(
                 negotiated,
                 inbound: null,
                 new SipRtpMediaHandlers { Alert = alert => Console.WriteLine($"media alert: {alert}") },
@@ -159,8 +159,8 @@ public sealed class SipCallMedia : IAsyncDisposable
                 Console.WriteLine("The peer removed the audio stream; end the call or keep it without media.");
             }
 
-            // The same session when it took the change in place, else its replacement.
-            Session = await media.ApplyAsync(updated, cancellationToken);
+            // The same pipeline when it took the change in place, else its replacement.
+            Pipeline = await media.ApplyAsync(updated, cancellationToken);
             return answer;
         }
         catch (SipSdpException ex)
@@ -182,27 +182,27 @@ A UAC offers in the INVITE. A 183 Session Progress with SDP is a provisional ans
 
 ```csharp
 using HPD.Audio.Rtp;
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 
 public static class OutboundMedia
 {
     // A 183 Session Progress with SDP.
-    public static async Task<RtpAudioSession> OnSessionProgressAsync(SipSdpNegotiator negotiator, SipRtpMedia media, string answer)
+    public static async Task<AudioPipeline> OnSessionProgressAsync(SipSdpNegotiator negotiator, SipRtpMedia media, string answer)
     {
         SipNegotiatedMedia early = await negotiator.ApplyAnswerAsync(answer, provisional: true);
         return await media.StartAsync(early, inbound: null);
     }
 
     // A 200 OK. Pass null for a 200 without SDP.
-    public static async Task<RtpAudioSession> OnOkAsync(SipSdpNegotiator negotiator, SipRtpMedia media, string? answer)
+    public static async Task<AudioPipeline> OnOkAsync(SipSdpNegotiator negotiator, SipRtpMedia media, string? answer)
     {
         if (answer is null)
         {
-            return media.Session ?? throw new InvalidOperationException("No early media was started.");
+            return media.Pipeline ?? throw new InvalidOperationException("No early media was started.");
         }
 
         SipNegotiatedMedia final = await negotiator.ApplyAnswerAsync(answer);
-        return media.Session is null
+        return media.Pipeline is null
             ? await media.StartAsync(final, inbound: null)
             : await media.ApplyAsync(final);
     }
@@ -229,7 +229,7 @@ A direction stated at the session level applies to every media section that stat
 
 ## Apply Renegotiations
 
-`ApplyAsync` keeps the running session when it can: a new remote goes through `RtpAudioSession.UpdateRemote`, new codecs or a narrower direction through `UpdateMediaMap`, and new SDES keys through `UpdateKeyingAsync`. A change the session cannot take in place replaces it: rtcp-mux turned on or off, plain RTP to SRTP or back, a new send packet time, a direction the session did not start with, or a new sending codec. Use the session `ApplyAsync` returns; the inbound sink and handlers passed to `StartAsync` carry over to a replacement.
+`ApplyAsync` keeps the running transport and pipeline when it can: a new remote goes through `RtpTransport.UpdateRemote`, new codecs or a narrower direction through `RtpTransport.Apply` and `AudioPipeline.UpdateMediaMap`, and new SDES keys through `RtpTransport.UpdateKeyingAsync`. A change the session cannot take in place replaces it: rtcp-mux turned on or off, plain RTP to SRTP or back, a new send packet time, a direction the session did not start with, or a new sending codec. Use the session `ApplyAsync` returns; the inbound sink and handlers passed to `StartAsync` carry over to a replacement.
 
 An unchanged re-offer gets a byte-identical answer, with the same `o=` version and the same keys, and media whose `Changes` is `SipMediaChange.None`. The `o=` version increases only when the local description changes.
 
@@ -237,11 +237,11 @@ An unchanged re-offer gets a byte-identical answer, with the same `o=` version a
 
 **RTCP.** By default RTCP runs on the RTP port + 1, advertised with `a=rtcp`. The remote RTCP address is the peer's `a=rtcp` address and port (RFC 3605), or its RTP address and that port, or else its RTP port + 1. An offer with `a=rtcp-mux` is answered with mux (`AcceptRtcpMux`), and the RTCP socket is closed. `OfferRtcpMux` offers it; the RTCP port stays reserved until the answer says which is used. Disposing sends an RTCP BYE.
 
-**Latching.** With `Latching` set (the default, `RtpLatchingMode.Follow`), the session sends media back to the address the peer's valid packets come from, so audio flows when a NAT rewrites the peer's signaled address. [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat) covers the probation rules and the security trade-off.
+**Latching.** With `Latching` set (the default, `RtpLatchingMode.Follow`), the transport sends media back to the address the peer's valid packets come from, so audio flows when a NAT rewrites the peer's signaled address. [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat) covers the probation rules and the security trade-off.
 
 **Idle fill.** `IdleFill = RtpIdleFill.Silence` (the default) sends encoded silence every packet time while you write nothing, because PBX RTP timeouts and NAT bindings expect continuous RTP. `RtpIdleFill.ComfortNoise` sends an RFC 3389 packet when idling starts and every second after; it needs `ComfortNoise = true` so comfort noise is negotiated. Received comfort noise is rendered whenever the peer lists it and the jitter buffer is on.
 
-**Media timeout.** `Inactivity` waits 30 s for the first packet and 15 s between packets, suspended while this side does not receive. When it expires, the `Alert` handler gets `RtpSessionAlert.MediaTimeout`, once until media resumes; your signaling decides whether to send BYE. The same handler gets `RtpSessionAlert.KeyExpired` when an SDES key reaches its lifetime; see [SRTP With SDES](/guides/srtp-sdes#rekey).
+**Media timeout.** `Inactivity` waits 30 s for the first packet and 15 s between packets, suspended while this side does not receive. When it expires, the `Alert` handler gets `RtpTransportAlert.MediaTimeout`, once until media resumes; your signaling decides whether to send BYE. The same handler gets `RtpTransportAlert.KeyExpired` when an SDES key reaches its lifetime; see [SRTP With SDES](/guides/srtp-sdes#rekey).
 
 ## Options
 
@@ -269,7 +269,7 @@ An unchanged re-offer gets a byte-identical answer, with the same `o=` version a
 | `IdleFill` | `RtpIdleFill` | `Silence` | What is sent while you write no audio. |
 | `Dtmf` | `RtpDtmfOptions` | `new()` | How DTMF is sent and received; see [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options). |
 | `JitterBuffer` | `RtpJitterBufferOptions?` | null | The inbound jitter buffer. |
-| `Pacing` | `RtpPacingOptions?` | `new()` | Outbound pacing; null sends each frame as written. |
+| `Scheduling` | `AudioSendScheduling?` | `new()` | Outbound scheduling one frame duration apart; null sends each frame as written. |
 | `RtcpInterval` | `TimeSpan` | 5 s | The mean RTCP report interval. |
 | `ResolveHost` | `Func<string, CancellationToken, ValueTask<IPAddress[]>>?` | null | Resolves a host name in `c=` or `a=rtcp`; null uses `Dns.GetHostAddressesAsync`. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock behind latching, the media timeout, and DTMF timing. |
@@ -280,9 +280,9 @@ An unchanged re-offer gets a byte-identical answer, with the same `o=` version a
 
 `advertised` is what the peer sends media to. Behind a NAT that forwards the ports, pass the public address; a private address the peer cannot reach means no audio arrives. Latching solves the other direction only: a peer whose own signaled address is wrong.
 
-### Ignoring The Session ApplyAsync Returns
+### Ignoring The Pipeline ApplyAsync Returns
 
-After a replacement, the old session is disposed. Keep writing to the returned session's `OutboundAudio`.
+After a replacement, the old transport and pipeline are disposed. Keep writing to the returned pipeline's `OutboundAudio`.
 
 ### Calling ApplyAnswerAsync For A 200 Without SDP
 

@@ -65,8 +65,8 @@ The media keys every RTP call kind shares, which `WebRtc` reads too:
 | `Codecs` | list | The codecs in preference order: `Opus`, `PCMU`, `PCMA`, `L16`. |
 | `RtcpInterval` | text | The RTCP report interval. Default 00:00:05. |
 | `TelephoneEvents` | text | Whether RFC 4733 telephone events are negotiated. Default true. |
-| `DetectInBandDtmf` | text | Whether DTMF tones in the audio are detected. Default false. |
-| `InboundFrameCapacity` | text | How many inbound frames a call queues for its handler. Default 50. |
+| `Audio.DetectInBandDtmf` | text | Whether DTMF tones in the audio are detected. Default false. |
+| `Audio.InboundFrameCapacity` | text | How many inbound frames a call queues for its handler. Default 50. |
 | `ResamplerQuality` | text | The resampler quality: `Standard` or `LowLatency`. |
 | `JitterBuffer` | section | The jitter buffer of received audio. |
 
@@ -194,8 +194,8 @@ The pings go to the trunk's `Address` over its `Transport`, with its credentials
 | `MaxMessageBytes` | text | The largest media socket message in bytes. Default 65536. |
 | `ConcealTimestampGaps` | text | Whether gaps in the carrier's timestamps are filled. Default true. |
 | `MaxConcealedGap` | text | The longest gap filled. Default 00:00:01. |
-| `InboundFrameCapacity` | text | How many inbound frames a call queues for its handler. Default 50. |
-| `DetectInBandDtmf` | text | Whether DTMF tones in the audio are detected. Default false. |
+| `Audio.InboundFrameCapacity` | text | How many inbound frames a call queues for its handler. Default 50. |
+| `Audio.DetectInBandDtmf` | text | Whether DTMF tones in the audio are detected. Default false. |
 | `ResamplerQuality` | text | The resampler quality: `Standard` or `LowLatency`. |
 | `InboundPlayout` | section | Real-time playout of inbound audio; present turns it on. |
 
@@ -215,7 +215,7 @@ Present turns real-time playout on.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `Pattern` | text | The route pattern, such as `/offer`; default the `webRtcPattern` of `MapAudioCalls`. |
+| `Pattern` | text | The route pattern, such as `/offer`; default the `webRtcPattern` of `MapCalls`. |
 | `OpenApi` | text | Whether the signaling operations are published in the OpenAPI document. Default false. |
 | `GatheringTimeout` | text | How long candidate gathering may take before an answer is sent. Default 00:00:05. |
 | `IcePolicy` | text | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly` (only relay candidates, so the host address is never sent). |

@@ -39,10 +39,10 @@ A key that belongs to the other preset stops the app at startup with a message n
 
 ## Use A Preset From Code
 
-`SipTrunkPresets` in `HPD.Audio.Sip` builds the same trunks:
+`SipTrunkPresets` in `HPD.Calls.Sip` builds the same trunks:
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 
 public static class Trunks
 {
@@ -64,12 +64,12 @@ public static class Trunks
 Pass the endpoint's call options as `media`, so a Secure Trunking trunk keeps their ports, bind address, and timers. Add a trunk to configured ones in the `configure` callback of `AddSip`:
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
 string password = builder.Configuration["Telnyx:Password"]!;
-builder.Services.AddAudioCalls(async (HPD.Audio.Calls.AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (HPD.Calls.Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddSip(builder.Configuration.GetSection("Sip"), options =>
     {
         SipTrunk telnyx = SipTrunkPresets.Telnyx(

@@ -14,7 +14,7 @@ It also answers and places phone calls through a carrier such as Twilio, which c
 
 It joins LiveKit rooms as a participant too, so a voice agent can talk to everyone in a room, one call per person.
 
-Your code sees one object per call, an `AudioCall`, passed to the handler you give an `AudioCallHost`. You read the caller's audio from `InboundAudio` and write your audio to `OutboundAudio`. Browser calls and phone calls reach the same handler.
+Your code sees one object per call, a `Call`, passed to the handler you give a `CallHost`. You read the caller's audio from `Audio.Inbound` and write your audio to `Audio.Outbound`. Browser calls and phone calls reach the same handler.
 
 ## What You Need
 
@@ -33,7 +33,7 @@ Your code sees one object per call, an `AudioCall`, passed to the handler you gi
 | --- | --- | --- |
 | `HPD-RealtimeMedia` | `dotnet add package HPD-RealtimeMedia` | The call API with DTLS, Opus (bundled libopus), and G.711 wired in. `RealtimeMediaDefaults.WebRtc` gives ready-made call settings. |
 | `HPD-RealtimeMedia.AspNetCore` | `dotnet add package HPD-RealtimeMedia.AspNetCore` | Maps calls into ASP.NET Core: `POST`, `PATCH`, and `DELETE /offer`, refusals as `application/problem+json` with a `reason`, the OpenAPI document clients are generated from, and carrier webhooks and media sockets for phone calls. |
-| `HPD-Audio.Carriers.Twilio` | `dotnet add package HPD-Audio.Carriers.Twilio` | Phone calls through Twilio. Only for phone calls. |
+| `HPD-Calls.Carriers.Twilio` | `dotnet add package HPD-Calls.Carriers.Twilio` | Phone calls through Twilio. Only for phone calls. |
 | `@hpd/realtime-media-client` | `npm install @hpd/realtime-media-client` | The browser client. It keeps the call id, trickles late candidates, restarts ICE, hangs up on the server, opens the microphone, plays the remote audio, reads stats, and reports refusals as typed errors. |
 
 The server packages are all you need to answer a call. The browser client is optional: any page that speaks the signaling JSON can call the server, including one built on plain `RTCPeerConnection`.

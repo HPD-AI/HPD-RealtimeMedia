@@ -34,14 +34,14 @@ titleTemplate: WebRTC audio for .NET
       <div class="hpd-pv" aria-hidden="true">
         <div class="hpd-ide">
           <div class="hpd-ide__bar"><span class="hpd-ide__dots"><i></i><i></i><i></i></span><b>Program.cs</b><span>Run</span></div>
-          <pre class="hpd-ide__code"><code>builder.Services.<span class="fn">AddAudioCalls</span>(<span class="kw">async</span> (<span class="ty">AudioCall</span> call, <span class="ty">CancellationToken</span> ct) =&gt;
+          <pre class="hpd-ide__code"><code>builder.Services.<span class="fn">AddCalls</span>(<span class="kw">async</span> (<span class="ty">Call</span> call, <span class="ty">CancellationToken</span> ct) =&gt;
 {
-    <span class="kw">await foreach</span> (<span class="ty">AudioFrame</span> frame <span class="kw">in</span> call.<span class="fn">ReadAudioAsync</span>(ct))
-        call.OutboundAudio.<span class="fn">TryWrite</span>(frame);
+    <span class="kw">await foreach</span> (<span class="ty">AudioFrame</span> frame <span class="kw">in</span> call.<span class="fn">Audio.ReadAsync</span>(ct))
+        call.Audio.Outbound.<span class="fn">TryWrite</span>(frame);
 })
 .<span class="fn">AddWebRtc</span>();
 <span class="kw">var</span> app = builder.<span class="fn">Build</span>();
-app.<span class="fn">MapAudioCalls</span>();</code></pre>
+app.<span class="fn">MapCalls</span>();</code></pre>
           <div class="hpd-ide__run">
             <div class="hpd-ide__label">Call pc_7c2e…0265</div>
             <ol class="hpd-ide__events">
@@ -64,19 +64,19 @@ app.<span class="fn">MapAudioCalls</span>();</code></pre>
       <p class="hpd-eyebrow">Your code</p>
       <h2>One handler per call. <span class="hpd-quiet">Frames in, frames out.</span></h2>
       <p>
-        Each call runs your handler once. Read decoded PCM from <code>InboundAudio</code>, write PCM
-        to <code>OutboundAudio</code>, and return to hang up. Codecs, encryption, and packet timing
+        Each call runs your handler once. Read decoded PCM from <code>Audio.Inbound</code>, write PCM
+        to <code>Audio.Outbound</code>, and return to hang up. Codecs, encryption, and packet timing
         never reach your code.
       </p>
       <a class="hpd-text-link" href="./concepts/audio-frames">Audio frames <span aria-hidden="true">→</span></a>
     </div>
     <div class="hpd-feature__visual">
-      <div class="rtm-frames" role="img" aria-label="Audio frames arrive from the browser's microphone through InboundAudio into your handler, and leave through OutboundAudio to the browser's speaker.">
+      <div class="rtm-frames" role="img" aria-label="Audio frames arrive from the browser's microphone through Audio.Inbound into your handler, and leave through Audio.Outbound to the browser's speaker.">
         <div class="rtm-frames__end rtm-frames__end--in"><b>Browser</b><span>microphone</span></div>
-        <div class="rtm-flow rtm-flow--in"><span class="rtm-flow__name">InboundAudio →</span><div class="rtm-lane"><i></i><i></i><i></i><i></i></div></div>
+        <div class="rtm-flow rtm-flow--in"><span class="rtm-flow__name">Audio.Inbound →</span><div class="rtm-lane"><i></i><i></i><i></i><i></i></div></div>
         <div class="rtm-frames__you"><b>Your handler</b><span>PCM · 20 ms frames</span></div>
         <div class="rtm-frames__end rtm-frames__end--out"><b>Browser</b><span>speaker</span></div>
-        <div class="rtm-flow rtm-flow--out"><span class="rtm-flow__name">← OutboundAudio</span><div class="rtm-lane rtm-lane--out"><i></i><i></i><i></i><i></i></div></div>
+        <div class="rtm-flow rtm-flow--out"><span class="rtm-flow__name">← Audio.Outbound</span><div class="rtm-lane rtm-lane--out"><i></i><i></i><i></i><i></i></div></div>
       </div>
     </div>
   </div>
@@ -89,7 +89,7 @@ app.<span class="fn">MapAudioCalls</span>();</code></pre>
         <li><b>ICE · STUN · TURN</b><span>finds a path</span><code>HPD-Media.WebRTC</code></li>
         <li><b>DTLS</b><span>agrees keys</span><code>HPD-Media.Dtls.BouncyCastle</code></li>
         <li><b>SRTP · SRTCP</b><span>encrypts</span><code>HPD-Media.Srtp</code></li>
-        <li><b>RTP · RTCP</b><span>carries and reports</span><code>HPD-Media.Rtp</code></li>
+        <li><b>RTP · RTCP</b><span>carries and reports</span><code>HPD-Media.RtpTransport</code></li>
         <li><b>Opus · G.711</b><span>encodes audio</span><code>HPD-Audio.Codecs</code></li>
       </ol>
     </div>
@@ -97,7 +97,7 @@ app.<span class="fn">MapAudioCalls</span>();</code></pre>
       <p class="hpd-eyebrow">The stack</p>
       <h2>Every layer handled. <span class="hpd-quiet">Every layer still yours.</span></h2>
       <p>
-        <code>WebRtcAudioCall</code> puts the whole protocol stack together for you. Underneath, each layer
+        <code>WebRtcCall</code> puts the whole protocol stack together for you. Underneath, each layer
         is its own package, tested against Chrome and coturn, ready to use on its own when you need to.
       </p>
       <a class="hpd-text-link" href="./concepts/how-a-call-works">How a call works <span aria-hidden="true">→</span></a>
@@ -136,7 +136,7 @@ app.<span class="fn">MapAudioCalls</span>();</code></pre>
       <div class="rtm-client" aria-hidden="true">
         <div class="hpd-ide">
           <div class="hpd-ide__bar"><span class="hpd-ide__dots"><i></i><i></i><i></i></span><b>call.ts</b><span>Browser</span></div>
-          <pre class="hpd-ide__code"><code><span class="kw">const</span> call = <span class="kw">await</span> <span class="ty">RealtimeAudioCall</span>.<span class="fn">connect</span>({
+          <pre class="hpd-ide__code"><code><span class="kw">const</span> call = <span class="kw">await</span> <span class="ty">RealtimeCall</span>.<span class="fn">connect</span>({
   endpoint: <span class="st">'/offer'</span>
 });
 call.<span class="fn">on</span>(<span class="st">'state'</span>, state =&gt; <span class="fn">show</span>(state));</code></pre>

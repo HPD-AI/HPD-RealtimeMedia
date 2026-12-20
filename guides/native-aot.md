@@ -26,25 +26,25 @@ Keep the package reference that `dotnet add package HPD-RealtimeMedia.AspNetCore
 This `Program.cs` answers calls and echoes the audio. It uses `CreateSlimBuilder`, ASP.NET Core's smaller host for Native AOT:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 using HPD.RealtimeMedia;
 
 var builder = WebApplication.CreateSlimBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
     {
         // The call is connected here: echo until it ends.
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     })
     .AddWebRtc(options => options with { OpenApi = true });
 
 var app = builder.Build();
 Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offering PCMU");
-app.MapAudioCalls(); // POST, PATCH, and DELETE /offer
-app.MapOpenApi();    // /openapi/hpd-realtime-media-v2.json
+app.MapCalls(); // POST, PATCH, and DELETE /offer
+app.MapOpenApi();    // /openapi/hpd-realtime-media-v3.json
 app.Run();
 ```
 
@@ -70,9 +70,9 @@ Native AOT removes code it cannot see being used, and it cannot generate code at
 
 | Piece | Where | Why it matters |
 | --- | --- | --- |
-| `WebRtcAudioCallJsonContext` | `HPD.Audio.WebRTC` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, and `WebRtcHangUpRequest`. No reflection-based serialization. |
-| `AudioCallProblemJsonContext` | `HPD.RealtimeMedia.AspNetCore` | Source-generated JSON for the `AudioCallProblem` body and the `AudioCallFailure` wire names. |
-| The request delegate generator | `HPD-RealtimeMedia.AspNetCore` project | The routes that `MapAudioCalls` maps are generated at build time, so they are trim- and AOT-safe. |
+| `WebRtcCallJsonContext` | `HPD.Calls.WebRTC` | Source-generated JSON for `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, and `WebRtcHangUpRequest`. No reflection-based serialization. |
+| `CallProblemJsonContext` | `HPD.RealtimeMedia.AspNetCore` | Source-generated JSON for the `CallProblem` body and the `CallFailure` wire names. |
+| The request delegate generator | `HPD-RealtimeMedia.AspNetCore` project | The routes that `MapCalls` maps are generated at build time, so they are trim- and AOT-safe. |
 | The configuration binding source generator | `HPD-RealtimeMedia.Hosting` and `HPD-RealtimeMedia.AspNetCore` projects (`EnableConfigurationBindingGenerator`) | `AddSip`, `AddTwilio`, and `AddWebRtc` bind their configuration sections with generated code. The settings types hold text and lists only, and the mappers turn them into option records, so binding needs no reflection. |
 | Unmanaged function pointers | `HPD.Audio.Codecs.Opus` | libopus is loaded with `NativeLibrary` and its exports are called through `delegate* unmanaged[Cdecl]` pointers. That needs no global resolver, and a missing library is a `TryCreate` failure with a message, not a type-load crash. |
 
@@ -98,15 +98,15 @@ Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "libopus not loaded; offe
 
 | Target | What ran | Result |
 | --- | --- | --- |
-| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; and two `SipStack`s over UDP, TCP, and TLS with a digest-authenticated REGISTER resolved through NAPTR and SRV, and INVITE, ACK, and BYE on each transport | Published and ran with 0 IL warnings |
-| `osx-arm64` | The server above: `CreateSlimBuilder`, `AddAudioCalls`, `AddWebRtc` with the OpenAPI document, `MapAudioCalls`, and `MapOpenApi` | Published with 0 warnings; ran, loaded libopus 1.5.2, served the OpenAPI document and a typed `unknown_call` refusal |
+| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; and two `SipStack`s over UDP, TCP, and TLS with a digest-authenticated REGISTER resolved through NAPTR and SRV, and INVITE, ACK, and BYE on each transport | Published and ran with 0 IL warnings |
+| `osx-arm64` | The server above: `CreateSlimBuilder`, `AddCalls`, `AddWebRtc` with the OpenAPI document, `MapCalls`, and `MapOpenApi` | Published with 0 warnings; ran, loaded libopus 1.5.2, served the OpenAPI document and a typed `unknown_call` refusal |
 | `osx-arm64` | A scratch app consuming the libopus package, built for a specific runtime identifier | Loaded libopus 1.5.2 from the application folder |
-| `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
+| `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcCall`, published in a Linux container | Published and ran |
 | `osx-x64`, `linux-x64`, `win-x64` | Nothing | Not verified |
 
 A full call and the bundled libopus under Native AOT are verified only on `osx-arm64`. Windows is not verified.
 
-The smoke app is `HPD.Media.AotSmoke.App` in the framework repository, under `dotnet/shared/test/HPD-RealtimeMedia`. It also holds a hosting block: the generic host with `AddAudioCalls`, two SIP endpoints added with `AddSip` from in-memory configuration, one call from one endpoint to the other with audio heard on both sides, and `hpd.calls.admitted` recorded through the application's meter factory.
+The smoke app is `HPD.Media.AotSmoke.App` in the framework repository, under `dotnet/shared/test/HPD-RealtimeMedia`. It also holds a hosting block: the generic host with `AddCalls`, two SIP endpoints added with `AddSip` from in-memory configuration, one call from one endpoint to the other with audio heard on both sides, and `hpd.calls.admitted` recorded through the application's meter factory.
 
 ## Options
 

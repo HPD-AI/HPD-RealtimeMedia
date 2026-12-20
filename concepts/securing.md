@@ -31,7 +31,7 @@ The fingerprint is what ties the encrypted media to the signaling. Peer certific
 
 ### The Certificate
 
-Unless you set `WebRtcAudioCallOptions.Certificate`, each call creates its own self-signed ECDSA P-256 certificate, valid for 30 days, and disposes it when the call ends. A certificate you set is used for every call made with those options, and the call does not dispose it.
+Unless you set `WebRtcCallOptions.Certificate`, each call creates its own self-signed ECDSA P-256 certificate, valid for 30 days, and disposes it when the call ends. A certificate you set is used for every call made with those options, and the call does not dispose it.
 
 ### DTLS Roles
 
@@ -59,11 +59,11 @@ The DTLS handshake also picks the SRTP protection profile. `SrtpProfiles` lists 
 
 The DTLS server chooses: it takes the first profile in its own list that the client offered. So the order in `SrtpProfiles` decides only when HPD is the server. When HPD answers Chrome, HPD is the client and Chrome chooses; in testing Chrome chose `AES_CM_128_HMAC_SHA1_80`. Both profiles have carried audio against Chrome.
 
-Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a 64-packet replay window drops packets that repeat one already received. `Statistics.DroppedPackets` on the call counts inbound RTP packets it dropped.
+Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a 64-packet replay window drops packets that repeat one already received. `Audio.Statistics.DroppedPackets` on the call counts inbound RTP packets it dropped.
 
 ### When The Check Fails
 
-If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, `call.End` is `AudioCallEnd.Failed`, and `WaitForConnectedAsync` throws an `AudioCallException`. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls-failed) covers where the reason surfaces.
+If the DTLS handshake fails, or the peer's certificate does not match its SDP fingerprint, the call fails with `dtls_failed`: `call.Failure` is `DtlsFailed`, `call.State` is `Failed`, `call.End` is `CallEnd.Failed`, and `WaitForConnectedAsync` throws a `CallException`. The tests cause this by replacing the fingerprint in an answer with one from another certificate. Anything that rewrites the SDP between the peers does the same. [Failure Reasons](/reference/failure-reasons#dtls-failed) covers where the reason surfaces.
 
 ## What Is Not Protected
 
@@ -76,7 +76,7 @@ DTLS-SRTP secures the media path between the two peers that exchanged SDP. It ca
 
 ## Options
 
-These options on `WebRtcAudioCallOptions` control DTLS and SRTP:
+These options on `WebRtcCallOptions` control DTLS and SRTP:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -91,7 +91,7 @@ This sample reuses one certificate for every call and gives the handshake more t
 ```csharp
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.Dtls.BouncyCastle;
 using HPD.RealtimeMedia;
 
@@ -99,7 +99,7 @@ using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
 using X509Certificate2 certificate = new CertificateRequest("CN=Calls", key, HashAlgorithmName.SHA256)
     .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Certificate = certificate,
     Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls(new BouncyCastleDtlsOptions { HandshakeTimeout = TimeSpan.FromSeconds(15) })
@@ -122,4 +122,4 @@ Keep the certificate alive for as long as calls use it.
 - [Connecting](/concepts/connecting): how ICE finds the path DTLS runs on.
 - [Failure Reasons](/reference/failure-reasons): `dtls_failed` and the other reasons a call fails.
 - [ASP.NET Core](/guides/aspnet-core): authorization and HTTPS around the offer endpoint.
-- [Call Options](/guides/call-options): every `WebRtcAudioCallOptions` option.
+- [Call Options](/guides/call-options): every `WebRtcCallOptions` option.

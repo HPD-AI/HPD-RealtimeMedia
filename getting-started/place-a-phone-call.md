@@ -32,22 +32,22 @@ A dialed call needs a caller ID: a Twilio number or verified caller ID on your a
 Replace `Program.cs` with this:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // Runs once the person answers, the same as for an incoming call.
     Console.WriteLine($"{call.Direction} call {call.Id} to {call.To?.Number} answered");
     var beep = new AudioFormat { SampleRate = 8000, ChannelCount = 1, SampleFormat = AudioSampleFormat.Pcm16 };
     await using (IAudioSource tone = AudioSources.Tone(440, beep, TimeSpan.FromSeconds(1)))
     {
-        await call.PlayAsync(tone, ct);
+        await call.Audio.PlayAsync(tone, ct);
     }
 
-    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
-        call.OutboundAudio.TryWrite(frame);
+    await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
+        call.Audio.Outbound.TryWrite(frame);
 },
 options => options with
 {
@@ -58,12 +58,12 @@ options => options with
 
 var app = builder.Build();
 app.UseWebSockets();
-app.MapAudioCalls();
+app.MapCalls();
 
 // The number travels in the body, not the URL, so it stays out of request logs.
-app.MapPost("/call", async (IAudioCallDialer dialer, DialBody body) =>
+app.MapPost("/call", async (ICallDialer dialer, DialBody body) =>
 {
-    AudioCall call = await dialer.DialAsync(new AudioCallDialRequest { To = body.To });
+    Call call = await dialer.DialAsync(new CallDialRequest { To = body.To });
     return Results.Ok(call.Id);
 });
 app.Run();
@@ -97,7 +97,7 @@ curl -X POST http://localhost:5211/call -H 'Content-Type: application/json' -d '
 
 ## What Happens
 
-**`IAudioCallDialer`** is the one way to place a call. `AddAudioCalls` registers it, and it places each call on the route the request names. With one route that can dial, `Route` can stay null.
+**`ICallDialer`** is the one way to place a call. `AddCalls` registers it, and it places each call on the route the request names. With one route that can dial, `Route` can stay null.
 
 **`DialAsync`** asks Twilio to place the call and returns it at once, admitted to the host and still `Connecting`. Its `Id` is Twilio's `CallSid`, `From` is the caller ID, and `To` is the number dialed. Keep the call if you need it, for example to [bridge it](/guides/bridge-calls) to another call.
 
@@ -105,7 +105,7 @@ curl -X POST http://localhost:5211/call -H 'Content-Type: application/json' -d '
 
 **A call nobody answers** never runs the handler. It ends with a failure that is the same on every route: `RemoteBusy`, `NoAnswer`, `Declined`, or `Unreachable`. `CallEnded` runs for every call once it has closed, so it sees those outcomes too. The host also logs them and counts them in its [metrics](/guides/observability).
 
-**`AudioSources.Tone`** makes a sine tone, and `PlayAsync` plays it in real time in the call's format. See [Play Audio](/guides/play-audio).
+**`AudioSources.Tone`** makes a sine tone, and `Audio.PlayAsync` plays it in real time in the call's format. See [Play Audio](/guides/play-audio).
 
 ## Dial Through A SIP Trunk
 
@@ -117,7 +117,7 @@ Add the `Sip` section from [Answer A SIP Trunk](/getting-started/answer-a-sip-tr
 ```
 
 ```csharp
-AudioCall call = await dialer.DialAsync(new AudioCallDialRequest { To = body.To, Route = "sip:telnyx" });
+Call call = await dialer.DialAsync(new CallDialRequest { To = body.To, Route = "sip:telnyx" });
 ```
 
 The route of a trunk is `sip:` followed by its name. With two routes that can dial, a request without `Route` throws `ArgumentException`, and so does a route that does not exist. `dialer.Routes` lists the routes.
@@ -132,7 +132,7 @@ Twilio refused the call, and the server log shows a `TwilioRestException` with T
 
 Twilio could not reach the webhook after the answer. Check that `PublicBaseUrl` is the tunnel's current address. A call that sees neither its media stream nor a final status within the ringing timeout plus 30 seconds fails with `NoAnswer`.
 
-### The Request Fails With An AudioCallException
+### The Request Fails With A CallException
 
 With `Busy`, the host is at `MaxCalls`, and nothing was sent to Twilio.
 

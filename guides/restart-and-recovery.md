@@ -8,10 +8,10 @@ Read this when callers switch networks mid-call, or calls drop and should come b
 
 | Recovery | When | Server side | DTLS |
 | --- | --- | --- | --- |
-| ICE restart | The server still has the call | `RenegotiateAsync` on the same `WebRtcAudioCall` | Kept |
-| Replacing the call | The server has lost the call (`unknown_call`) | A new `WebRtcAudioCall` under the same `pc_id` | New session |
+| ICE restart | The server still has the call | `RenegotiateAsync` on the same `WebRtcCall` | Kept |
+| Replacing the call | The server has lost the call (`unknown_call`) | A new `WebRtcCall` under the same `pc_id` | New session |
 
-The browser always starts recovery of a `WebRtcAudioCall`: `RenegotiateAsync` answers a peer's offer, and the call creates no restart offer of its own. A [`WebRtcPeerConnection`](/reference/peer-connection#ice-restart) you drive yourself can restart from either side; see [Restart From The Server](#restart-from-the-server).
+The browser always starts recovery of a `WebRtcCall`: `RenegotiateAsync` answers a peer's offer, and the call creates no restart offer of its own. A [`WebRtcPeerConnection`](/reference/peer-connection#ice-restart) you drive yourself can restart from either side; see [Restart From The Server](#restart-from-the-server).
 
 ## How An ICE Restart Works
 
@@ -23,10 +23,10 @@ The browser calls `pc.restartIce()` and posts the new offer, which carries new I
 2. `CreateAnswerAsync` writes the answer with the new credentials and begins the restart: the ICE agent's `RestartAsync` runs with the peer's new credentials, and server-reflexive and relay candidates are gathered again.
 3. The call returns the answer. The endpoint sends it back with the same `pc_id`.
 
-Media keeps flowing on the old pair while the new checks run. When the restart selects a new pair, the connection moves media to it without a new DTLS handshake: the DTLS association and SRTP contexts carry on, and the call's media session keeps the same stream. If the restart finds no pair, the call stays on the old one, which works while its ICE consent holds.
+Media keeps flowing on the old pair while the new checks run. When the restart selects a new pair, the connection moves media to it without a new DTLS handshake: the DTLS association and SRTP contexts carry on, and the call's audio pipeline keeps the same transport. If the restart finds no pair, the call stays on the old one, which works while its ICE consent holds.
 
 ```text:no-line-numbers
-Browser              Endpoint           WebRtcAudioCall      Peer connection
+Browser              Endpoint           WebRtcCall      Peer connection
   |                     |                     |                    |
   | restartIce()        |                     |                    |
   | POST /offer ------->|                     |                    |
@@ -51,19 +51,19 @@ During the restart the server call's `State` moves to `Connecting`, then back to
 
 ### What The Handler Sees
 
-A restart does not end the call or the handler. `InboundAudio` keeps producing frames and `OutboundAudio` keeps sending, so a handler written like the [failure-handling handler](/reference/failure-reasons#handle-failures-on-the-server) needs no changes:
+A restart does not end the call or the handler. `Audio.Inbound` keeps producing frames and `Audio.Outbound` keeps sending, so a handler written like the [failure-handling handler](/reference/failure-reasons#handle-failures-on-the-server) needs no changes:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // ICE restarts happen while this loop runs; frames keep arriving.
-    await foreach (AudioFrame frame in call.ReadAudioAsync())
+    await foreach (AudioFrame frame in call.Audio.ReadAsync())
     {
-        call.OutboundAudio.TryWrite(frame);
+        call.Audio.Outbound.TryWrite(frame);
     }
 
     // The call ended: Failed (with a Failure), or RemoteHungUp when the client hung up or a
@@ -73,28 +73,28 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 .AddWebRtc();
 
 var app = builder.Build();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 ```
 
-The read loop takes no cancellation token. When the call ends, `InboundAudio` completes and the loop finishes; passing `ct` would stop it with an `OperationCanceledException` instead, because the host cancels the token when the call ends. The call logs each ICE restart at Information (event 5059), its peer connection logs it too (event 5724), and the endpoint logs a call replaced by a `restart_pc` offer (event 5002).
+The read loop takes no cancellation token. When the call ends, `Audio.Inbound` completes and the loop finishes; passing `ct` would stop it with an `OperationCanceledException` instead, because the host cancels the token when the call ends. The call logs each ICE restart at Information (event 5059), its peer connection logs it too (event 5724), and the endpoint logs a call replaced by a `restart_pc` offer (event 5002).
 
 ### With Your Own Signaling
 
-Without `WebRtcAudioCallEndpoint`, pass a later offer for the same call to `RenegotiateAsync` and send back the answer it returns:
+Without `WebRtcCallEndpoint`, pass a later offer for the same call to `RenegotiateAsync` and send back the answer it returns:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
+using HPD.Calls;
+using HPD.Calls.WebRTC;
 
-static async Task<string?> AnswerLaterOfferAsync(WebRtcAudioCall call, string offerSdp)
+static async Task<string?> AnswerLaterOfferAsync(WebRtcCall call, string offerSdp)
 {
     try
     {
         return await call.RenegotiateAsync(offerSdp);
     }
-    catch (AudioCallException exception) when (
-        exception.Reason is AudioCallFailure.RenegotiationRejected or AudioCallFailure.InvalidState)
+    catch (CallException exception) when (
+        exception.Reason is CallFailure.RenegotiationRejected or CallFailure.InvalidState)
     {
         // The call keeps running as before.
         Console.WriteLine($"Refused: {exception.Reason} ({exception.Message})");
@@ -149,9 +149,9 @@ The codec check runs after a restart in the same offer has begun, so an offer th
 
 ## Replacing A Lost Call
 
-The `AudioCallHost` removes a call when its handler returns, when the client hangs up with `DELETE /offer`, or when the call fails or closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
+The `CallHost` removes a call when its handler returns, when the client hangs up with `DELETE /offer`, or when the call fails or closes. A later offer with that `pc_id` gets `unknown_call` (404). A server call fails with `ice_failed` when ICE consent expires: it shows `Disconnected` after about 8 seconds without a consent response and `Failed` after about 16 seconds, the ICE agent's defaults.
 
-To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`. The endpoint ends the old call with `AudioCallEnd.RemoteHungUp` if it still has it: that handler's token is cancelled and its inbound audio completes. Then it answers a new call under that `pc_id`, and the handler runs again for the new call. The new peer connection means a new DTLS session.
+To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`. The endpoint ends the old call with `CallEnd.RemoteHungUp` if it still has it: that handler's token is cancelled and its inbound audio completes. Then it answers a new call under that `pc_id`, and the handler runs again for the new call. The new peer connection means a new DTLS session.
 
 ```json
 {"sdp": "v=0\r\n", "type": "offer", "pc_id": "pc_0123456789abcdef", "restart_pc": true}
@@ -162,9 +162,9 @@ To recover, post an offer from a new `RTCPeerConnection` with `restart_pc: true`
 `@hpd/realtime-media-client` restarts ICE for you. Tune the policy with `reconnect`:
 
 ```ts
-import { RealtimeAudioCall, RealtimeMediaError } from '@hpd/realtime-media-client';
+import { RealtimeCall, RealtimeMediaError } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   reconnect: { attempts: 5, delayMs: 250, disconnectedGraceMs: 1000 },
 });
@@ -227,5 +227,5 @@ After `restart_pc`, the old call closes with `End` set to `RemoteHungUp`, and it
 
 - [Signaling API](/reference/signaling-api): the `POST` bodies for a renegotiation and for `restart_pc`.
 - [Failure Reasons](/reference/failure-reasons): `invalid_state`, `renegotiation_rejected`, and `unknown_call` in full.
-- [TypeScript Client API](/reference/typescript-client-api): `RealtimeAudioCall`, `ReconnectPolicy`, and the events.
+- [TypeScript Client API](/reference/typescript-client-api): `RealtimeCall`, `ReconnectPolicy`, and the events.
 - [Peer Connection](/reference/peer-connection#ice-restart): restarts from either side, and `SetIceServers`.

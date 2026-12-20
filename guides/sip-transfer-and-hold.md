@@ -1,22 +1,22 @@
 # SIP Transfer And Hold
 
-This guide holds and resumes a SIP call, transfers it blind or attended, and decides what happens when the far end transfers a call to you. It is for developers building call routing on `SipAudioCall`: receptionists, agents that hand over to people, and queues.
+This guide holds and resumes a SIP call, transfers it blind or attended, and decides what happens when the far end transfers a call to you. It is for developers building call routing on `SipCall`: receptionists, agents that hand over to people, and queues.
 
 ## When To Use This
 
-Hold and transfer are SIP operations, so they are on `SipAudioCall`, not on `AudioCall`. Test the handler's call with `call is SipAudioCall sip` when you need them. Each needs a connected call (hold also works in an early dialog that allows UPDATE); called at another time, it throws `AudioCallException` with `InvalidState`.
+Hold and transfer are SIP operations, so they are on `SipCall`, not on `Call`. Test the handler's call with `call is SipCall sip` when you need them. Each needs a connected call (hold also works in an early dialog that allows UPDATE); called at another time, it throws `CallException` with `InvalidState`.
 
 ## Hold And Resume
 
 `HoldAsync` sends a re-INVITE offering `sendonly`; `ResumeAsync` offers `sendrecv` again. Each completes when the peer accepted the offer:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 public static class Holding
 {
-    public static async Task HoldForAsync(SipAudioCall call, TimeSpan duration, CancellationToken ct)
+    public static async Task HoldForAsync(SipCall call, TimeSpan duration, CancellationToken ct)
     {
         try
         {
@@ -25,7 +25,7 @@ public static class Holding
             await Task.Delay(duration, ct);
             await call.ResumeAsync(ct);
         }
-        catch (AudioCallException ex) when (ex.Reason == AudioCallFailure.RenegotiationRejected)
+        catch (CallException ex) when (ex.Reason == CallFailure.RenegotiationRejected)
         {
             Console.WriteLine("The peer refused the re-INVITE; the call is unchanged.");
         }
@@ -33,7 +33,7 @@ public static class Holding
 }
 ```
 
-While this side holds, the application's outbound audio is dropped, and the media session keeps sending encoded silence (`IdleFill`) so NAT bindings and PBX RTP timers stay alive. Holding a held call, or resuming one that is not held, does nothing.
+While this side holds, the application's outbound audio is dropped, and the audio pipeline keeps sending encoded silence (`IdleFill`) so NAT bindings and PBX RTP timers stay alive. Holding a held call, or resuming one that is not held, does nothing.
 
 | `SipHoldStyle` | The hold offer |
 | --- | --- |
@@ -48,11 +48,11 @@ When the peer already holds this side, the hold offer is `inactive` whatever the
 A peer holds this side with `sendonly`, `inactive`, or `c=0.0.0.0`. `IsRemoteHold` turns true, and `ReadHoldChangesAsync` streams `SipHoldState` values, starting with the current one:
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 
 public static class HoldWatch
 {
-    public static async Task PrintAsync(SipAudioCall call)
+    public static async Task PrintAsync(SipCall call)
     {
         await foreach (SipHoldState state in call.ReadHoldChangesAsync())
         {
@@ -62,26 +62,26 @@ public static class HoldWatch
 }
 ```
 
-While either side holds, the media timeout is suspended. `InboundAudio` stays the same object throughout.
+While either side holds, the media timeout is suspended. `Audio.Inbound` stays the same object throughout.
 
 ## Blind Transfer
 
 `TransferAsync(string target)` asks the peer to call someone else with a REFER (RFC 3515), then waits for the peer's final progress report. The handler below transfers the caller to an operator on `0`, and the `configure` callback of `AddSip` accepts transfers that a PBX asks for (see [When The Peer Transfers A Call To You](#when-the-peer-transfers-a-call-to-you)):
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    if (call is not SipAudioCall sip)
+    if (call is not SipCall sip)
     {
         return;
     }
 
     // Press 0 for an operator.
-    await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
+    await foreach (DtmfEvent dtmf in call.Dtmf.ReadAsync(ct))
     {
         if (dtmf.Digit != DtmfDigit.Zero)
         {
@@ -92,7 +92,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
         Console.WriteLine($"Transfer: {outcome.Kind} {outcome.StatusCode}");
         if (outcome.Transferred)
         {
-            break; // the call ended with AudioCallEnd.Transferred
+            break; // the call ended with CallEnd.Transferred
         }
     }
 })
@@ -134,17 +134,17 @@ After a success the call waits up to `HangUpWait` (2 s by default) for the peer'
 
 ## Attended Transfer
 
-An attended transfer joins two of your calls: you talk to the target first on a second call, then connect the two remote parties and leave. `TransferAsync(SipAudioCall replaceWith)` sends the REFER on the first call with `Replaces` naming the second call's dialog (RFC 3891):
+An attended transfer joins two of your calls: you talk to the target first on a second call, then connect the two remote parties and leave. `TransferAsync(SipCall replaceWith)` sends the REFER on the first call with `Replaces` naming the second call's dialog (RFC 3891):
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 
 public static class Consult
 {
-    public static async Task<bool> HandOverAsync(SipEndpoint sip, SipAudioCall customer, CancellationToken ct)
+    public static async Task<bool> HandOverAsync(SipEndpoint sip, SipCall customer, CancellationToken ct)
     {
         await customer.HoldAsync(ct);
-        SipAudioCall agent = await sip.PlaceCallAsync(new SipDialRequest { To = "sip:agent@pbx.example.com" }, ct);
+        SipCall agent = await sip.PlaceCallAsync(new SipDialRequest { To = "sip:agent@pbx.example.com" }, ct);
         await agent.WaitForConnectedAsync(ct);
 
         // Introduce the customer to the agent here, then connect them.
@@ -184,5 +184,5 @@ A peer that hangs up as soon as it accepts the REFER ends the call before the re
 
 - [Answer SIP Calls](/guides/sip-calls): the endpoint, trunks, and the decision hook.
 - [Place SIP Calls](/guides/sip-outbound-calls): dialing the second leg of an attended transfer.
-- [SipAudioCall](/reference/sip-audio-call): every member of the call.
+- [SipCall](/reference/sip-call): every member of the call.
 - [Bridge Calls](/guides/bridge-calls): connecting two calls inside your server instead of transferring.

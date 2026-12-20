@@ -85,7 +85,7 @@ Source: [SignalWire SIP trunking](https://signalwire.com/docs/platform/voice/sip
 
 These are not confirmed in the providers' documentation:
 
-- **SRTP key exchange.** Where a provider offers SRTP, this page assumes SDES (`a=crypto`) with `RTP/SAVP`, the only keying `SipAudioCall` supports. Unconfirmed.
+- **SRTP key exchange.** Where a provider offers SRTP, this page assumes SDES (`a=crypto`) with `RTP/SAVP`, the only keying `SipCall` supports. Unconfirmed.
 - **DTMF payload numbers.** The endpoint offers telephone-event on 101 and accepts the peer's number, so any number works. Which numbers each provider uses is unconfirmed.
 - **Q.850 Reason headers.** The endpoint prefers a Q.850 cause in a `Reason` header over the status code when a response carries one. Whether these providers send one is unconfirmed.
 - **Header limits.** Limits on the number or size of `X-` headers are unconfirmed.

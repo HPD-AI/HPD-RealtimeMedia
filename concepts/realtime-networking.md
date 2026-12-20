@@ -16,40 +16,42 @@ RTP carries the media and RTCP the reports, protected by SRTP and SRTCP.
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs RTP and RTCP for one audio stream in each direction. Inside it, a
+`WebRtcCall` runs RTP and RTCP for one audio stream in each direction. Inside it, a
 [`WebRtcPeerConnection`](/reference/peer-connection) owns the ICE path: one receive loop reads every
-datagram, unprotects SRTP and SRTCP with the sender's context, and hands the call's packets to its
-stream. An [`RtpAudioSession`](/guides/rtp-audio-session) reads that stream, and one send loop
-writes every packet. A pacer spaces outbound packets, and an optional
-jitter buffer with its playout loop smooths inbound ones. RTP and RTCP share the path (`a=rtcp-mux`,
+datagram and hands SRTP and SRTCP to the connection's [`RtpTransport`](/reference/rtp-transport), which
+unprotects them with the sender's context and routes the call's packets to its receiver. An
+[`AudioPipeline`](/guides/audio-pipeline) reads that receiver, and one egress loop per transport
+writes every packet. The transport's pacer releases audio at once and spaces everything else, and an optional
+jitter buffer with its playout loop smooths inbound audio. RTP and RTCP share the path (`a=rtcp-mux`,
 RFC 5761); a received datagram whose payload type byte falls in 64 to 95 is RTCP, anything else is
 RTP.
 
 ```text:no-line-numbers
 Send path                                Receive path
 ---------                                ------------
-OutboundAudio.TryWrite(frame)            UDP datagram from the path
+Audio.Outbound.TryWrite(frame)            UDP datagram from the path
   | encode (Opus or G.711)                 | receive loop: RTP or RTCP?
   v                                        v
-pacing queue: one frame duration apart   SRTP unprotect (auth, replay)
-  | (a frame on time goes at once)         | parse RTP header, map PT
+send schedule: one frame duration     SRTP unprotect (auth, replay)
+  | apart (a frame on time goes at once)   | parse RTP header, map PT
   v                                        v
 RTP header: PT, seq+1, ts+frame,         jitter buffer, when set; its
             SSRC, marker                   | playout loop runs every 10 ms
-  | SRTP protect                           | decode
+  |                                        | decode
   v                                        v
-send queue (128 packets)                 PCM frame -> InboundAudio buffer
-  | send loop                              |         or InboundAudioSink
+transport egress: pacer, extensions,    PCM frame -> Audio.Inbound buffer
+  | SRTP protect, one loop                 |         or Audio.InboundAudioSink
   v                                        v
 UDP to peer                              ReceivedRtpPackets++
                                          (failure: DroppedRtpPackets++)
 
-RTCP loop, every RtcpInterval (randomized):
-  SR (or RR) + SDES CNAME -> SRTCP protect -> send queue
+RTCP, every Rtcp.Interval (randomized), one compound per transport:
+  SR (or RR) + SDES CNAME -> SRTCP protect -> egress
 Inbound SRTCP: authenticate -> SR and RR -> RoundTripTime,
                                             RemoteReceptionReport
-(counters and reports are on the RtpAudioSession; the call's
- Statistics snapshot copies the counts and RoundTripTime)
+(counters and reports are on the AudioPipeline and the
+ transport; Audio.Statistics copies the counts, and
+ Statistics has the RoundTripTime)
 ```
 
 ### RTP Packets
@@ -65,21 +67,23 @@ Each RTP packet carries a header and one encoded frame. The header fields the ca
 | SSRC | Identifies the stream. The call picks a random SSRC for what it sends. |
 
 The payload map comes from the audio section of the answer, so it holds the payload type numbers
-both sides agreed on. The call declares no RTCP feedback (`a=rtcp-fb`) and no RTP header
-extensions.
+both sides agreed on. The call's descriptions carry generic NACK feedback (`a=rtcp-fb ... nack`) and the
+audio-level and media-identifier header extensions (RFC 6464, RFC 9143).
 
 ### Packetization
 
-Each frame you write to `OutboundAudio` becomes one RTP packet; an L16 frame larger than
+Each frame you write to `Audio.Outbound` becomes one RTP packet; an L16 frame larger than
 1200 bytes becomes several (see [Codecs](/guides/codecs#l16)). `TryWrite` encodes the frame on your
-thread. The call then paces the packets: a frame written on time is stamped, protected with SRTP,
-and queued for sending before `TryWrite` returns, and frames written ahead of time wait in the
-pacing queue and leave one frame duration apart. A pacer that falls more than 60 ms behind moves
-its schedule up instead of sending a burst. Write 20 ms frames (`SampleRate / 50` samples per
+thread. The call then schedules the packets: a frame written on time is stamped and handed to the
+transport's sender before `TryWrite` returns, and frames written ahead of time wait in the
+send queue and leave one frame duration apart. A schedule that falls more than 60 ms behind moves
+itself up instead of sending a burst. The sender owns the SSRC and the sequence numbers. Write 20 ms frames (`SampleRate / 50` samples per
 channel). See [Audio Frames](/concepts/audio-frames#outbound-audio).
 
-The send queue holds 128 packets. When it is full, the oldest queued packet is dropped to make
-room. `TryWrite` returning true means the frame was accepted, not that it reached the peer.
+The transport releases audio packets at once, ahead of retransmissions and everything else. Its audio queue holds
+256 KiB (`RtpPacerOptions.AudioQueueBytes`); when it is full, the oldest queued packet is dropped and counted in
+`Transport.Statistics.PacerDroppedPackets`. `TryWrite` returning true means the frame was accepted, not that it
+reached the peer.
 
 ### RTCP Reports
 
@@ -101,17 +105,17 @@ reports are always compound.
 ### Round-Trip Time
 
 `Statistics.RoundTripTime` on the call comes from the peer's report blocks about the call's own
-stream; the session exposes the same value as `RoundTripTime`. The peer echoes
+stream; the pipeline exposes the same value as `RoundTripTime`. The peer echoes
 the time of the call's last Sender Report (LSR) and how long it held it (DLSR). The round trip is
 the arrival time minus LSR minus DLSR, as RFC 3550 section 6.4.1 defines it.
 
 `Statistics.RoundTripTime` is null until the call has sent RTP and a Sender Report, and a report
-that refers to it has come back. A call that never writes to `OutboundAudio` sends only Receiver
+that refers to it has come back. A call that never writes to `Audio.Outbound` sends only Receiver
 Reports, so its `Statistics.RoundTripTime` stays null.
 
 ### The Peer's View
 
-`RemoteReceptionReport` on the call's `Session` (an `RtpAudioSession`) is the peer's latest report
+`RemoteReceptionReport` on the call's `Pipeline` (an `AudioPipeline`) is the peer's latest report
 block about the audio the call sends, or null before one arrives:
 
 | Member | Meaning |
@@ -125,39 +129,39 @@ block about the audio the call sends, or null before one arrives:
 
 ### Packet Counts
 
-`Statistics.ReceivedPackets` counts RTP packets that decoded and were delivered as frames, or,
-with a jitter buffer, that passed their checks and were buffered on arrival; the session calls it
-`ReceivedRtpPackets`. `Statistics.DroppedPackets` (the session's
-`DroppedRtpPackets`) counts RTP packets the call threw away:
+`Audio.Statistics.ReceivedPackets` counts RTP packets that decoded and were delivered as frames, or,
+with a jitter buffer, that passed their checks and were buffered on arrival; the pipeline calls it
+`ReceivedRtpPackets`. `Audio.Statistics.DroppedPackets` (the pipeline's `DroppedRtpPackets`, plus the
+packets the transport refused) counts RTP packets the call threw away:
 
 - SRTP rejected them: authentication failed, or the packet was a duplicate or fell behind the
-  64-packet replay window.
+  64-packet replay window (counted in `Transport.Statistics.RejectedSrtpPackets`).
 - They were not valid RTP, or their payload type is not in the payload map.
 - No decoder could be made for their codec, or the codec's sample rate or channel count differs
   from the call's inbound format.
 - The decoder failed.
-- The inbound buffer was full, or `InboundAudioSink` returned false.
+- The inbound buffer was full, or `Audio.InboundAudioSink` returned false.
 - With a jitter buffer: the packet duplicated one already buffered, or arrived after its playout
   time.
 
-The reception statistics the call reports to the peer count only packets in `Statistics.ReceivedPackets`.
+The reception statistics the call reports to the peer count only packets in `Audio.Statistics.ReceivedPackets`.
 A packet dropped for a full buffer shows up as lost in the call's own reports.
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
-using HPD.Audio.Rtp;
+using HPD.Calls.Rtp;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     using var stop = new CancellationTokenSource();
     Task log = LogNetworkAsync(call, stop.Token);
     try
     {
-        await foreach (AudioFrame frame in call.ReadAudioAsync())
+        await foreach (AudioFrame frame in call.Audio.ReadAsync())
         {
-            call.OutboundAudio.TryWrite(frame); // Echo, so Sender Reports go out.
+            call.Audio.Outbound.TryWrite(frame); // Echo, so Sender Reports go out.
         }
     }
     finally
@@ -171,19 +175,19 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 var app = builder.Build();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 
-static async Task LogNetworkAsync(AudioCall call, CancellationToken cancellationToken)
+static async Task LogNetworkAsync(Call call, CancellationToken cancellationToken)
 {
     using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
     try
     {
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
-            AudioCallStatistics stats = call.Statistics;
-            string rtt = stats.RoundTripTime is { } value ? $"{value.TotalMilliseconds:F0} ms" : "none yet";
-            string peer = call is RtpAudioCall { Session.RemoteReceptionReport: { } report }
+            AudioStatistics stats = call.Audio.Statistics;
+            string rtt = call.Statistics.RoundTripTime is { } value ? $"{value.TotalMilliseconds:F0} ms" : "none yet";
+            string peer = call is RtpCall { Pipeline.RemoteReceptionReport: { } report }
                 ? $"peer lost {report.FractionLost * 100 / 256}% recently, {report.CumulativePacketsLost} in all, jitter {report.InterarrivalJitter}"
                 : "no peer report yet";
             Console.WriteLine($"rtt {rtt}, received {stats.ReceivedPackets}, dropped {stats.DroppedPackets}, {peer}");
@@ -198,7 +202,7 @@ static async Task LogNetworkAsync(AudioCall call, CancellationToken cancellation
 ## Loss, Reordering, And Jitter
 
 By default a call has no jitter buffer. Each packet is decoded the moment it arrives, and its frame
-goes to `InboundAudio` or `InboundAudioSink` at once. That gives the lowest latency, which suits a
+goes to `Audio.Inbound` or `Audio.InboundAudioSink` at once. That gives the lowest latency, which suits a
 consumer such as speech recognition:
 
 - **Lost packets** leave a gap. The next packet decodes as usual; no frame stands in for the
@@ -207,7 +211,7 @@ consumer such as speech recognition:
   than 64 behind the newest are rejected by SRTP's replay window.
 - **Duplicates** are rejected by SRTP.
 - **Jitter** passes through: frames reach you with their packets' arrival timing.
-  `AudioFrame.ObservedAt` records when each frame entered the `InboundAudio` buffer.
+  `AudioFrame.ObservedAt` records when each frame entered the `Audio.Inbound` buffer.
 
 Without a jitter buffer, `RecoveryKind` on inbound frames is `AudioRecoveryKind.None`.
 
@@ -225,9 +229,9 @@ On the send side, the Opus encoder adds in-band FEC data when the answer's `fmtp
 that value is above zero. The peer's decoder can then rebuild a lost packet from the next one.
 
 ::: info Not used by a call
-`HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, and `HPD-Media.Rtp.Repair` are separate packages.
-`HPD-Audio.Rtp` and `HPD-Audio.WebRTC` do not reference them, and nothing they provide runs in a
-`WebRtcAudioCall`.
+`HPD-Media.Rtcp.Twcc` is a separate package. `HPD-Media.RtpTransport` does not reference it, and nothing it
+provides runs in a call. The transport does use `HPD-Media.Rtcp.Feedback` and `HPD-Media.Rtp.Repair` to read
+generic NACKs and resend packets.
 :::
 
 ## Where To Learn More

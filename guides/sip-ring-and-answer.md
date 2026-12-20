@@ -11,11 +11,11 @@ By default the endpoint answers every call that matches a trunk, and the handler
 `IncomingCall` runs for every INVITE that passed the trunk match, authentication, the caller filter, the capacity check, and the offer check. It sees the trunk, the numbers, the caller's identity, and the INVITE, and returns a `SipCallDecision`. Set it in the `configure` callback of `AddSip`, which receives the options built from configuration:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddSip(builder.Configuration.GetSection("Sip"), options => options with
     {
         IncomingCall = (incoming, ct) =>
@@ -48,16 +48,16 @@ Refusals are final responses sent before any call exists, and the endpoint repla
 
 ## Ring And Answer In The Handler
 
-A ringing call is not connected yet, so the handler must start before connect. Set `HandlerStart` to `Admitted` in the `configure` callback of `AddAudioCalls`, and return `Ring` from the hook. The call then reaches the handler in `Connecting`, with `Progress` `SipCallProgress.Ringing`:
+A ringing call is not connected yet, so the handler must start before connect. Set `HandlerStart` to `Admitted` in the `configure` callback of `AddCalls`, and return `Ring` from the hook. The call then reaches the handler in `Connecting`, with `Progress` `SipCallProgress.Ringing`:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    if (call is SipAudioCall sip && sip.Direction == AudioCallDirection.Inbound && sip.State == AudioCallState.Connecting)
+    if (call is SipCall sip && sip.Direction == CallDirection.Inbound && sip.State == CallState.Connecting)
     {
         // An announcement before the answer: many trunks bill from the 200, not the 183.
         await sip.StartEarlyMediaAsync(ct);
@@ -65,7 +65,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 
         if (DateTime.Now.Hour is < 8 or >= 18)
         {
-            await sip.RejectAsync(480, cancellationToken: ct); // ends with AudioCallEnd.Rejected
+            await sip.RejectAsync(480, cancellationToken: ct); // ends with CallEnd.Rejected
             return;
         }
 
@@ -75,7 +75,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
     await call.WaitForConnectedAsync(ct);
     await call.WaitForEndAsync(ct);
 },
-options => options with { HandlerStart = AudioCallHandlerStart.Admitted })
+options => options with { HandlerStart = CallHandlerStart.Admitted })
 .AddSip(builder.Configuration.GetSection("Sip"), options => options with
 {
     IncomingCall = (incoming, ct) => ValueTask.FromResult(SipCallDecision.Ring)
@@ -85,14 +85,14 @@ builder.Build().Run();
 
 With `HandlerStart` left at `Connected`, a `Ring` decision has nobody to answer the call: the INVITE is refused with `500` and the endpoint logs `SipRingNeedsAdmittedHandlerStart` at Error.
 
-`Admitted` applies to every call of the host, on every route, so the handler waits with `WaitForConnectedAsync` before it relies on audio. An outbound call reaches it while it rings, and a call that fails before it connects makes `WaitForConnectedAsync` throw `AudioCallException` with the reason.
+`Admitted` applies to every call of the host, on every route, so the handler waits with `WaitForConnectedAsync` before it relies on audio. An outbound call reaches it while it rings, and a call that fails before it connects makes `WaitForConnectedAsync` throw `CallException` with the reason.
 
-| Method of `SipAudioCall` | Sends | Then |
+| Method of `SipCall` | Sends | Then |
 | --- | --- | --- |
 | `AnswerAsync` | 200 OK with the answer to the caller's offer, or an offer when the INVITE had none | Completes when the ACK arrives and the call is `Connected`. |
-| `StartEarlyMediaAsync` | 183 Session Progress with the answer, reliable (RFC 3262) when the caller supports `100rel` | Opens `OutboundAudio`; the call stays `Connecting` with `Progress` `EarlyMedia`. |
-| `RejectAsync(statusCode, reasonPhrase)` | A final response, 300-699, 486 Busy Here by default | The call ends with `AudioCallEnd.Rejected`. |
-| `RedirectAsync(target, statusCode)` | A 3xx, 302 by default, with `Contact: <target>` | The call ends with `AudioCallEnd.Rejected`. |
+| `StartEarlyMediaAsync` | 183 Session Progress with the answer, reliable (RFC 3262) when the caller supports `100rel` | Opens `Audio.Outbound`; the call stays `Connecting` with `Progress` `EarlyMedia`. |
+| `RejectAsync(statusCode, reasonPhrase)` | A final response, 300-699, 486 Busy Here by default | The call ends with `CallEnd.Rejected`. |
+| `RedirectAsync(target, statusCode)` | A 3xx, 302 by default, with `Contact: <target>` | The call ends with `CallEnd.Rejected`. |
 
 A call nobody answers within `RingingTimeout` (60 s by default) is refused with `480 Temporarily Unavailable` and fails with `no_answer`. A caller that hangs up while it rings sends CANCEL; the call ends with `RemoteHungUp` and the handler's token fires. While the call rings, the 180 is repeated every 150 s so proxies keep the transaction. `HangUpAsync` on an unanswered incoming call sends 603.
 
@@ -104,7 +104,7 @@ After `StartEarlyMediaAsync`, audio written to the call reaches the caller befor
 await sip.StartEarlyMediaAsync(ct);
 await using (var announcement = new WavAudioSource("please-hold.wav"))
 {
-    await sip.PlayAsync(announcement, ct);
+    await sip.Audio.PlayAsync(announcement, ct);
 }
 
 await sip.AnswerAsync(ct);

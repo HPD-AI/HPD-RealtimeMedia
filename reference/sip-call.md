@@ -1,11 +1,11 @@
-# SipAudioCall
+# SipCall
 
-Every public member of `SipAudioCall`, the call kind for phone calls over SIP, and the types it uses: its options, identity, progress, hold state, encryption policy, and transfers. This page is for developers who handle SIP calls and need the exact behavior behind them.
+Every public member of `SipCall`, the call kind for phone calls over SIP, and the types it uses: its options, identity, progress, hold state, encryption policy, and transfers. This page is for developers who handle SIP calls and need the exact behavior behind them.
 
 | Type | Kind | Summary |
 | --- | --- | --- |
-| `SipAudioCall` | sealed class | A phone call over SIP: signaling through a `SipInviteSession`, audio over RTP. |
-| `SipAudioCallOptions` | sealed record | The RTP call options plus the SIP media policy. |
+| `SipCall` | sealed class | A phone call over SIP: signaling through a `SipInviteSession`, audio over RTP. |
+| `SipCallOptions` | sealed record | The RTP call options plus the SIP media policy. |
 | `SipCallInfo` | sealed record | Who the call is from and to, the trunk, and the INVITE. |
 | `SipCallProgress` | enum | `None`, `Trying`, `Ringing`, `EarlyMedia`. |
 | `SipHoldState` | record struct | `IsOnHold`, `IsRemoteHold`. |
@@ -13,12 +13,12 @@ Every public member of `SipAudioCall`, the call kind for phone calls over SIP, a
 | `SipTransferOptions` | sealed record | How a transfer is sent and how long it waits. |
 | `SipTransferOutcome`, `SipTransferOutcomeKind` | sealed record, enum | How a transfer ended. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which `HPD-RealtimeMedia` brings. A `SipAudioCall` is an `RtpAudioCall` and so an [`AudioCall`](/reference/audio-call): a handler reads its audio, state, failure, and DTMF like any call's. A [`SipEndpoint`](/reference/sip-endpoint) creates every `SipAudioCall`; there is no public constructor.
+All are in the namespace `HPD.Calls.Sip`, package `HPD-Calls.Sip`, which `HPD-RealtimeMedia` brings. A `SipCall` is an `RtpCall` and so a [`Call`](/reference/call): a handler reads its audio, state, failure, and DTMF like any call's. A [`SipEndpoint`](/reference/sip-endpoint) creates every `SipCall`; there is no public constructor.
 
-## SipAudioCall
+## SipCall
 
 ```csharp
-public sealed partial class SipAudioCall : RtpAudioCall
+public sealed partial class SipCall : RtpCall
 ```
 
 | Member | Kind | Summary |
@@ -29,7 +29,7 @@ public sealed partial class SipAudioCall : RtpAudioCall
 | `IsOnHold` | property | Whether this side holds the call. |
 | `IsRemoteHold` | property | Whether the peer holds the call. |
 | `Termination` | property | How the SIP session ended, or null while it lasts. |
-| `Statistics` | property | Media counters over every media session of the call. |
+| `Statistics` | property | The round-trip time of the current pipeline; `Audio.Statistics` adds up the packet counters of every pipeline of the call. |
 | `ReadProgressAsync` | method | Streams `Progress`. |
 | `ReadHoldChangesAsync` | method | Streams the hold state. |
 | `AnswerAsync` | method | Answers an incoming call. |
@@ -38,13 +38,13 @@ public sealed partial class SipAudioCall : RtpAudioCall
 | `StartEarlyMediaAsync` | method | Sends 183 with the answer and opens outbound audio. |
 | `HoldAsync`, `ResumeAsync` | method | Holds and resumes the call. |
 | `TransferAsync(string, ...)` | method | Transfers the call blind. |
-| `TransferAsync(SipAudioCall, ...)` | method | Transfers the call attended. |
+| `TransferAsync(SipCall, ...)` | method | Transfers the call attended. |
 | `HangUpAsync(SipReason, ...)` | method | Ends the call with a chosen `Reason`. |
 | `RouteName(trunkName)` | static method | The route of a call through a trunk: `sip:{trunkName}`, or `sip` without one. |
 
 ### States
 
-A SIP call maps onto `AudioCallState` without states of its own:
+A SIP call maps onto `CallState` without states of its own:
 
 | SIP | `State` | `Progress` |
 | --- | --- | --- |
@@ -60,11 +60,11 @@ A SIP call maps onto `AudioCallState` without states of its own:
 
 ### Audio
 
-Both audio endpoints are created with the call, before any SDP, in the decoding format of the first available configured codec: 8000 Hz mono for G.711. They stay the same object for the whole call: a renegotiation that replaces the media session (new keys, a new codec, a new path) re-attaches the new session to them, and a codec at another rate is resampled at the call's edge. An `AudioBridge` can therefore start on a SIP call before it connects.
+Both audio endpoints are created with the call, before any SDP, in the decoding format of the first available configured codec: 8000 Hz mono for G.711. They stay the same object for the whole call: a renegotiation that replaces the audio pipeline (new keys, a new codec, a new path) re-attaches the new pipeline to them, and a codec at another rate is resampled at the call's edge. An `AudioBridge` can therefore start on a SIP call before it connects.
 
-`OutboundAudio` drops frames until the call connects, or until `StartEarlyMediaAsync` on an incoming call. An outbound call never sends the application's audio before the 200 OK. Early media of an outbound call arrives on `InboundAudio` from the first fork that sent SDP; if another fork answers, the media switches to it. While this side holds the call, outbound frames are dropped and the media session's idle fill keeps RTP flowing.
+`Audio.Outbound` drops frames until the call connects, or until `StartEarlyMediaAsync` on an incoming call. An outbound call never sends the application's audio before the 200 OK. Early media of an outbound call arrives on `Audio.Inbound` from the first fork that sent SDP; if another fork answers, the media switches to it. While this side holds the call, outbound frames are dropped and the audio pipeline's idle fill keeps RTP flowing.
 
-DTMF arrives as RFC 4733 events (`DtmfSource.Rfc4733`) or in SIP INFO requests with `application/dtmf-relay` or `application/dtmf` bodies (`DtmfSource.SipInfo`). A key that arrives both ways within 150 ms is delivered once. An INFO with another body type gets 415 with `Accept`, an unreadable DTMF body 400, and an INFO without a body 200. `SendDtmfAsync` sends RFC 4733 events and needs a connected call.
+DTMF arrives as RFC 4733 events (`DtmfSource.Rfc4733`) or in SIP INFO requests with `application/dtmf-relay` or `application/dtmf` bodies (`DtmfSource.SipInfo`). A key that arrives both ways within 150 ms is delivered once. An INFO with another body type gets 415 with `Accept`, an unreadable DTMF body 400, and an INFO without a body 200. `Dtmf.SendAsync` sends RFC 4733 events and needs a connected call.
 
 ### Info
 
@@ -94,7 +94,7 @@ An outbound call's identity comes from the INVITE it sends: the caller is the Fr
 public SipInviteSession SipSession { get; }
 ```
 
-The [`SipInviteSession`](/reference/sip-invite-session) of the call, for what the call does not expose: custom in-dialog requests with `SendRequestAsync`, the dialog, and the INVITE as last sent or received. The call reads the session's events and owns its description handler; do not call `ReadEventsAsync` or replace those. `RtpAudioCall.Session` is the call's current `RtpAudioSession`, a different object.
+The [`SipInviteSession`](/reference/sip-invite-session) of the call, for what the call does not expose: custom in-dialog requests with `SendRequestAsync`, the dialog, and the INVITE as last sent or received. The call reads the session's events and owns its description handler; do not call `ReadEventsAsync` or replace those. `RtpCall.Session` is the call's current `AudioPipeline`, a different object.
 
 ### Progress
 
@@ -119,15 +119,15 @@ public bool IsRemoteHold { get; }
 public SipSessionTermination? Termination { get; }
 ```
 
-How the SIP session ended, or null while it lasts: the cause, the status code, the `Reason` header with its Q.850 cause, the response or request that ended it, and which side ended it. Provider capacity markers such as `X-Twilio-Error` or Telnyx `D` codes are in its `Response`. `AudioCall.Failure` gives the mapped reason; `Termination` gives the precise SIP outcome.
+How the SIP session ended, or null while it lasts: the cause, the status code, the `Reason` header with its Q.850 cause, the response or request that ended it, and which side ended it. Provider capacity markers such as `X-Twilio-Error` or Telnyx `D` codes are in its `Response`. `Call.Failure` gives the mapped reason; `Termination` gives the precise SIP outcome.
 
 ### Statistics
 
 ```csharp
-public override AudioCallStatistics Statistics { get; }
+public override CallStatistics Statistics { get; }
 ```
 
-The received and dropped packet counts add up every media session of the call, including sessions a renegotiation replaced. `RoundTripTime` is the current session's.
+`RoundTripTime` is the current pipeline's. The received, dropped, and lost packet counts, `Audio.Statistics`, add up every audio pipeline of the call, including pipelines a renegotiation replaced.
 
 ### ReadProgressAsync, ReadHoldChangesAsync
 
@@ -149,8 +149,8 @@ Answers an incoming call that rings, after a `Ring` decision; ringing needs a ho
 | Exception | When |
 | --- | --- |
 | `InvalidOperationException` | The call is outbound. |
-| `AudioCallException` with `InvalidState` | The call was already answered or has ended; the caller may have hung up. |
-| `AudioCallException` with `NotAcceptable` | The caller's offer could not be answered, or the call may send no offer (SRTP required over signaling that may not carry keys); the INVITE is refused with 488. |
+| `CallException` with `InvalidState` | The call was already answered or has ended; the caller may have hung up. |
+| `CallException` with `NotAcceptable` | The caller's offer could not be answered, or the call may send no offer (SRTP required over signaling that may not carry keys); the INVITE is refused with 488. |
 
 ### RejectAsync
 
@@ -158,7 +158,7 @@ Answers an incoming call that rings, after a `Ring` decision; ringing needs a ho
 public ValueTask RejectAsync(int statusCode = 486, string? reasonPhrase = null, CancellationToken cancellationToken = default);
 ```
 
-Refuses an incoming call before it is answered with a final response, 300-699; 486 Busy Here by default. The call ends with `AudioCallEnd.Rejected`. Throws `ArgumentOutOfRangeException` for a status outside 300-699, `ArgumentException` for a reason phrase with CR or LF, `InvalidOperationException` for an outbound call, and `AudioCallException` with `InvalidState` when the call was already answered or ended.
+Refuses an incoming call before it is answered with a final response, 300-699; 486 Busy Here by default. The call ends with `CallEnd.Rejected`. Throws `ArgumentOutOfRangeException` for a status outside 300-699, `ArgumentException` for a reason phrase with CR or LF, `InvalidOperationException` for an outbound call, and `CallException` with `InvalidState` when the call was already answered or ended.
 
 ### RedirectAsync
 
@@ -166,7 +166,7 @@ Refuses an incoming call before it is answered with a final response, 300-699; 4
 public ValueTask RedirectAsync(SipUri target, int statusCode = 302, CancellationToken cancellationToken = default);
 ```
 
-Redirects an incoming call before it is answered: a 3xx, 302 by default, with `Contact: <target>`. The target is a `sip:`, `sips:`, or `tel:` URI; one with the host 0.0.0.0 or `::` throws `ArgumentException`. The call ends with `AudioCallEnd.Rejected`. It throws like `RejectAsync` otherwise, for a status outside 300-399.
+Redirects an incoming call before it is answered: a 3xx, 302 by default, with `Contact: <target>`. The target is a `sip:`, `sips:`, or `tel:` URI; one with the host 0.0.0.0 or `::` throws `ArgumentException`. The call ends with `CallEnd.Rejected`. It throws like `RejectAsync` otherwise, for a status outside 300-399.
 
 ### StartEarlyMediaAsync
 
@@ -174,7 +174,7 @@ Redirects an incoming call before it is answered: a 3xx, 302 by default, with `C
 public ValueTask StartEarlyMediaAsync(CancellationToken cancellationToken = default);
 ```
 
-Sends 183 Session Progress with the answer, reliably (RFC 3262) when the caller supports `100rel` and otherwise unreliably and repeated in the 200, then opens `OutboundAudio`. The call stays `Connecting` with `Progress` `EarlyMedia`; `AnswerAsync` later sends the 200 with the same answer. Throws `AudioCallException` with `InvalidState` when the call was answered or ended, or when the INVITE carried no offer and the caller does not support `100rel` (an offer in a provisional response needs it), and with `NotAcceptable` when the offer could not be answered.
+Sends 183 Session Progress with the answer, reliably (RFC 3262) when the caller supports `100rel` and otherwise unreliably and repeated in the 200, then opens `Audio.Outbound`. The call stays `Connecting` with `Progress` `EarlyMedia`; `AnswerAsync` later sends the 200 with the same answer. Throws `CallException` with `InvalidState` when the call was answered or ended, or when the INVITE carried no offer and the caller does not support `100rel` (an offer in a provisional response needs it), and with `NotAcceptable` when the offer could not be answered.
 
 ### HoldAsync, ResumeAsync
 
@@ -183,28 +183,28 @@ public ValueTask HoldAsync(CancellationToken cancellationToken = default);
 public ValueTask ResumeAsync(CancellationToken cancellationToken = default);
 ```
 
-`HoldAsync` sends a re-INVITE (an UPDATE while the dialog is early) offering the hold of `SipAudioCallOptions.HoldStyle`, or `inactive` when the peer already holds this side. `ResumeAsync` offers `sendrecv`. Each does nothing when the call is already in that state, and the token cancels the pending re-INVITE with CANCEL.
+`HoldAsync` sends a re-INVITE (an UPDATE while the dialog is early) offering the hold of `SipCallOptions.HoldStyle`, or `inactive` when the peer already holds this side. `ResumeAsync` offers `sendrecv`. Each does nothing when the call is already in that state, and the token cancels the pending re-INVITE with CANCEL.
 
 | Exception | When |
 | --- | --- |
-| `AudioCallException` with `RenegotiationRejected` | The peer refused the re-INVITE (488, or 491 after the retries). The call is unchanged. |
-| `AudioCallException` with `InvalidState` | The call is not connected (or in an early dialog), or it ended. A 481 or 408 to the re-INVITE ends the call. |
+| `CallException` with `RenegotiationRejected` | The peer refused the re-INVITE (488, or 491 after the retries). The call is unchanged. |
+| `CallException` with `InvalidState` | The call is not connected (or in an early dialog), or it ended. A 481 or 408 to the re-INVITE ends the call. |
 
 ### TransferAsync
 
 ```csharp
 public ValueTask<SipTransferOutcome> TransferAsync(string target, SipTransferOptions? options = null, CancellationToken cancellationToken = default);
-public ValueTask<SipTransferOutcome> TransferAsync(SipAudioCall replaceWith, SipTransferOptions? options = null, CancellationToken cancellationToken = default);
+public ValueTask<SipTransferOutcome> TransferAsync(SipCall replaceWith, SipTransferOptions? options = null, CancellationToken cancellationToken = default);
 ```
 
 The first transfers blind: a REFER asks the peer to call `target`, and the outcome waits for the final NOTIFY up to `SipTransferOptions.Timeout`. A number target becomes `sip:<number>@<trunk address>` in the trunk's number format (`tel:+E164` with `UseTelUri`; the peer's host for a call without an outbound trunk); a `sip:`, `sips:`, or `tel:` URI is used as given. The second transfers attended: the REFER's `Refer-To` is `replaceWith`'s remote target with `Replaces` naming its dialog, and on success both calls end with `Transferred`.
 
-On `Succeeded` and `NoSubscription`, the call waits up to `HangUpWait` for the peer's BYE, sends BYE itself if needed, and ends with `AudioCallEnd.Transferred`. On every other outcome the call goes on. The token abandons the wait; the transfer may still happen.
+On `Succeeded` and `NoSubscription`, the call waits up to `HangUpWait` for the peer's BYE, sends BYE itself if needed, and ends with `CallEnd.Transferred`. On every other outcome the call goes on. The token abandons the wait; the transfer may still happen.
 
 | Exception | When |
 | --- | --- |
 | `ArgumentException` | The target is neither a number nor a usable URI, or `replaceWith` is this call. |
-| `AudioCallException` with `InvalidState` | The call (or `replaceWith`) is not connected, or another transfer is in progress. |
+| `CallException` with `InvalidState` | The call (or `replaceWith`) is not connected, or another transfer is in progress. |
 
 ### HangUpAsync
 
@@ -214,7 +214,7 @@ public ValueTask HangUpAsync(SipReason reason, CancellationToken cancellationTok
 
 Ends the call with a chosen `Reason` (RFC 3326), such as `new SipReason("Q.850", 16, null)`: on the BYE once connected, on the CANCEL while an outbound call rings. An unanswered incoming call is refused with the status of a `SIP` reason in 300-699, else 603. The call ends with `HungUp`.
 
-`AudioCall.HangUpAsync(AudioCallEnd)` chooses the message from the call's state:
+`Call.HangUpAsync(CallEnd)` chooses the message from the call's state:
 
 | The call | Message sent |
 | --- | --- |
@@ -237,13 +237,13 @@ The call also ends itself: a media timeout sends BYE with `Reason: Q.850;cause=1
 | A transaction timed out, the transport failed, or the ACK never came | `Failed` | `Unreachable` |
 | A 481 to an in-dialog request | `RemoteHungUp` | |
 
-## SipAudioCallOptions
+## SipCallOptions
 
 ```csharp
-public sealed record SipAudioCallOptions : RtpAudioCallOptions
+public sealed record SipCallOptions : RtpCallOptions
 ```
 
-The options of a SIP call. The shared RTP options (`Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Pacing`, `TelephoneEvents`, `Dtmf`, `ResamplerQuality`) and the shared call options (`InboundAudioSink`, `InboundFrameCapacity`, `DetectInBandDtmf`) come from the base records; see [Call Options](/guides/call-options). The constructor sets `Codecs` to PCMU then PCMA, which is also what `RealtimeMediaDefaults.Sip` returns. The record is immutable and safe to share between calls; the endpoint validates it and throws `ArgumentException` naming the bad option.
+The options of a SIP call. The shared RTP options (`Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Scheduling`, `TelephoneEvents`, `Dtmf`, `ResamplerQuality`) and the shared call options (`Audio.InboundAudioSink`, `Audio.InboundFrameCapacity`, `Audio.DetectInBandDtmf`) come from the base records; see [Call Options](/guides/call-options). The constructor sets `Codecs` to PCMU then PCMA, which is also what `RealtimeMediaDefaults.Sip` returns. The record is immutable and safe to share between calls; the endpoint validates it and throws `ArgumentException` naming the bad option.
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -277,8 +277,8 @@ public sealed record SipCallInfo
 | Property | Type | Meaning |
 | --- | --- | --- |
 | `Trunk` | `SipTrunk?` | The trunk the call came through or went through; null without one. |
-| `Direction` | `AudioCallDirection` | Which side placed the call. |
-| `CallerNumber` | `PhoneNumber?` | The caller's number (`HPD.Audio.Calls`); null when anonymous or not a number. |
+| `Direction` | `CallDirection` | Which side placed the call. |
+| `CallerNumber` | `PhoneNumber?` | The caller's number (`HPD.Calls`); null when anonymous or not a number. |
 | `CalledNumber` | `PhoneNumber?` | The called number; null when not a number. |
 | `CallerUri` | `SipUri` | The From URI (`sip:anonymous@anonymous.invalid` for an anonymous caller). |
 | `CalledUri` | `SipUri` | The Request-URI. |
@@ -290,8 +290,8 @@ public sealed record SipCallInfo
 | `Diversion` | `IReadOnlyList<SipDiversion>` | `Diversion` entries, newest first (RFC 5806). |
 | `HistoryInfo` | `IReadOnlyList<SipHistoryInfoEntry>` | `History-Info` entries, oldest first (RFC 7044). |
 | `Request` | `SipRequest` | The INVITE as received, for any other header (STIR/SHAKEN `Identity`, `X-` headers); for an outbound call, as built before its first attempt. |
-| `Replaces` | `SipAudioCall?` | The call an incoming INVITE with Replaces replaces. |
-| `TransferredFrom` | `SipAudioCall?` | The call an accepted REFER transferred to this outbound call. |
+| `Replaces` | `SipCall?` | The call an incoming INVITE with Replaces replaces. |
+| `TransferredFrom` | `SipCall?` | The call an accepted REFER transferred to this outbound call. |
 
 For an incoming call, the called number is the Request-URI user, else the To user; the caller is the From, or the asserted identity when the trunk is trusted. When a trusted trunk asserts an identity and the caller asked for privacy, `CallerNumber` still carries the asserted number and `IsPrivate` is true: do not display it. `SipCallInfo.ForIncoming` builds the record of an incoming INVITE from a `SipCallIdentity`.
 
@@ -357,8 +357,8 @@ public sealed record SipTransferOutcome(SipTransferOutcomeKind Kind, int? Status
 
 ## Related
 
-- [SipEndpoint](/reference/sip-endpoint): creates every `SipAudioCall`.
+- [SipEndpoint](/reference/sip-endpoint): creates every `SipCall`.
 - [SIP Transfer And Hold](/guides/sip-transfer-and-hold): hold and transfer in practice.
-- [AudioCall](/reference/audio-call): the members every call shares.
+- [Call](/reference/call): the members every call shares.
 - [Call Identity](/guides/call-identity): `From`, `To`, and `Route` on every route.
 - [SipInviteSession](/reference/sip-invite-session): the session beneath the call, and `SipSessionTermination`.

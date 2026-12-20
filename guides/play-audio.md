@@ -4,33 +4,33 @@ This guide plays audio to the other party of a call: a WAV file, a tone, silence
 
 ## When To Use This
 
-Use `AudioCall.PlayAsync` whenever the audio already exists or is produced faster than real time. It works the same on every route: a browser call, a Twilio call, or a SIP call. It returns once the audio has played, with an `AudioPlaybackResult` that says how it ended and how much played. To write frames you build yourself, use `OutboundAudio` directly, as [Work With Audio](/getting-started/work-with-audio#send-audio) shows.
+Use `Call.PlayAsync` whenever the audio already exists or is produced faster than real time. It works the same on every route: a browser call, a Twilio call, or a SIP call. It returns once the audio has played, with an `AudioPlaybackResult` that says how it ended and how much played. To write frames you build yourself, use `Audio.Outbound` directly, as [Work With Audio](/getting-started/work-with-audio#send-audio) shows.
 
 ## Play A File, Silence, And A Tone
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // A greeting from a file, half a second of silence, then a 1 kHz beep.
     await using (var greeting = new WavAudioSource("greeting.wav"))
     {
-        AudioPlaybackResult result = await call.PlayAsync(greeting, ct);
+        AudioPlaybackResult result = await call.Audio.PlayAsync(greeting, ct);
         Console.WriteLine($"Greeting: {result.Outcome} after {result.Played.TotalSeconds:F1} s of {greeting.Duration?.TotalSeconds:F1} s");
     }
 
     var format = new AudioFormat { SampleRate = 8000, ChannelCount = 1, SampleFormat = AudioSampleFormat.Pcm16 };
     await using (IAudioSource pause = AudioSources.Silence(format, TimeSpan.FromMilliseconds(500)))
     {
-        await call.PlayAsync(pause, ct);
+        await call.Audio.PlayAsync(pause, ct);
     }
 
     await using (IAudioSource beep = AudioSources.Tone(1000, format, TimeSpan.FromMilliseconds(300), levelDbfs: -6))
     {
-        await call.PlayAsync(beep, ct);
+        await call.Audio.PlayAsync(beep, ct);
     }
 
     await call.WaitForEndAsync(ct);
@@ -43,20 +43,20 @@ builder.Build().Run();
 
 **`AudioSources.Tone(frequencyHz, format, duration, levelDbfs)`** makes a sine tone, -12 dBFS by default; with no duration it plays until disposed. **`AudioSources.Silence(format, duration)`** makes silence. Both produce 20 ms frames in the format you give.
 
-`PlayAsync` neither completes nor disposes a source, so dispose it yourself, as the `await using` blocks do.
+`Audio.PlayAsync` neither completes nor disposes a source, so dispose it yourself, as the `await using` blocks do.
 
 ## Play Samples From Memory
 
 The second overload plays interleaved PCM16 samples, such as speech synthesized into a buffer:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 public static class Samples
 {
-    public static Task<AudioPlaybackResult> PlayBufferAsync(AudioCall call, short[] pcm16kMono, CancellationToken ct) =>
-        call.PlayAsync(pcm16kMono, new AudioFormat { SampleRate = 16000, ChannelCount = 1, SampleFormat = AudioSampleFormat.Pcm16 }, ct);
+    public static Task<AudioPlaybackResult> PlayBufferAsync(Call call, short[] pcm16kMono, CancellationToken ct) =>
+        call.Audio.PlayAsync(pcm16kMono, new AudioFormat { SampleRate = 16000, ChannelCount = 1, SampleFormat = AudioSampleFormat.Pcm16 }, ct);
 }
 ```
 
@@ -73,28 +73,28 @@ Do not change the samples while they play.
 | `AudioPlaybackOutcome` | When | `Played` |
 | --- | --- | --- |
 | `Completed` | The whole source played. | All of it. |
-| `Cleared` | `ClearOutboundAudioAsync` cut it off, such as a barge-in. | Up to the cut. |
+| `Cleared` | `Audio.ClearAsync` cut it off, such as a barge-in. | Up to the cut. |
 | `CallEnded` | The call ended while it played. | What played by then. |
 | `Canceled` | Your token stopped it. What was queued still plays unless cleared. | What played by then. |
 
-`PlayAsync` throws `AudioCallException` with `InvalidState` when the call ended before the playback started, or when the call does not send audio (`CanSendAudio` is false). `Played` is measured as the call measures playback; see [Playback Progress](/guides/playback-progress) for how exact that is on each route.
+`Audio.PlayAsync` throws `CallException` with `InvalidState` when the call ended before the playback started, or when the call does not send audio (`Audio.CanSend` is false). `Played` is measured as the call measures playback; see [Playback Progress](/guides/playback-progress) for how exact that is on each route.
 
 ## Stop When The Caller Speaks
 
-A voice agent stops talking when the caller talks over it. `ClearOutboundAudioAsync` drops the audio queued in the call, and on a carrier call tells the carrier to drop what it buffered too. A running `PlayAsync` stops at once and returns `Cleared`:
+A voice agent stops talking when the caller talks over it. `Audio.ClearAsync` drops the audio queued in the call, and on a carrier call tells the carrier to drop what it buffered too. A running `Audio.PlayAsync` stops at once and returns `Cleared`:
 
 ```csharp
 using System.Buffers.Binary;
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 public static class Prompts
 {
     // Plays a prompt and stops it as soon as the caller starts speaking.
-    public static async Task<AudioPlaybackResult> PlayInterruptibleAsync(AudioCall call, IAudioSource prompt, CancellationToken ct)
+    public static async Task<AudioPlaybackResult> PlayInterruptibleAsync(Call call, IAudioSource prompt, CancellationToken ct)
     {
         using var listening = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        Task<AudioPlaybackResult> playing = call.PlayAsync(prompt, ct);
+        Task<AudioPlaybackResult> playing = call.Audio.PlayAsync(prompt, ct);
         Task bargeIn = ClearOnSpeechAsync(call, listening.Token);
 
         AudioPlaybackResult result = await playing; // Cleared when the caller barged in
@@ -110,13 +110,13 @@ public static class Prompts
         return result;
     }
 
-    private static async Task ClearOnSpeechAsync(AudioCall call, CancellationToken ct)
+    private static async Task ClearOnSpeechAsync(Call call, CancellationToken ct)
     {
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
             if (LevelDbfs(frame) > -35)
             {
-                AudioPlaybackClear cut = await call.ClearOutboundAudioAsync(ct);
+                AudioPlaybackClear cut = await call.Audio.ClearAsync(ct);
                 Console.WriteLine($"Barge-in at {cut.PlayedAt}; {cut.Discarded} was never heard");
                 return;
             }
@@ -138,7 +138,7 @@ public static class Prompts
 }
 ```
 
-`ClearOutboundAudioAsync` returns an `AudioPlaybackClear`: `PlayedAt` is where the caller stopped hearing the audio, on the call's playback timeline, and `Discarded` is the audio that was written but never heard. A voice agent uses the cut to truncate its own transcript at what the caller actually heard; [Playback Progress](/guides/playback-progress) shows marks for that.
+`Audio.ClearAsync` returns an `AudioPlaybackClear`: `PlayedAt` is where the caller stopped hearing the audio, on the call's playback timeline, and `Discarded` is the audio that was written but never heard. A voice agent uses the cut to truncate its own transcript at what the caller actually heard; [Playback Progress](/guides/playback-progress) shows marks for that.
 
 The level check here is a stand-in for a voice activity detector.
 
@@ -154,7 +154,7 @@ The file is not 16-bit PCM. Convert it once, offline, to 16-bit PCM WAV; any sam
 
 ### A Second Playback Overlaps
 
-Two `PlayAsync` calls at once on one call are not supported. Await one before starting the next, or clear first.
+Two `Audio.PlayAsync` calls at once on one call are not supported. Await one before starting the next, or clear first.
 
 ## Next
 

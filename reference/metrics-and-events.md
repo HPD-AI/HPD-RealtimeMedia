@@ -14,7 +14,10 @@ Every metric instrument, span, log event, and health check the library reports. 
 | `hpd.sip.trunk.registered` | ObservableGauge | `1` | `endpoint`, `trunk` | Observed: 1 while a registration trunk of a running endpoint is registered, else 0. |
 | `hpd.sip.authentication.refused` | Counter | `{request}` | `endpoint`, `limited` | When an INVITE is refused for failed credentials or a rate-limited source. |
 | `hpd.carrier.webhooks.rejected` | Counter | `{request}` | `carrier`, `reason` | When the carrier endpoint refuses a webhook or media socket. |
-| `hpd.webrtc.unknown_ssrc.dropped` | Counter | `{packet}` | none | When a `WebRtcPeerConnection` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
+| `hpd.webrtc.unknown_ssrc.dropped` | Counter | `{packet}` | none | When an `RtpTransport` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
+| `hpd.rtp.pacer.queue_bytes` | UpDownCounter | `By` | `hpd.rtp.priority` | The bytes waiting in the pacer's retransmission, video, and padding queues of an `RtpTransport`; audio is never queued. |
+| `hpd.rtp.pacer.dropped` | Counter | `{packet}` | `hpd.rtp.priority` | When the pacer drops packets because a class's queue is full, the oldest first. |
+| `hpd.rtp.retransmitted` | Counter | `{packet}` | none | When an `RtpTransport` resends a packet for a generic NACK. |
 | `hpd.webrtc.ice_tcp.pairs` | Counter | `{pair}` | `outcome` | When an ICE-TCP candidate pair settles: selected, failed to connect, failed its check, closed while checking, closed unused, or lost after selection. |
 | `hpd.livekit.rooms` | UpDownCounter | `{room}` | `state` | +1 when a LiveKit room membership enters a state, -1 when it leaves it. |
 | `hpd.livekit.reconnects` | Counter | `{attempt}` | `kind`, `outcome` | When an attempt to recover a lost LiveKit session ends. |
@@ -28,7 +31,7 @@ Every metric instrument, span, log event, and health check the library reports. 
 
 ## The Meter
 
-Every instrument is on the meter `HPD.RealtimeMedia` (`AudioCallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `AudioCallMetrics.Get(meterFactory)` returns the host's instruments, and `AudioCallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` and `hpd.webrtc.ice_tcp.pairs` come from `WebRtcPeerConnectionOptions.MeterFactory`, the LiveKit instruments from `LiveKitOptions.MeterFactory` (or `LiveKitRoomOptions.MeterFactory` and `LiveKitServerOptions.MeterFactory`), and the SCTP instruments from `SctpAssociationOptions.MeterFactory`; each uses the process-wide meter when its factory is null, so a listener on the meter name `HPD.RealtimeMedia` sees them either way.
+Every instrument is on the meter `HPD.RealtimeMedia` (`CallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `CallMetrics.Get(meterFactory)` returns the host's instruments, and `CallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` and `hpd.webrtc.ice_tcp.pairs` come from `WebRtcPeerConnectionOptions.MeterFactory`, the LiveKit instruments from `LiveKitOptions.MeterFactory` (or `LiveKitRoomOptions.MeterFactory` and `LiveKitServerOptions.MeterFactory`), and the SCTP instruments from `SctpAssociationOptions.MeterFactory`; each uses the process-wide meter when its factory is null, so a listener on the meter name `HPD.RealtimeMedia` sees them either way.
 
 The histograms advise these bucket boundaries:
 
@@ -48,12 +51,13 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 | `end` | `hung_up`, `remote_hung_up`, `failed`, `handler_faulted`, `host_stopped`, `rejected`, `transferred`. |
 | `failure` | `none`, or the failure's wire name, such as `remote_busy` or `no_answer`; [Failure Reasons](/reference/failure-reasons) lists them. |
 | `outcome` | `connected`, the failure's wire name, or `closed` for a call that ended before connecting without a failure. |
-| `reason` on `hpd.calls.refused` | `host_full`, `trunk_limit`, `auth`, `no_trunk`, `rejected`, `invalid_stream`, `caller_not_allowed`, `no_media_ports` (`AudioCallRefusalReasons`). |
+| `reason` on `hpd.calls.refused` | `host_full`, `trunk_limit`, `auth`, `no_trunk`, `rejected`, `invalid_stream`, `caller_not_allowed`, `no_media_ports` (`CallRefusalReasons`). |
 | `reason` on `hpd.carrier.webhooks.rejected` | `invalid_signature`, `invalid_token`, `invalid_media_signature`, `call_mismatch`, `no_start`, `busy`, `rejected`. |
 | `endpoint` | The SIP endpoint's `Name`. |
 | `trunk` | The trunk's `Name`. |
 | `limited` | `true` when the source was over its authentication limit, `false` for failed credentials. |
 | `carrier` | The carrier's name, such as `twilio`. |
+| `hpd.rtp.priority` | `audio`, `retransmission`, `video`, `padding`. |
 | `outcome` on `hpd.webrtc.ice_tcp.pairs` | `selected`, `connect_failed`, `check_failed`, `closed`, `unused`, `lost`. |
 | `state` on `hpd.livekit.rooms` | `connecting`, `connected`, `reconnecting`. |
 | `kind` on `hpd.livekit.reconnects` | `resume`, `rejoin`. |
@@ -69,12 +73,12 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 
 | Member | Value |
 | --- | --- |
-| Activity source | `HPD.RealtimeMedia` (`AudioCallDiagnostics.ActivitySourceName`) |
-| Name | `call.setup` (`AudioCallDiagnostics.CallSetupActivityName`), kind `Internal` |
+| Activity source | `HPD.RealtimeMedia` (`CallDiagnostics.ActivitySourceName`) |
+| Name | `call.setup` (`CallDiagnostics.CallSetupActivityName`), kind `Internal` |
 | Runs | From the host's admission of the call (after a dial, its admission) until it connects or fails |
 | Tags | `hpd.call.id`, `hpd.call.route`, `hpd.call.direction`, and at the end `hpd.call.outcome` (the `outcome` values above) |
 | Status | `Ok` when connected, `Error` with the outcome otherwise |
-| Context | `AudioCall.SetupActivityContext`, for links from the application's own spans |
+| Context | `Call.SetupActivityContext`, for links from the application's own spans |
 
 The span never becomes the parent of what runs after the admission.
 
@@ -100,26 +104,27 @@ Every span is on the activity source `HPD.RealtimeMedia`, kind `Client`.
 | The host's call scope | `CallId`, `Route`, `Direction` | Each call's handler and the host's messages about it |
 | A WebRTC call's scope | `CallId`, `Route` | The call's own messages from its media and signaling work |
 | A LiveKit call's scope | `CallId`, `Route`, `Direction` | The call's own messages, such as its track, transfer, and dial lines |
-| A LiveKit room's scope | `Room`, `RoomSid` | The room's messages in `HPD.Audio.LiveKit.LiveKitRoom`, and the room client's in `HPD.Media.LiveKit.LiveKitRoomConnection` (written `Room {Room} ({RoomSid})`) |
+| A LiveKit room's scope | `Room`, `RoomSid` | The room's messages in `HPD.Calls.LiveKit.LiveKitRoom`, and the room client's in `HPD.Media.LiveKit.LiveKitRoomConnection` (written `Room {Room} ({RoomSid})`) |
 
 ## Event Id Ranges
 
 | Ids | Package | Categories |
 | --- | --- | --- |
-| 1000-1199 | `HPD-Audio.Calls` | `HPD.Audio.Calls.AudioCallHost` |
+| 1000-1199 | `HPD-Calls` | `HPD.Calls.CallHost` |
 | 2000-2999 | `HPD-Media.Sip` | `HPD.Media.Sip.SipStack`, `SipLimiter`, `SipRegistration`, `SipOptionsPinger`, `SipUdpTransport`, `SipTlsTransport`, `SipTransactionLayer`, `SipDialogLayer`, `SipDialog`, `SipSerialExecutor`, `SipInviteSession`, `SipReliableProvisionals`, `SipSessionTimer`, `SipRefer`, `SipTrace` (each prefixed `HPD.Media.Sip.`) |
-| 3000-3299 | `HPD-Audio.Sip` | `HPD.Audio.Sip.SipEndpoint`, `HPD.Audio.Sip.SipAudioCall` |
-| 4000-4199 | `HPD-Audio.Carriers` | `HPD.Audio.Carriers.CarrierCallEndpoint`, `HPD.Audio.Carriers.CarrierAudioCall` |
-| 4200-4399 | `HPD-Audio.Carriers.Twilio` | `HPD.Audio.Carriers.Twilio.TwilioCarrier` |
-| 5000-5199 | `HPD-Audio.WebRTC`, `HPD-Media.WebRTC` | `HPD.Audio.WebRTC.WebRtcAudioCallEndpoint`, `HPD.Audio.WebRTC.WebRtcAudioCall`, `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
-| 5200-5399 | `HPD-Audio.Rtp` | `HPD.Audio.Rtp.RtpAudioSession` |
+| 3000-3299 | `HPD-Calls.Sip` | `HPD.Calls.Sip.SipEndpoint`, `HPD.Calls.Sip.SipCall` |
+| 4000-4199 | `HPD-Calls.Carriers` | `HPD.Calls.Carriers.CarrierCallEndpoint`, `HPD.Calls.Carriers.CarrierCall` |
+| 4200-4399 | `HPD-Calls.Carriers.Twilio` | `HPD.Calls.Carriers.Twilio.TwilioCarrier` |
+| 5000-5199 | `HPD-Calls.WebRTC`, `HPD-Media.WebRTC` | `HPD.Calls.WebRTC.WebRtcCallEndpoint`, `HPD.Calls.WebRTC.WebRtcCall`, `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
+| 5200-5399 | `HPD-Audio.Rtp` | `HPD.Audio.Rtp.AudioPipeline` |
 | 5400-5499 | `HPD-Media.LiveKit` | `HPD.Media.LiveKit.LiveKitSignalClient`, `HPD.Media.LiveKit.LiveKitRoomConnection`, `HPD.Media.LiveKit.LiveKitServerClient` |
-| 5500-5599 | `HPD-Audio.LiveKit` | `HPD.Audio.LiveKit.LiveKitRoom` |
+| 5500-5599 | `HPD-Calls.LiveKit` | `HPD.Calls.LiveKit.LiveKitRoom` |
 | 5600-5699 | `HPD-Media.Sctp` | `HPD.Media.Sctp.SctpAssociation` |
 | 5700-5709 | `HPD-Media.WebRTC` (TURN over TCP and TLS) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
 | 5710-5737, 5750-5799 | `HPD-Media.WebRTC` (peer connection) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
 | 5738-5749 | `HPD-Media.WebRTC` (ICE-TCP) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
-| 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.AudioCalls` |
+| 5800-5899 | `HPD-Media.RtpTransport` | `HPD.Media.RtpTransport.RtpTransport`, `HPD.Media.RtpTransport.RtpDemultiplexer` |
+| 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.Calls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
 
 Every id is unique across the packages. Phone numbers, URIs, and caller identities appear at Information only when `LogCallerIdentity` is set, and otherwise only at Debug and below. Passwords, digest responses, tokens, auth tokens, keys, signatures, the LiveKit API secret, TURN credentials, and data channel payloads never appear. LiveKit participant identities and track ids do appear: they are not secrets.
@@ -128,7 +133,7 @@ Every id is unique across the packages. Phone numbers, URIs, and caller identiti
 
 The placeholders in braces are the structured values of each message. "Set by caller" marks an event whose level depends on `LogCallerIdentity`: Information when it is set, Debug otherwise.
 
-### HPD-Audio.Calls
+### HPD-Calls
 
 Ids 1000 to 1008, 9 events.
 
@@ -218,7 +223,7 @@ Ids 2000 to 2901, 67 events.
 | 2900 | `SipMessage` | Trace | SIP {Direction} {Protocol} {RemoteEndPoint} (local {LocalEndPoint}, connection {ConnectionId}, error {Error}):\n{SipMessage} |
 | 2901 | `SipTraceHandlerFailed` | Warning | The SIP trace handler failed; further failures are not reported. |
 
-### HPD-Audio.Sip
+### HPD-Calls.Sip
 
 Ids 3000 to 3255, 40 events.
 
@@ -233,7 +238,7 @@ Ids 3000 to 3255, 40 events.
 | 3052 | `SipOpenToAnyCaller` | Warning | SIP endpoint {Endpoint}: AcceptCallsWithoutTrunk is on and the {Protocol} listener on {EndPoint} is not loopback. Anyone who reaches the port can call. |
 | 3053 | `SipNoMediaPortRange` | Warning | SIP endpoint {Endpoint}: the media of {Owner} binds a wildcard address with no port range. Firewalls need a fixed range; set Ports. |
 | 3054 | `SipTrunkTransportNotListening` | Warning | SIP endpoint {Endpoint}: trunk {Trunk} uses {Transport}, but no {Transport} listener is configured. Requests the trunk sends over {Transport} have nowhere to arrive, and responses over a connection the endpoint opened are lost when it closes. |
-| 3060 | `SipRingNeedsAdmittedHandlerStart` | Error | SIP endpoint {Endpoint}: the incoming call decision returned Ring, but the host starts handlers only once a call connects (HandlerStart = Connected), so nothing could answer the ringing call. The INVITE (SIP Call-ID {SipCallId}) is refused with 500. Set AudioCallHostOptions.HandlerStart to Admitted to ring calls and answer them from the handler, or return Answer. |
+| 3060 | `SipRingNeedsAdmittedHandlerStart` | Error | SIP endpoint {Endpoint}: the incoming call decision returned Ring, but the host starts handlers only once a call connects (HandlerStart = Connected), so nothing could answer the ringing call. The INVITE (SIP Call-ID {SipCallId}) is refused with 500. Set CallHostOptions.HandlerStart to Admitted to ring calls and answer them from the handler, or return Answer. |
 | 3061 | `SipRingNeedsAdmittedHandlerStartAgain` | Debug | SIP endpoint {Endpoint}: another Ring decision under HandlerStart = Connected; the INVITE (SIP Call-ID {SipCallId}) is refused with 500. |
 | 3100 | `SipTrunkRegistered` | Information | SIP endpoint {Endpoint}: trunk {Trunk} registered. |
 | 3101 | `SipTrunkUnregistered` | Information | SIP endpoint {Endpoint}: trunk {Trunk} unregistered. |
@@ -265,7 +270,7 @@ Ids 3000 to 3255, 40 events.
 | 3254 | `SipCallEarlyAnswerFailed` | Warning | SIP call {CallId}: completing the early answer failed. |
 | 3255 | `SipCallMediaWorkFailed` | Warning | SIP call {CallId}: media work failed. |
 
-### HPD-Audio.Carriers
+### HPD-Calls.Carriers
 
 Ids 4000 to 4102, 25 events.
 
@@ -297,7 +302,7 @@ Ids 4000 to 4102, 25 events.
 | 4101 | `CarrierHangUpRefused` | Warning | The carrier {Carrier} did not confirm ending call {CallId}; it refused or could not be reached. |
 | 4102 | `CarrierStreamStopped` | Debug | The carrier stopped the media stream of call {CallId}. |
 
-### HPD-Audio.Carriers.Twilio
+### HPD-Calls.Carriers.Twilio
 
 Ids 4200 to 4207, 8 events.
 
@@ -312,7 +317,7 @@ Ids 4200 to 4207, 8 events.
 | 4206 | `TwilioCallStatusReceived` | Debug | Twilio reported call {CallSid} {Status}. |
 | 4207 | `TwilioCallEnded` | Debug | Twilio ended call {CallSid} ({Status}). |
 
-### HPD-Audio.WebRTC
+### HPD-Calls.WebRTC
 
 Ids 5000 to 5063, 24 events.
 
@@ -368,7 +373,7 @@ Ids 5150 to 5157 and 5700 to 5706, 15 events, all in the category `HPD.Media.Web
 
 ### HPD-Media.WebRTC Peer Connection
 
-Ids 5710 to 5737 and 5750 to 5751, 30 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, unknown SSRCs, and the data channel association. Nothing is logged per packet: an unknown SSRC is logged once when its first packet is held (event 5727) and once per expiry sweep when its packets are dropped (event 5728). ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
+Ids 5710 to 5726, 5730 to 5737, and 5750 to 5752, 28 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, rejected remote descriptions, and the data channel association. Nothing is logged per packet. The events about unknown SSRCs are the transport's (events 5820 to 5822, below): an unknown SSRC is logged once when its first packet is held and once per expiry sweep when its packets are dropped. ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -389,40 +394,61 @@ Ids 5710 to 5737 and 5750 to 5751, 30 events, all in the category `HPD.Media.Web
 | 5724 | `WebRtcPeerIceRestartStarted` | Information | Peer connection: ICE restart started by the {Initiator} side; media stays on the old path until the new one is selected. |
 | 5725 | `WebRtcPeerIceRestartCompleted` | Debug | Peer connection: the ICE restart selected {RemoteEndPoint}; media moved to the new path. |
 | 5726 | `WebRtcPeerIceRestartFailed` | Warning | Peer connection: the ICE restart found no working path; media stays on the old path while its consent holds. |
-| 5727 | `WebRtcUnknownSsrcHeld` | Debug | Peer connection: RTP from unknown SSRC {Ssrc} (payload type {PayloadType}) is held until a description or mapping names it. |
-| 5728 | `WebRtcUnknownSsrcDropped` | Debug | Peer connection: {Count} RTP packets of unknown SSRC {Ssrc} were dropped; nothing named the SSRC in time. |
-| 5729 | `WebRtcHeldRtpReplayed` | Debug | Peer connection: {Count} held RTP packets of SSRC {Ssrc} replayed to m-line {Mid}. |
 | 5730 | `WebRtcRemoteSsrcMapped` | Debug | Peer connection: remote SSRC {Ssrc} mapped to m-line {Mid} by signaling. |
 | 5731 | `WebRtcPeerConsentDegraded` | Debug | Peer connection: ICE consent checks are failing; disconnected until they recover. |
 | 5732 | `WebRtcPeerConsentRecovered` | Debug | Peer connection: ICE consent recovered. |
 | 5733 | `WebRtcPeerConsentExpired` | Debug | Peer connection: ICE consent expired; the connection failed. |
-| 5734 | `WebRtcPeerConnectionClosed` | Debug | Peer connection closed: {TransceiverCount} transceivers, {DroppedUnknown} RTP packets of unknown SSRCs dropped, {Retransmitted} packets retransmitted. |
+| 5734 | `WebRtcPeerConnectionClosed` | Debug | Peer connection closed: {TransceiverCount} transceivers, {DroppedUnknown} RTP packets of unknown SSRCs dropped, {Retransmitted} packets retransmitted (RTP transport counters). |
 | 5735 | `WebRtcRemoteCandidateIgnored` | Debug | Peer connection: a remote candidate is ignored ({Reason}). |
 | 5736 | `WebRtcIceServersReplaced` | Information | Peer connection: ICE servers replaced ({ServerCount} servers); the next ICE restart gathers from them. |
 | 5737 | `WebRtcRemoteCandidatesIgnored` | Debug | Peer connection: {Count} candidate lines of the remote description are ignored (a transport or TCP type this side does not pair, TCP with ICE-TCP off, or they do not parse); the rest applies. |
 | 5750 | `WebRtcSctpStarted` | Debug | Peer connection: the data channel section is negotiated; SCTP starts over DTLS (local port {LocalPort}, remote port {RemotePort}, the peer accepts messages up to {RemoteMaxMessageSize} bytes). |
 | 5751 | `WebRtcDataChannelsUnavailable` | Warning | Peer connection: data channels are unavailable: {Reason}. |
+| 5752 | `WebRtcDescriptionRejected` | Debug | Peer connection: a remote description is invalid and is not applied: {Reason} |
 
-`{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: it does not parse, it belongs to a retired ICE generation, it is a `tcp active` or `tcp so` candidate (this side only opens TCP connections), or it is a TCP candidate while ICE-TCP is disabled or the relay-only policy is on. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored for the same reasons. Event 5750 is written when the data channel section is negotiated and SCTP starts; event 5751 when data channels are on but cannot run, such as a DTLS provider that does not keep the association open for application data.
+`{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: it does not parse, it belongs to a retired ICE generation, it is a `tcp active` or `tcp so` candidate (this side only opens TCP connections), or it is a TCP candidate while ICE-TCP is disabled or the relay-only policy is on. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored for the same reasons. Event 5750 is written when the data channel section is negotiated and SCTP starts; event 5751 when data channels are on but cannot run, such as a DTLS provider that does not keep the association open for application data. Event 5752 is written when a remote description is invalid and is not applied (RFC 9429 sections 5.10 and 5.11, RFC 9143 sections 9.1.1 and 12); `{Reason}` names the rule it breaks.
 
 ### HPD-Audio.Rtp
 
-Ids 5200 to 5210 and 5300, 12 events. Ids 5200 to 5299 report the session's lifecycle, keying, and path; ids 5300 to 5399 report its media pipeline. Nothing is logged per packet: event 5300 is written once per resynchronization.
+Ids 5200, 5202, 5206, 5207, and 5300, 5 events, in the category `HPD.Audio.Rtp.AudioPipeline`. Ids 5200 to 5299 report the pipeline's lifecycle and renegotiated media; ids 5300 to 5399 report its media pipeline. Nothing is logged per packet: event 5300 is written once per resynchronization. What the pipeline's session logged about the path, the remote address, keys, and the media timeout is the transport's, below.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
-| 5200 | `RtpSessionStarted` | Debug | RTP audio session started on {LocalEndPoint} (receiving {CanReceive}, sending {CanSend}). |
-| 5201 | `RtpSessionKeyingFailed` | Debug | RTP audio session on {LocalEndPoint}: keying failed; the session did not start. |
-| 5202 | `RtpSessionStopped` | Debug | RTP audio session stopped: {ReceivedPackets} RTP packets received, {DroppedPackets} dropped, {ReceivedRtcpPackets} RTCP received, {SentRtcpPackets} RTCP sent. |
-| 5203 | `RtpSessionPathReplaced` | Debug | RTP audio session moved to a new path from {LocalEndPoint} to {RemoteEndPoint}. |
-| 5204 | `RtpSessionPathReplaceFailed` | Debug | RTP audio session: connecting a new path failed; the old path stays in use. |
-| 5205 | `RtpSessionRemoteChanged` | Debug | RTP audio session: the {Stream} remote changed from {OldRemote} to {NewRemote} ({Reason}). |
-| 5206 | `RtpSessionMediaMapUpdated` | Debug | RTP audio session: renegotiated media applied (receiving {CanReceive}, sending {CanSend}). |
-| 5207 | `RtpSessionMediaMapRejected` | Debug | RTP audio session: renegotiated media changes the sending codec; it needs a new session. |
-| 5208 | `RtpSessionKeysUpdated` | Debug | RTP audio session switched to new SRTP keys. |
-| 5209 | `RtpSessionMediaTimeout` | Warning | RTP audio session: no RTP arrived for {Timeout}; the peer is presumably gone. |
-| 5210 | `RtpSessionKeyExpired` | Warning | RTP audio session: an SRTP master key reached its lifetime; new keys must be exchanged. |
-| 5300 | `RtpSessionStreamResynchronized` | Debug | RTP audio session: the remote stream restarted its sequence numbers or timestamps on the same SSRC; the jitter buffer resynchronized ({Resyncs} so far). |
+| 5200 | `AudioPipelineStarted` | Debug | Audio pipeline started (receiving {CanReceive}, sending {CanSend}, {ReceiverCount} receivers). |
+| 5202 | `AudioPipelineStopped` | Debug | Audio pipeline stopped: {ReceivedPackets} RTP packets received, {DroppedPackets} dropped. |
+| 5206 | `AudioPipelineMediaMapUpdated` | Debug | Audio pipeline: renegotiated media applied (receiving {CanReceive}, sending {CanSend}). |
+| 5207 | `AudioPipelineMediaMapRejected` | Debug | Audio pipeline: renegotiated media changes the sending codec; it needs a new pipeline. |
+| 5300 | `AudioPipelineStreamResynchronized` | Debug | Audio pipeline: the remote stream restarted its sequence numbers or timestamps on the same SSRC; the jitter buffer resynchronized ({Resyncs} so far). |
+
+### HPD-Media.RtpTransport
+
+Ids 5800 to 5851, 23 events, in the categories `HPD.Media.RtpTransport.RtpTransport` and `HPD.Media.RtpTransport.RtpDemultiplexer`: the transport's lifecycle, its path and remote address, keys, senders and receivers, the parameters applied to them, unknown SSRCs, BYE, omitted header extension elements, and pacer drops. Nothing is logged per packet.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 5800 | `RtpTransportStarted` | Debug | RTP transport started on {LocalEndPoint} (keyed {Keyed}). |
+| 5801 | `RtpTransportStopped` | Debug | RTP transport stopped: {ReceivedPackets} RTP packets received, {SentPackets} sent, {ReceivedRtcpPackets} RTCP received, {SentRtcpPackets} RTCP sent. |
+| 5802 | `RtpTransportPathReplaced` | Debug | RTP transport moved to a new path from {LocalEndPoint} to {RemoteEndPoint}. |
+| 5803 | `RtpTransportPathReplaceFailed` | Debug | RTP transport: connecting a new path failed; the old path stays in use. |
+| 5804 | `RtpTransportRemoteChanged` | Debug | RTP transport: the {Stream} remote changed from {OldRemote} to {NewRemote} ({Reason}). |
+| 5805 | `RtpTransportKeysUpdated` | Debug | RTP transport switched to new SRTP keys (generation {Generation}). |
+| 5806 | `RtpTransportMediaTimeout` | Warning | RTP transport: no RTP arrived for {Timeout}; the peer is presumably gone. |
+| 5807 | `RtpTransportKeyExpired` | Warning | RTP transport: an SRTP master key reached its lifetime; new keys must be exchanged. |
+| 5808 | `RtpTransportPathSendFailed` | Debug | RTP transport: sending on the path failed ({Reason}); packets are dropped and counted until a send succeeds. |
+| 5809 | `RtpTransportSendBeforeKeys` | Debug | RTP transport: packets are sent before keys exist; they are dropped and counted until the first keying. |
+| 5810 | `RtpTransportSenderAdded` | Debug | RTP transport: added a {Kind} sender with SSRC {Ssrc}. |
+| 5811 | `RtpTransportReceiverAdded` | Debug | RTP transport: added a {Kind} receiver. |
+| 5812 | `RtpTransportSenderRemoved` | Debug | RTP transport: removed the sender with SSRC {Ssrc}. |
+| 5813 | `RtpTransportSsrcReplaced` | Debug | RTP transport: a sender moved from SSRC {OldSsrc} to {NewSsrc} (RFC 9429 section 5.11). |
+| 5814 | `RtpTransportParametersApplied` | Debug | RTP transport: negotiated parameters applied ({Extensions} header extensions, {Senders} senders, {Receivers} receivers). |
+| 5820 | `RtpUnknownSsrcHeld` | Debug | RTP of SSRC {Ssrc} (payload type {PayloadType}) arrived before anything named it; held for a description or mapping. |
+| 5821 | `RtpUnknownSsrcDropped` | Debug | {Count} RTP packets of SSRC {Ssrc} were dropped: nothing named the SSRC in time. |
+| 5822 | `RtpHeldReplayed` | Debug | {Count} held RTP packets of SSRC {Ssrc} were routed to mid {Mid}. |
+| 5823 | `RtpUnknownMidDiscarded` | Debug | RTP of SSRC {Ssrc} names a media identifier no section has; its packets are discarded (RFC 9143 section 9.2). |
+| 5830 | `RtcpByeSent` | Debug | RTP transport sent the closing RTCP BYE for {Count} SSRCs. |
+| 5831 | `RtcpSourceLimit` | Debug | RTP transport: a remote source was not tracked; the limit of {Limit} sources is reached. |
+| 5850 | `RtpExtensionElementOmitted` | Debug | RTP transport: a header extension element needs the two-byte form, which extmap-allow-mixed did not negotiate; it is left out (RFC 8285 section 6). |
+| 5851 | `RtpPacerDropped` | Warning | RTP transport: the pacer's {Priority} queue was full; {Count} packets were dropped. |
 
 ### HPD-Media.WebRTC ICE-TCP
 
@@ -437,7 +463,7 @@ Ids 5738 to 5748, 11 events, in the category `HPD.Media.WebRTC.FullIceDatagramPa
 | 5742 | `IceTcpConnectionClosedWhileChecking` | Debug | ICE-TCP: the connection to {RemoteEndPoint} closed while ICE was checking ({Reason}); the pair failed. |
 | 5743 | `IceTcpSelectedConnectionLost` | Warning | ICE-TCP: the selected connection to {RemoteEndPoint} was lost ({Reason}); consent on the pair is lost. |
 | 5744 | `IceTcpOutOfSync` | Warning | ICE-TCP: {RemoteEndPoint} sent a frame that is not STUN, DTLS, RTP or RTCP; the stream is out of sync and the connection is closed. |
-| 5745 | `IceTcpBackpressure` | Warning | ICE-TCP: the connection to {RemoteEndPoint} is not draining; outbound audio is dropped until it does. |
+| 5745 | `IceTcpBackpressure` | Warning | ICE-TCP: the connection to {RemoteEndPoint} is not draining; outbound RTP and RTCP packets are dropped until it does. |
 | 5746 | `IceTcpBackpressureRelieved` | Information | ICE-TCP: the connection to {RemoteEndPoint} drains again; {Dropped} outbound packets were dropped meanwhile. |
 | 5747 | `IceTcpSelectedConnectionClosed` | Debug | ICE-TCP: the selected connection to {RemoteEndPoint} closed: {Sent} frames sent, {Dropped} outbound packets dropped on backpressure. |
 | 5748 | `IceTcpExcludedByRelayOnly` | Debug | ICE-TCP is enabled, but the relay-only policy excludes it: no TCP candidate is offered or paired. |
@@ -475,7 +501,7 @@ Ids 5400 to 5499, in three categories: `HPD.Media.LiveKit.LiveKitSignalClient` (
 | 5442 | `LiveKitAnswerIgnored` | Debug | LiveKit: answer {OfferId} ignored ({Status}). |
 | 5443 | `LiveKitNegotiationFailed` | Warning | LiveKit: negotiation failed: {Detail} |
 | 5444 | `LiveKitMediaSectionsRequired` | Debug | LiveKit: the server asks for {Audios} audio and {Videos} video receive sections; re-offering. |
-| 5445 | `LiveKitVideoSectionsIgnored` | Warning | LiveKit: the server asks for {Videos} video receive sections; this audio client adds none (it never subscribes to video). |
+| 5445 | `LiveKitVideoSectionsIgnored` | Warning | LiveKit: the server asks for {Videos} video receive sections; video subscription is not enabled, so none are added. |
 | 5446 | `LiveKitRemoteOfferAnswered` | Debug | LiveKit: the server offered ({OfferId}); answered. |
 | 5447 | `LiveKitRemoteCandidateRejected` | Debug | LiveKit: a trickled candidate is ignored: {Reason} |
 | 5455 | `LiveKitSubscriptionUpdated` | Debug | LiveKit: {Action} {Count} audio tracks. |
@@ -523,9 +549,9 @@ Ids 5400 to 5499, in three categories: `HPD.Media.LiveKit.LiveKitSignalClient` (
 
 `{Kind}` in events 5484 to 5488 is `Resume` or `Rejoin`. `{Failure}` in event 5402 is the `LiveKitJoinFailure`. Event 5497 carries the Twirp code name and the HTTP status (empty when no answer arrived).
 
-### HPD-Audio.LiveKit
+### HPD-Calls.LiveKit
 
-Ids 5500 to 5570, all in the category `HPD.Audio.LiveKit.LiveKitRoom`: rooms joined, left, and retried, participants selected and refused, calls bound to participants, tracks, endings, the outbound gap during recovery, DTMF and data on calls, SIP leg removal, transfers, dialing, and the startup warnings 5540, 5541, 5551, and 5570. Call lines carry the call's scope (`CallId`, `Route`, `Direction`); room lines carry `Room` and `RoomSid`.
+Ids 5500 to 5570, all in the category `HPD.Calls.LiveKit.LiveKitRoom`: rooms joined, left, and retried, participants selected and refused, calls bound to participants, tracks, endings, the outbound gap during recovery, DTMF and data on calls, SIP leg removal, transfers, dialing, and the startup warnings 5540, 5541, 5551, and 5570. Call lines carry the call's scope (`CallId`, `Route`, `Direction`); room lines carry `Room` and `RoomSid`.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -556,8 +582,8 @@ Ids 5500 to 5570, all in the category `HPD.Audio.LiveKit.LiveKitRoom`: rooms joi
 | 5524 | `LiveKitParticipantChangedHandlerFailed` | Warning | Call {CallId}: a ParticipantChanged handler threw. |
 | 5525 | `LiveKitCallReleased` | Debug | Call {CallId} ended ({End}): its track is unpublished and {Identity} is unsubscribed; they are not called again until they leave and rejoin. |
 | 5526 | `LiveKitCallReleaseFailed` | Debug | Call {CallId}: releasing its track or subscription failed. |
-| 5527 | `LiveKitCallOutboundPaused` | Debug | Call {CallId}: the room's media is down; outbound audio is dropped and counted until it is back. |
-| 5528 | `LiveKitCallOutboundResumed` | Information | Call {CallId}: outbound audio flows again; {DroppedMilliseconds:F0} ms ({DroppedFrames} frames) written meanwhile were dropped and are reported as not played. |
+| 5527 | `LiveKitCallOutboundPaused` | Debug | Call {CallId}: the room's media is down; playbacks are paused, and other outbound audio is dropped and counted, until it is back. |
+| 5528 | `LiveKitCallOutboundResumed` | Information | Call {CallId}: outbound audio flows again and paused playbacks go on; {DroppedMilliseconds:F0} ms ({DroppedFrames} frames) written straight to the call meanwhile were dropped and are reported as not played. |
 | 5529 | `LiveKitCallTrackRepublished` | Information | Call {CallId}: its track {Cid} was published again as {TrackSid} after the room rejoined; sending on m-line {Mid}. |
 | 5530 | `LiveKitCallDtmfReceived` | Debug | Call {CallId}: a DTMF digit arrived from {Identity} on the data channel. |
 | 5531 | `LiveKitCallDtmfIgnored` | Debug | A sip_dtmf packet from {Identity} was ignored: {Reason} |
@@ -633,23 +659,23 @@ Ids 6100 to 6100, 1 event.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
-| 6100 | `WebSocketMiddlewareMissing` | Error | A media socket for the carrier '{Carrier}' was refused: the WebSocket middleware is missing. Call app.UseWebSockets() before app.MapAudioCalls(); carrier calls cannot carry audio until then. |
+| 6100 | `WebSocketMiddlewareMissing` | Error | A media socket for the carrier '{Carrier}' was refused: the WebSocket middleware is missing. Call app.UseWebSockets() before app.MapCalls(); carrier calls cannot carry audio until then. |
 
 ## Health Checks
 
-`AddHealthChecks().AddAudioCalls(params string[] tags)` registers:
+`AddHealthChecks().AddCalls(params string[] tags)` registers:
 
 | Check | Healthy | Degraded | Unhealthy (the registration's failure status) | Data |
 | --- | --- | --- | --- | --- |
-| `audio-calls-host` | Otherwise | At 90% or more of `MaxCalls` | The host is stopped | `activeCalls`, `maxCalls` when set |
+| `calls-host` | Otherwise | At 90% or more of `MaxCalls` | The host is stopped | `activeCalls`, `maxCalls` when set |
 | `sip-{name}`, one per SIP endpoint | The endpoint runs, its registration trunks are registered, its pinged trunks answer | A registration trunk is not registered, or a trunk with `OptionsPing` is down | Before the endpoint starts and after it stops | `trunks`, `registrationTrunks`, `registeredTrunks`, `pingedTrunks`, `unreachableTrunks`, `trunkCalls` |
 | `livekit`, or `livekit-{route}` for a LiveKit route not named `livekit` | Every configured room is joined | A configured room is joining, recovering its session, or retrying its join | Before the rooms start and after they stop, a configured room failing for `ReconnectTimeout` or longer, or one taken over by another client with the same identity | `configuredRooms`, `joinedRooms`, `pendingRooms`, `failingRooms`, `rooms`, `calls` |
 
-The names are `AudioCallsHealthChecksBuilderExtensions.HostCheckName`, `SipCheckPrefix` plus the endpoint's name, and `LiveKitCheckName(routeName)` (`LiveKitCheck` is `livekit`). Rooms joined on demand do not affect the LiveKit check. The data holds counts only.
+The names are `CallsHealthChecksBuilderExtensions.HostCheckName`, `SipCheckPrefix` plus the endpoint's name, and `LiveKitCheckName(routeName)` (`LiveKitCheck` is `livekit`). Rooms joined on demand do not affect the LiveKit check. The data holds counts only.
 
 ## Related
 
 - [Observability](/guides/observability): logging setup, an OpenTelemetry pipeline, and dashboards.
 - [Deploy A Phone Service](/guides/deploy-a-phone-service#fix-the-startup-warnings): the startup warnings and their fixes.
 - [Failure Reasons](/reference/failure-reasons): the failure wire names in `failure` and `outcome`.
-- [AudioCallHost](/reference/audio-call-host): what the host records for each call.
+- [CallHost](/reference/call-host): what the host records for each call.

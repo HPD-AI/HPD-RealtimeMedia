@@ -1,20 +1,20 @@
 # LiveKit Rooms And Calls
 
-The public types of LiveKit calls in `HPD-Audio.LiveKit` (namespace `HPD.Audio.LiveKit`) and the server API client in `HPD-Media.LiveKit` (namespace `HPD.Media.LiveKit`), with every member, option, and default.
+The public types of LiveKit calls in `HPD-Calls.LiveKit` (namespace `HPD.Calls.LiveKit`) and the server API client in `HPD-Media.LiveKit` (namespace `HPD.Media.LiveKit`), with every member, option, and default.
 
 | Type | Kind | What it is |
 | --- | --- | --- |
 | `LiveKitRooms` | class, `ILiveKitRooms`, `IAsyncDisposable` | One route's rooms: those joined at start, kept joined, and those joined on demand. |
 | `ILiveKitRooms` | interface | `Rooms` and `JoinAsync`; what hosting registers for joining on demand. |
 | `LiveKitRoom` | class, `IAsyncDisposable` | One membership of this side in a room, with its calls and events. |
-| `LiveKitAudioCall` | class, `RtpAudioCall` | A call with one participant of a room. |
+| `LiveKitCall` | class, `RtpCall` | A call with one participant of a room. |
 | `LiveKitParticipant` | record | A participant as the application sees it. |
 | `LiveKitOptions` | record | The route: server, credentials, identity, rooms, selection, visibility, SIP, and media. |
 | `LiveKitJoinOptions` | record | One room joined on demand. |
 | `LiveKitSipOptions` | record | Placing phone calls through LiveKit SIP. |
-| `LiveKitAudioCallOptions` | record, `RtpAudioCallOptions` | The calls' media and the room's peer connection. |
+| `LiveKitCallOptions` | record, `RtpCallOptions` | The calls' media and the room's peer connection. |
 | `LiveKitParticipantSelection` | record | Which participants become calls. |
-| `LiveKitDialer` | class, `IAudioCallDialer` | Places phone calls through LiveKit SIP. |
+| `LiveKitDialer` | class, `ICallDialer` | Places phone calls through LiveKit SIP. |
 | `LiveKitServerClient` | class, `IDisposable` | The server API and user tokens (`HPD.Media.LiveKit`). |
 | `LiveKitDataMessage`, `LiveKitChatMessage`, `LiveKitTranscription` | records | A data message, a chat message, and a transcription received in a room (`HPD.Media.LiveKit`). |
 
@@ -23,7 +23,7 @@ Enumerations: `LiveKitTrackVisibility` (`Private`, `Room`), `LiveKitRoomState` (
 ## LiveKitRooms
 
 ```csharp
-public LiveKitRooms(AudioCallHost host, LiveKitOptions options, LiveKitServerClient? server = null);
+public LiveKitRooms(CallHost host, LiveKitOptions options, LiveKitServerClient? server = null);
 ```
 
 The constructor validates `options` (`ArgumentException` naming the option). With no `server` and the API key and secret set, the rooms create a server client of their own and dispose it with themselves. Hosting creates one per `AddLiveKit` and registers it as `LiveKitRooms` and `ILiveKitRooms`, keyed by route name as well.
@@ -88,9 +88,9 @@ The events `ReadEventsAsync` yields:
 | `LiveKitSipDtmfReceivedEvent(SenderIdentity, SenderSid, Code, Digit)` | A `sip_dtmf` packet that is not a phone call's digit: from a participant that is not a call, or whose call is not a phone call. |
 | `LiveKitRoomStateChangedEvent(State, Disconnect)` | The room's state changed; the last has `Left` and `Disconnect`. |
 
-## LiveKitAudioCall
+## LiveKitCall
 
-A `LiveKitAudioCall` is an `AudioCall` (see [AudioCall](/reference/audio-call)) whose `Route` is the route name and whose id is `lk:{room}:{identity}`, or the dial request's id for a placed call. It has no public constructor.
+A `LiveKitCall` is a `Call` (see [Call](/reference/call)) whose `Route` is the route name and whose id is `lk:{room}:{identity}`, or the dial request's id for a placed call. It has no public constructor.
 
 | Member | Meaning |
 | --- | --- |
@@ -100,17 +100,17 @@ A `LiveKitAudioCall` is an `AudioCall` (see [AudioCall](/reference/audio-call)) 
 | `Speaking` | Whether the server's active speaker detection says the participant speaks. |
 | `Quality` | `LiveKitConnectionQuality?`, null before the first report. |
 | `TrackRefusal` | `LiveKitTrackRefusal?`: why the participant's microphone is not received, or null. |
-| `SendDataAsync(payload, topic, reliable, ct)` | Sends a data message to the participant only. Throws as `LiveKitRoom.SendDataAsync` does, and `AudioCallException` with `InvalidState` once the call ended. |
+| `SendDataAsync(payload, topic, reliable, ct)` | Sends a data message to the participant only. Throws as `LiveKitRoom.SendDataAsync` does, and `CallException` with `InvalidState` once the call ended. |
 | `ReadDataAsync(ct)` | The data messages the participant sends, to this side or to everyone, from the moment the reader starts until the call ends. Any number of readers; each holds 256 unread and drops its oldest beyond that. |
 | `DroppedDataMessages` | Messages dropped because a `ReadDataAsync` reader fell behind. |
-| `CanSendDtmf` | True when the participant is a phone participant (a SIP participant, or a dialed call's phone leg) and the room carries data. |
+| `Dtmf.CanSend` | True when the participant is a phone participant (a SIP participant, or a dialed call's phone leg) and the room carries data. |
 | `CanTransfer` | The participant is a SIP participant, or the call was placed through LiveKit SIP, and the route has the server API. |
-| `TransferAsync(target, ct)` | Transfers the phone leg (blind, through LiveKit SIP) and returns once the call ended `Transferred`. Throws `ArgumentException` for a target that is not a number or a `tel:`, `sip:`, or `sips:` URI, `InvalidOperationException` without the server API, and `AudioCallException` when the call cannot be transferred (`InvalidState`) or the transfer failed. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#transfer-a-call). |
-| `Statistics` | Packets received and dropped from the participant's track across track changes, and the round-trip time from the RTCP of the call's own track. |
+| `TransferAsync(target, ct)` | Transfers the phone leg (blind, through LiveKit SIP) and returns once the call ended `Transferred`. Throws `ArgumentException` for a target that is not a number or a `tel:`, `sip:`, or `sips:` URI, `InvalidOperationException` without the server API, and `CallException` when the call cannot be transferred (`InvalidState`) or the transfer failed. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#transfer-a-call). |
+| `Statistics` | The round-trip time from the RTCP of the call's own track. The packets received, dropped, and lost from the participant's track across track changes are `Audio.Statistics`. |
 
-DTMF with a phone participant travels as LiveKit SIP `sip_dtmf` packets on the reliable data channel: `ReadDtmfAsync` yields each with `DtmfSource.DataChannel` and no duration, and `SendDtmfAsync` sends one packet per digit, waiting the tone duration plus 50 ms after each. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#dtmf).
+DTMF with a phone participant travels as LiveKit SIP `sip_dtmf` packets on the reliable data channel: `Dtmf.ReadAsync` yields each with `DtmfSource.DataChannel` and no duration, and `Dtmf.SendAsync` sends one packet per digit, waiting the tone duration plus 50 ms after each. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#dtmf).
 
-Inbound and outbound frames are 16-bit PCM at 48000 Hz, mono. `Playback.Accuracy` is `Sent`. `InboundAudio` and `OutboundAudio` exist for the call's whole life; while the room recovers a lost session the call is `Disconnected`, outbound frames are dropped and reported as not played, and the call is `Connected` again once the room recovers; after a full rejoin, once it sends on its republished track.
+Inbound and outbound frames are 16-bit PCM at 48000 Hz, mono. `Audio.Playback.Accuracy` is `Sent`. `Audio.Inbound` and `Audio.Outbound` exist for the call's whole life; while the room recovers a lost session the call is `Disconnected`, outbound frames are dropped and reported as not played, and the call is `Connected` again once the room recovers; after a full rejoin, once it sends on its republished track.
 
 ## LiveKitParticipant
 
@@ -120,11 +120,11 @@ Inbound and outbound frames are 16-bit PCM at 48000 Hz, mono. `Playback.Accuracy
 
 ## Data
 
-With data on, each room's peer connection carries an `m=application` section and opens LiveKit's negotiated channels `_reliable` (stream 100, ordered, retransmitted) and `_lossy` (stream 101, unordered, never retransmitted), with no DCEP. One SCTP message is one LiveKit `DataPacket`. Data messages from a call's participant go to that call's `ReadDataAsync`, and a phone participant's `sip_dtmf` packets to its call's `ReadDtmfAsync`; everything else, chat messages and transcriptions included, arrives as a room event. A message addressed to other identities is dropped.
+With data on, each room's peer connection carries an `m=application` section and opens LiveKit's negotiated channels `_reliable` (stream 100, ordered, retransmitted) and `_lossy` (stream 101, unordered, never retransmitted), with no DCEP. One SCTP message is one LiveKit `DataPacket`. Data messages from a call's participant go to that call's `ReadDataAsync`, and a phone participant's `sip_dtmf` packets to its call's `Dtmf.ReadAsync`; everything else, chat messages and transcriptions included, arrives as a room event. A message addressed to other identities is dropped.
 
 | Behavior | Value |
 | --- | --- |
-| Largest message | The server's `a=max-message-size`, counting LiveKit's framing; 65535 bytes on LiveKit server 1.13.11. Larger throws `ArgumentException`. |
+| Largest message | The server's `a=max-message-size`, counting LiveKit's framing; 65535 bytes at LiveKit server 1.13.11 ([LiveKit Verification](/reference/compatibility#livekit-verification)). Larger throws `ArgumentException`. |
 | Reliable numbering | Each reliable packet carries a sequence number from 1; receivers drop a publisher's repeats. |
 | Kept for a replay | The last 256 reliable packets, up to 1 MiB. |
 | While the room recovers | Reliable sends are queued and numbered, up to 256 packets or 1 MiB, then wait; lossy sends are dropped. |
@@ -161,7 +161,7 @@ With data on, each room's peer connection carries an `m=application` section and
 | `PublishTimeout` | `TimeSpan` | 10 s | How long publishing a call's track may wait for the server. |
 | `RemoveSipOnHangUp` | `bool` | true | Whether a SIP participant is removed from the room (hanging up the phone leg) when its call ends here. Needs the API key and secret. |
 | `Sip` | `LiveKitSipOptions?` | null | Dialing through LiveKit SIP; null for none. |
-| `Calls` | `LiveKitAudioCallOptions` | required | The calls' media; `RealtimeMediaDefaults.LiveKit` supplies it. |
+| `Calls` | `LiveKitCallOptions` | required | The calls' media; `RealtimeMediaDefaults.LiveKit` supplies it. |
 | `ConfigureWebSocket` | `Action<ClientWebSocketOptions>?` | null | Adjusts the signal WebSocket. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | Token lifetimes, retries, timeouts. |
 | `LoggerFactory`, `MeterFactory` | | null | Logs and metrics; hosting fills both from the app. |
@@ -190,9 +190,9 @@ Every member left null comes from `LiveKitOptions`: `Token` (a token to join wit
 | `Predicate` | `Func<LiveKitParticipant, bool>?`, default null. Runs on the room's event loop when a participant appears or changes, until it becomes a call; must be fast and must not call back into the room. |
 | `Selects(participant)` | Whether the kind is selected and the predicate passes. |
 
-### LiveKitAudioCallOptions
+### LiveKitCallOptions
 
-A record derived from `RtpAudioCallOptions` (see [Call Options](/guides/call-options)), so the jitter buffer, pacing, inbound capacity, ports, and addresses are set as on other RTP calls. `BindAddress`, `Ports`, and `AdvertisedAddress` configure the room's one peer connection, which carries every call of the room. `TelephoneEvents` is not used.
+A record derived from `RtpCallOptions` (see [Call Options](/guides/call-options)), so the jitter buffer, pacing, inbound capacity, ports, and addresses are set as on other RTP calls. `BindAddress`, `Ports`, and `AdvertisedAddress` configure the room's one peer connection, which carries every call of the room. `TelephoneEvents` is not used.
 
 | Property | Type | Default | Meaning |
 | --- | --- | --- | --- |

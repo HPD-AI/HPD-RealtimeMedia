@@ -4,7 +4,7 @@ This guide answers calls that arrive over SIP, from a trunk provider, a PBX, or 
 
 ## When To Use This
 
-Use a SIP endpoint when your provider or PBX speaks SIP to you: an Elastic SIP trunk, a Telnyx or Plivo connection, an Asterisk or FreeSWITCH dial plan, or a desk phone. The endpoint is a SIP user agent. It listens on UDP, TCP, or TLS, checks each incoming INVITE against your trunks, and admits answered calls into your handler as `SipAudioCall`s, which are `AudioCall`s like any other. [Choose A Route](/guides/choose-a-route) compares SIP with a carrier's media stream.
+Use a SIP endpoint when your provider or PBX speaks SIP to you: an Elastic SIP trunk, a Telnyx or Plivo connection, an Asterisk or FreeSWITCH dial plan, or a desk phone. The endpoint is a SIP user agent. It listens on UDP, TCP, or TLS, checks each incoming INVITE against your trunks, and admits answered calls into your handler as `SipCall`s, which are `Call`s like any other. [Choose A Route](/guides/choose-a-route) compares SIP with a carrier's media stream.
 
 `AddSip` adds an endpoint from configuration, on the generic host or in ASP.NET Core. Both packages bring it:
 
@@ -19,21 +19,21 @@ dotnet add package HPD-RealtimeMedia.Hosting
 A handler that echoes the caller and prints each key, for any call the endpoint admits:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     Console.WriteLine($"Call from {call.From} to {call.To} via {call.Route}");
     _ = Task.Run(async () =>
     {
-        await foreach (DtmfEvent dtmf in call.ReadDtmfAsync(ct))
+        await foreach (DtmfEvent dtmf in call.Dtmf.ReadAsync(ct))
             Console.WriteLine($"Key {DtmfDigits.ToChar(dtmf.Digit)} ({dtmf.Source})");
     }, ct);
 
-    await foreach (AudioFrame frame in call.ReadAudioAsync())
-        call.OutboundAudio.TryWrite(frame);
+    await foreach (AudioFrame frame in call.Audio.ReadAsync())
+        call.Audio.Outbound.TryWrite(frame);
 
     Console.WriteLine($"Call ended: {call.End} {call.Failure}");
 })
@@ -55,7 +55,7 @@ With this configuration it takes calls from any source on loopback, which suits 
 
 Dial `sip:echo@127.0.0.1`. The call connects with PCMU or PCMA, you hear yourself, and each key prints once, whether the phone sends it as an RFC 4733 event or in a SIP INFO request (`DtmfSource.SipInfo`). `Transports` defaults to UDP and TCP on the `Listen` port.
 
-The endpoint answers with 200 OK and the handler starts once the ACK arrives, so the call is connected in the handler. At shutdown the endpoint refuses new INVITEs with 503 and ends its calls with `AudioCallEnd.HostStopped`. `AcceptCallsWithoutTrunk` on an address other than loopback logs `SipOpenToAnyCaller` at startup: anyone who reaches the port can call.
+The endpoint answers with 200 OK and the handler starts once the ACK arrives, so the call is connected in the handler. At shutdown the endpoint refuses new INVITEs with 503 and ends its calls with `CallEnd.HostStopped`. `AcceptCallsWithoutTrunk` on an address other than loopback logs `SipOpenToAnyCaller` at startup: anyone who reaches the port can call.
 
 ## Configure A Trunk
 

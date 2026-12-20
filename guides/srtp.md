@@ -6,14 +6,15 @@ building their own media path on HPD-RealtimeMedia's packages.
 
 ## When To Use This
 
-`WebRtcAudioCall` runs SRTP for you. Its [`WebRtcPeerConnection`](/reference/peer-connection) runs the
+`WebRtcCall` runs SRTP for you. Its [`WebRtcPeerConnection`](/reference/peer-connection) runs the
 DTLS handshake, derives keys with `WebRtcSrtpKeySchedule`, and protects every packet with
-`SrtpPacketProtectorFactoryBuilder`, using the default `SrtpPacketProtectionOptions`, one context per SSRC. Its
-`RtpAudioSession` runs on the connection's stream with `RtpKeying.ProtectedByPath` and sees plaintext.
+`SrtpPacketProtectorFactoryBuilder`, one context per SSRC, with the replay window of the media kind (64 for audio). Its
+`RtpTransport` holds the protectors: the connection gives it `RtpKeying.Srtp(factory)` when DTLS completes, and an
+`AudioPipeline` on the transport's sender and receiver sees plaintext.
 [Securing](/concepts/securing) explains what that protects.
 
 Use the layer directly when you carry media over your own transport, key an
-[`RtpAudioSession`](/guides/rtp-audio-session) with your own `IRtpKeying`, or need to protect
+[`RtpTransport`](/reference/rtp-transport) with your own `RtpKeying.Srtp(factory)`, or need to protect
 packets in tests and tools. The types live in two packages, both referenced by `HPD-RealtimeMedia`:
 
 | Package | Namespace | Types |
@@ -42,7 +43,7 @@ The 32-bit profiles shorten only the SRTP tag; SRTCP keeps the 80-bit tag, as RF
 4.1.2 specifies. The AES counter-mode key derivation uses the AES-CM PRF of the master key length
 (RFC 6188), so session keys are as long as the master key. An MKI, when present, adds its own length.
 
-DTLS-SRTP negotiates the AES-128 profiles: `WebRtcAudioCall` offers `AeadAes128Gcm` and
+DTLS-SRTP negotiates the AES-128 profiles: `WebRtcCall` offers `AeadAes128Gcm` and
 `Aes128CmHmacSha1_80`. SDES ([SRTP With SDES](/guides/srtp-sdes)) keys any of them.
 `SrtpPacketProtectorFactoryBuilder.TryGetMasterLengths(profile, out keyLength, out saltLength)` gives the
 lengths a profile needs.
@@ -205,7 +206,7 @@ For WebRTC media you do not write this method: a `WebRtcPeerConnection` runs the
 fingerprint check against the remote description's `a=fingerprint`, `WebRtcSrtpKeySchedule`, and the factory
 from its `WebRtcPeerConnectionOptions.Srtp` provider) and fails with `WebRtcPeerConnectionFailure.DtlsFailed` when
 any of them fails. Its `Handshake` holds the completed handshake, so for a call
-`(call as WebRtcAudioCall)?.PeerConnection.Handshake?.NegotiatedSrtpProfile` is the profile in use.
+`(call as WebRtcCall)?.PeerConnection.Handshake?.NegotiatedSrtpProfile` is the profile in use.
 [Peer Connection](/reference/peer-connection#create-a-connection) shows the provider in place.
 
 With `SecureHandshakeOptions.ApplicationData = true`, the association stays open after the handshake and
@@ -237,7 +238,7 @@ Both calls return a `PacketProtectionStatus` instead of throwing:
 
 `Create` never throws for bad material. A key or salt of the wrong length, an unknown profile, an
 MKI when `AllowMki` is false, an MKI longer than 128 bytes, a zero key lifetime, or a replay window
-outside 1 to 64 all produce protectors that return `UnsupportedProfile`.
+outside 1 to 1024 all produce protectors that return `UnsupportedProfile`.
 `SrtpPacketProtectorFactoryBuilder.IsSupported(material, options)` checks the same rules up front.
 
 The `Create` overload that takes `RealtimeMediaTelemetryEmitters` reports each rejected packet as an
@@ -262,13 +263,13 @@ Each factory counts the packets its master keys protect and accept across every 
 creates, because RFC 3711 section 9.2 counts per master key, not per SSRC. The SRTP and SRTCP counts
 are each capped at the smaller of the lifetime and their maximum, 2^48 SRTP and 2^31 SRTCP packets.
 When either count reaches its cap, the key expires: `Protect` and `Unprotect` return `KeyExpired` and
-touch nothing, and new keys must replace the factory. An `RtpAudioSession` reports it once through
-`RtpAudioSessionOptions.Alert` as `RtpSessionAlert.KeyExpired`, and `UpdateKeyingAsync` installs new
+touch nothing, and new keys must replace the factory. An `RtpTransport` reports it once through
+`RtpTransportOptions.Alert` as `RtpTransportAlert.KeyExpired`, and `UpdateKeyingAsync` installs new
 keys. Protectors from one factory may run on different threads; a single protector is not thread-safe.
 
 ## The Replay Window
 
-Each inbound protector remembers the last 64 packet indexes by default. A repeat of an accepted
+Each inbound protector remembers the last 64 packet indexes by default, and up to 1024 when `ReplayWindowSize` says so (RFC 3711 section 3.3.2 sets 64 as a minimum, not a maximum). A repeat of an accepted
 packet, or one more than the window behind the newest, is rejected before decryption. Packets
 inside the window may arrive out of order, across a sequence number rollover too. A packet counts
 as seen only once it authenticates, so a forged packet cannot block the real one.
@@ -279,7 +280,7 @@ as seen only once it authenticates, so a forged packet cannot block the real one
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `ReplayWindowSize` | `int` | `64` | Packets remembered for replay rejection. 1 to 64. |
+| `ReplayWindowSize` | `int` | `64` | Packets remembered for replay rejection. 1 to 1024. The peer connection passes the window of the media kind: audio stays at 64. |
 | `AllowMki` | `bool` | `false` | Accepts material with an `OutboundMki` or `InboundMki`. The MKI sits between the authenticated portion and the tag, unauthenticated. WebRTC uses none; `RtpKeying.Sdes` turns it on. |
 
 ## What Is Verified
@@ -288,7 +289,7 @@ as seen only once it authenticates, so a forged packet cannot block the real one
   derivation against Appendix B.3, and AES-GCM SRTP and SRTCP against RFC 7714 sections 16.1 and
   17.1, protect and unprotect. The AES-192 and AES-256 keystreams and key derivation against RFC
   6188 section 7, and AES-256-GCM SRTP against RFC 7714 section 16.2.
-- **SDES session pairs.** `RtpAudioSession` pairs over loopback UDP with every profile, keyed with
+- **SDES session pairs.** Two transports with an `AudioPipeline` each, paired over loopback UDP with every profile, keyed with
   `RtpKeying.Sdes`, with an MKI in one direction. Key lifetimes reaching `KeyExpired` are covered by
   unit tests.
 - **libsrtp's reference packets**, the ones libsrtp (the SRTP stack in Chrome) validates itself

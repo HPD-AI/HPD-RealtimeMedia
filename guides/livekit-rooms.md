@@ -4,9 +4,9 @@ This guide runs calls in LiveKit rooms: which participants become calls, who eac
 
 ## When To Use This
 
-Use a LiveKit route when people talk to your service through a LiveKit server: from a web or mobile app built on LiveKit's SDKs, or from a phone bridged into a room by LiveKit SIP. Your service joins the room as one more participant over HPD-RealtimeMedia's own WebRTC stack. Every participant it selects becomes an `AudioCall` that runs through the same handler as browser, carrier, and SIP calls.
+Use a LiveKit route when people talk to your service through a LiveKit server: from a web or mobile app built on LiveKit's SDKs, or from a phone bridged into a room by LiveKit SIP. Your service joins the room as one more participant over HPD-RealtimeMedia's own WebRTC stack. Every participant it selects becomes a `Call` that runs through the same handler as browser, carrier, and SIP calls.
 
-The route only connects out, to the server's signal port and media ports, so it runs in a worker service with no web server. `AddLiveKit` is in `HPD-RealtimeMedia.Hosting`; the types are in `HPD.Audio.LiveKit` and `HPD.Media.LiveKit`. [Join A LiveKit Room](/getting-started/join-a-livekit-room) runs the smallest version end to end.
+The route only connects out, to the server's signal port and media ports, so it runs in a worker service with no web server. `AddLiveKit` is in `HPD-RealtimeMedia.Hosting`; the types are in `HPD.Calls.LiveKit` and `HPD.Media.LiveKit`. [Join A LiveKit Room](/getting-started/join-a-livekit-room) runs the smallest version end to end.
 
 LiveKit rooms carry audio only here: video tracks are never subscribed, and end-to-end encrypted tracks are refused.
 
@@ -15,13 +15,13 @@ LiveKit rooms carry audio only here: video tracks are never subscribed, and end-
 List the rooms in configuration. Each is joined when the application starts and kept joined until it stops:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.LiveKit;
+using HPD.Calls;
+using HPD.Calls.LiveKit;
 using HPD.Audio.Primitives;
 using HPD.Media.LiveKit;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls<Agent>(options => options with { MaxCalls = 20 })
+builder.Services.AddCalls<Agent>(options => options with { MaxCalls = 20 })
     .AddLiveKit(builder.Configuration.GetSection("LiveKit"), options => options with
     {
         Participants = new LiveKitParticipantSelection
@@ -32,13 +32,13 @@ builder.Services.AddAudioCalls<Agent>(options => options with { MaxCalls = 20 })
     });
 builder.Build().Run();
 
-sealed class Agent : IAudioCallHandler
+sealed class Agent : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -63,16 +63,16 @@ Each membership joins with its own identity, `hpd-agent-` and eight random hex d
 Resolve `ILiveKitRooms` and call `JoinAsync`. A common shape is a web app that creates a room for a user, gives the user a token, and asks the service to join:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.LiveKit;
+using HPD.Calls;
+using HPD.Calls.LiveKit;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+    await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
     {
-        call.OutboundAudio.TryWrite(frame);
+        call.Audio.Outbound.TryWrite(frame);
     }
 })
 .AddLiveKit(builder.Configuration.GetSection("LiveKit"));
@@ -123,9 +123,9 @@ Identities are logged; phone numbers follow the host's identity logging rules. S
 
 ## When A Call Is Connected
 
-Each call publishes its own Opus track, named `hpd:{identity}`. The call is `Connected`, and the handler starts, once that track is published and its participant is permitted to subscribe to it. The participant's audio starts when their first microphone track is subscribed. Before that, and while they are muted or have unpublished it, `ReadAudioAsync` yields nothing: no silence is made up. Their other audio tracks, such as screen-share audio, are not received. A track the participant publishes end-to-end encrypted is refused: `TrackRefusal` is `Encrypted` and the call hears nothing from it (event 5521).
+Each call publishes its own Opus track, named `hpd:{identity}`. The call is `Connected`, and the handler starts, once that track is published and its participant is permitted to subscribe to it. The participant's audio starts when their first microphone track is subscribed. Before that, and while they are muted or have unpublished it, `Audio.ReadAsync` yields nothing: no silence is made up. Their other audio tracks, such as screen-share audio, are not received. A track the participant publishes end-to-end encrypted is refused: `TrackRefusal` is `Encrypted` and the call hears nothing from it (event 5521).
 
-Outbound audio is Opus at 48 kHz in 20 ms packets with in-band FEC, paced like any RTP call. `Playback.Accuracy` is `Sent`, and `ClearOutboundAudioAsync` clears only that call. Every packet carries its RFC 6464 audio level, so the server's active speaker detection sees this side speaking. The call's frames are 16-bit PCM at 48000 Hz, mono.
+Outbound audio is Opus at 48 kHz in 20 ms packets with in-band FEC, paced like any RTP call. `Audio.Playback.Accuracy` is `Sent`, and `Audio.ClearAsync` clears only that call. Every packet carries its RFC 6464 audio level, so the server's active speaker detection sees this side speaking. The call's frames are 16-bit PCM at 48000 Hz, mono.
 
 ## Who Hears What
 
@@ -140,26 +140,26 @@ With `Private`, each person hears only their own conversation, and a room record
 
 ## LiveKit Members On A Call
 
-Type the handler's call as `AudioCall` and cast to `LiveKitAudioCall` only for LiveKit members:
+Type the handler's call as `Call` and cast to `LiveKitCall` only for LiveKit members:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.LiveKit;
+using HPD.Calls;
+using HPD.Calls.LiveKit;
 using HPD.Audio.Primitives;
 
-sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
+sealed class Agent(ILogger<Agent> log) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
-        if (call is LiveKitAudioCall livekit)
+        if (call is LiveKitCall livekit)
         {
             log.LogInformation("{Identity} ({Kind}) in {Room}", livekit.Participant.Identity, livekit.Participant.Kind, livekit.Room.Name);
             livekit.ParticipantChanged += participant => log.LogInformation("{Identity} changed", participant.Identity);
         }
 
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -182,7 +182,7 @@ sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
 `LiveKitRoom.ReadEventsAsync` reports what happens in the room, to any number of readers at once. Each reader starts with the events after it started; one that falls 256 events behind loses its oldest. The sequence ends after the state `Left`.
 
 ```csharp
-using HPD.Audio.LiveKit;
+using HPD.Calls.LiveKit;
 using HPD.Media.LiveKit;
 
 static async Task WatchAsync(LiveKitRoom room, CancellationToken ct)
@@ -225,28 +225,28 @@ A call sends to its own participant, and reads what that participant sends:
 
 ```csharp
 using System.Text;
-using HPD.Audio.Calls;
-using HPD.Audio.LiveKit;
+using HPD.Calls;
+using HPD.Calls.LiveKit;
 using HPD.Audio.Primitives;
 using HPD.Media.LiveKit;
 
-sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
+sealed class Agent(ILogger<Agent> log) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
-        if (call is LiveKitAudioCall { Room.DataEnabled: true } livekit)
+        if (call is LiveKitCall { Room.DataEnabled: true } livekit)
         {
             _ = LogMessagesAsync(livekit);
             await livekit.SendDataAsync(Encoding.UTF8.GetBytes("{\"state\":\"listening\"}"), topic: "agent-state", cancellationToken: ct);
         }
 
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 
-    private async Task LogMessagesAsync(LiveKitAudioCall call)
+    private async Task LogMessagesAsync(LiveKitCall call)
     {
         // Ends when the call ends.
         await foreach (LiveKitDataMessage message in call.ReadDataAsync())
@@ -259,7 +259,7 @@ sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
 
 | Send | To |
 | --- | --- |
-| `LiveKitAudioCall.SendDataAsync(payload, topic, reliable)` | The call's participant only |
+| `LiveKitCall.SendDataAsync(payload, topic, reliable)` | The call's participant only |
 | `LiveKitRoom.SendDataAsync(payload, topic, to, reliable)` | Everyone in the room, or the identities in `to` |
 
 Receivers see this side as the sender. A reliable send (the default) returns once the message is in the channel's send buffer, waiting while the channels open. A lossy send returns at once; a message the channel cannot take, because it is not open, the room is recovering, or its buffer is full, is dropped and counted.
@@ -275,11 +275,11 @@ What arrives goes to one place:
 
 Any number of `ReadDataAsync` readers may read at once. Each sees the messages received while it reads, in order on the reliable channel, and holds up to 256 unread; beyond that its oldest is dropped and counted in `DroppedDataMessages` (event 5533). Reading ends when the call ends.
 
-**Size.** A message whose packet (payload, topic, and LiveKit's framing) is larger than the server's `a=max-message-size` throws `ArgumentException`. LiveKit server 1.13.11 states 65535 bytes; the room logs the limit when a channel opens (event 5467).
+**Size.** A message whose packet (payload, topic, and LiveKit's framing) is larger than the server's `a=max-message-size` throws `ArgumentException`. LiveKit server 1.13.11 stated 65535 bytes ([LiveKit Verification](/reference/compatibility#livekit-verification)); the room logs the limit when a channel opens (event 5467).
 
 **Recovery.** Every reliable message this side sends is numbered, and the last 256 packets, up to 1 MiB, are kept. While the room recovers a lost session, reliable sends are queued, numbered, and sent in order once it recovers; after 256 queued packets or 1 MiB, further sends wait for the recovery. A resume replays every kept message the server did not receive (event 5469), and receivers drop repeats, so each message arrives once. A full rejoin opens fresh channels on the new peer connection and sends the queued messages on them; messages sent shortly before the session was lost may not have reached the server (event 5471). Channels that close while the room is joined make the room rejoin (event 5468).
 
-**Errors.** A send throws `InvalidOperationException` when the room carries no data or its channels could not be opened. `LiveKitAudioCall.SendDataAsync` throws `AudioCallException` with `InvalidState` after the call ended; `LiveKitRoom.SendDataAsync` throws `ObjectDisposedException` after the room was left. Data needs signal protocol 18; an older server makes the room log event 5475.
+**Errors.** A send throws `InvalidOperationException` when the room carries no data or its channels could not be opened. `LiveKitCall.SendDataAsync` throws `CallException` with `InvalidState` after the call ended; `LiveKitRoom.SendDataAsync` throws `ObjectDisposedException` after the room was left. Data needs signal protocol 18; an older server makes the room log event 5475.
 
 ## How Calls End
 
@@ -295,7 +295,7 @@ Any number of `ReadDataAsync` readers may read at once. Each sees the messages r
 | `room.LeaveAsync()` | Every call of the room `HungUp` |
 | The application stops (`LiveKitRooms.StopAsync`) | Every call `HostStopped`; every room is left |
 
-`AudioCallFailure.ConnectionLost` (`connection_lost`) means this side's connection to the room ended; the participant may still be there. See [Failure Reasons](/reference/failure-reasons).
+`CallFailure.ConnectionLost` (`connection_lost`) means this side's connection to the room ended; the participant may still be there. See [Failure Reasons](/reference/failure-reasons).
 
 ## Reconnection
 
@@ -309,7 +309,7 @@ A room whose connection breaks recovers it instead of ending its calls. While it
 
 Attempts back off 0 s, 0.3 s, 1.2 s, 2.7 s, 4.8 s, then every 7 s, each with ±20 % jitter. `ReconnectTimeout` (default one minute) after the connection was lost, the membership ends and every call fails with `ConnectionLost`. The 2 s wait before a resume and the 15 s settle time are fixed.
 
-**Audio during the gap.** Outbound audio written while the room's media is down is dropped and counted, not queued: `Playback` reports it as not played, and when media flows again the call logs how much was dropped (event 5528). The participant's audio has a gap. After a full rejoin, the participant's microphone track is subscribed again; the call follows the first microphone track a participant publishes, and a later one only after that one is unpublished.
+**Audio during the gap.** Outbound audio written while the room's media is down is dropped and counted, not queued: `Audio.Playback` reports it as not played, and when media flows again the call logs how much was dropped (event 5528). The participant's audio has a gap. After a full rejoin, the participant's microphone track is subscribed again; the call follows the first microphone track a participant publishes, and a later one only after that one is unpublished.
 
 Data messages are queued and replayed across a recovery; see [Send And Receive Data](#send-and-receive-data).
 
@@ -322,7 +322,7 @@ The keys of the `LiveKit` section are in [Configuration Schema](/reference/confi
 | Key | Option | Default | Effect |
 | --- | --- | --- | --- |
 | `Data` | `LiveKitOptions.Data` (`LiveKitJoinOptions.Data` per room) | `true` | The `_reliable` and `_lossy` data channels: data messages, chat, transcriptions, and DTMF with phone participants. |
-| `Network:IceTcp` | `LiveKitAudioCallOptions.IceTcp` | `Enabled` | ICE over TCP to the server's `tcp passive` candidates, for networks that block outgoing UDP. See [ICE-TCP](/guides/ice-tcp#livekit-rooms). |
+| `Network:IceTcp` | `LiveKitCallOptions.IceTcp` | `Enabled` | ICE over TCP to the server's `tcp passive` candidates, for networks that block outgoing UDP. See [ICE-TCP](/guides/ice-tcp#livekit-rooms). |
 
 Options that configuration does not hold:
 
@@ -333,7 +333,7 @@ Options that configuration does not hold:
 | `JoinTimeout` | `TimeSpan` | 10 s | How long connecting and the server's join response may take together. |
 | `PublishTimeout` | `TimeSpan` | 10 s | How long publishing a call's track may wait for the server; a call whose track is not published in time fails with `ConnectionLost`. |
 | `ConfigureWebSocket` | `Action<ClientWebSocketOptions>?` | null | Adjusts the signal WebSocket: a proxy, client certificates, certificate validation. |
-| `Calls` | `LiveKitAudioCallOptions` | `RealtimeMediaDefaults.LiveKit` | The calls' media and the room's peer connection: codecs, `Dtx`, DTLS, `IceServers`, `IcePolicy`, ports, addresses. |
+| `Calls` | `LiveKitCallOptions` | `RealtimeMediaDefaults.LiveKit` | The calls' media and the room's peer connection: codecs, `Dtx`, DTLS, `IceServers`, `IcePolicy`, ports, addresses. |
 
 [LiveKit Rooms And Calls](/reference/livekit) lists every member.
 

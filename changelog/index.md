@@ -4,6 +4,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 | Date | Change | Breaks |
 | --- | --- | --- |
+| 2026-12-20 | [Realtime Media 3.0](/changelog/2026-12-20-realtime-media-3): one media-neutral call model (`Call` with `call.Audio` and `call.Dtmf`), the `HPD-Calls.*` route packages, `HPD-Media.RtpTransport` under every RTP route, `AudioPipeline` in place of `RtpAudioSession`, signaling contract 3.0.0, the TypeScript client 0.2.0, and LiveKit server v1.14.1 with LiveKit SIP v1.29.0. | Renamed types and packages, audio members moved onto `call.Audio` and `call.Dtmf`, the contract and its file name, the health check name, and the RTP and peer connection APIs |
 | 2026-12-04 | [LiveKit Rooms](/changelog/2026-12-04-livekit-rooms): LiveKit rooms as audio calls with `HPD-Media.LiveKit`, `HPD-Audio.LiveKit`, and `AddLiveKit`; data messages and DTMF over LiveKit's data channels; phone calls through LiveKit SIP; the server API with `LiveKitServerClient`; `RealtimeMediaDefaults.LiveKit`; logs, metrics, traces, and the `livekit` health check. | New `AudioCallFailure.ConnectionLost` (`connection_lost` in the contract) and `DtmfSource.DataChannel` |
 | 2026-12-04 | [ICE-TCP And TURN Over TCP/TLS](/changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls): RFC 7065 server URLs, TURN over TCP and TLS, strict relay-only, remote ICE-lite, and active ICE-TCP with `IceTcpPolicy` and `WebRtc:IceTcp`. | Unparsable server URLs refused, `UdpTurnRelayAllocation` renamed `TurnRelayAllocation`, `IIceDatagramPathFactory.SetRemoteIceLiteAsync` |
 | 2026-12-04 | [Bundled Peer Connection](/changelog/2026-12-04-bundled-peer-connection): `WebRtcPeerConnection`, one transport for many audio streams with header extensions, NACK, and held unknown SSRCs; `WebRtcAudioCall` runs on it. | `DtlsSrtpKeying` removed, the DTLS result on `call.PeerConnection`, event 5006 replaced by 5735 |
@@ -20,6 +21,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 ## Next
 
+- [Realtime Media 3.0](/changelog/2026-12-20-realtime-media-3): the call model, the RTP transport, and how to move code across.
 - [LiveKit Rooms](/changelog/2026-12-04-livekit-rooms): LiveKit rooms and the call model additions, and how to move code across.
 - [ICE-TCP And TURN Over TCP/TLS](/changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls): server URLs, TURN transports, and ICE-TCP.
 - [Bundled Peer Connection](/changelog/2026-12-04-bundled-peer-connection): `WebRtcPeerConnection` and what moved off `WebRtcAudioCall`'s session.

@@ -1,18 +1,18 @@
 # DTMF Tones And RTP Events
 
-This guide covers how DTMF travels below the call: digits found as tones in the audio, the tone generator and detector on their own, telephone events on a raw RTP session, and every DTMF option. It is for developers who tune DTMF or work with the lower layers; [DTMF](/guides/dtmf) covers reading and sending digits on a call.
+This guide covers how DTMF travels below the call: digits found as tones in the audio, the tone generator and detector on their own, telephone events on a raw RTP pipeline, and every DTMF option. It is for developers who tune DTMF or work with the lower layers; [DTMF](/guides/dtmf) covers reading and sending digits on a call.
 
 ## When To Use This
 
-Read it when a peer sends digits only as tones, when you build tones or detect them outside a call, when you use an `RtpAudioSession` directly, or when you change DTMF timing.
+Read it when a peer sends digits only as tones, when you build tones or detect them outside a call, when you use an `AudioPipeline` directly, or when you change DTMF timing.
 
 ## How Tones Sound
 
-A `CarrierAudioCall`, and an RTP call that falls back to in-band tones, renders each digit as an ITU-T Q.23 dual tone: -9 dBm0 for the low tone and -7 dBm0 for the high one, with 2 ms raised-cosine ramps and 50 ms of silence after each.
+A `CarrierCall`, and an RTP call that falls back to in-band tones, renders each digit as an ITU-T Q.23 dual tone: -9 dBm0 for the low tone and -7 dBm0 for the high one, with 2 ms raised-cosine ramps and 50 ms of silence after each.
 
 ## Detect Digits In The Audio
 
-Some peers send digits only as tones in the audio, such as a PBX trunk set to in-band DTMF. Set `AudioCallOptions.DetectInBandDtmf` to true and the call runs a `DtmfToneDetector` on its decoded inbound audio; its digits arrive with `DtmfSource.InBand`, a start time, and a duration. The setting is on every call kind's options record, false by default, and costs CPU on every inbound frame.
+Some peers send digits only as tones in the audio, such as a PBX trunk set to in-band DTMF. Set `CallOptions.Audio.DetectInBandDtmf` to true and the call runs a `DtmfToneDetector` on its decoded inbound audio; its digits arrive with `DtmfSource.InBand`, a start time, and a duration. The setting is on every call kind's options record, false by default, and costs CPU on every inbound frame.
 
 Many peers send a digit both ways, as tones and as an RFC 4733 or carrier event. A `DtmfDeduplicator` merges the two: when the same key arrives out-of-band within 200 ms of the in-band one, the out-of-band digit is delivered and the in-band one dropped. To give the out-of-band event that chance, an in-band digit is delivered 200 ms after its tone ends. A key pressed twice in quick succession is still delivered twice.
 
@@ -21,7 +21,7 @@ The detector cuts the audio into 10 ms blocks and accepts a digit when both tone
 `DtmfToneGenerator` and `DtmfToneDetector` also work on their own, on 16-bit mono PCM:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var generator = new DtmfToneGenerator(sampleRate: 8000);
 foreach (char key in "159#")
@@ -57,22 +57,23 @@ It prints:
 
 A detected duration can read up to 20 ms short, because blocks only partly covered by a tone do not count. `Render` returns 0 once the queue is empty and allocates nothing; neither does `Process`.
 
-## Send Digits From An RTP Session
+## Send Digits From An RTP Pipeline
 
-`RtpAudioSession.SendDtmfAsync(ReadOnlyMemory<DtmfDigit> digits, TimeSpan tone, CancellationToken)` is what an RTP call's `SendDtmfAsync` runs. It takes tones from 10 ms to 60 s. Received events go to `RtpAudioSessionOptions.TelephoneEventReceived` as one `RtpTelephoneEventObservation` per key press, with `Code`, `StartedAt`, `Duration`, and `EndSeen`:
+`AudioPipeline.SendDtmfAsync(ReadOnlyMemory<DtmfDigit> digits, TimeSpan tone, CancellationToken)` is what an RTP call's `Dtmf.SendAsync` runs. It takes tones from 10 ms to 60 s. Received events go to `AudioPipelineOptions.TelephoneEventReceived` as one `RtpTelephoneEventObservation` per key press, with `Code`, `StartedAt`, `Duration`, and `EndSeen`:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Codecs;
 using HPD.Audio.Rtp;
-using HPD.Media.Transport;
+using HPD.Media.RtpTransport;
 
-public static class SessionDigits
+public static class PipelineDigits
 {
-    public static RtpAudioSessionOptions Create(IDatagramPath path, RtpAudioMediaMap map, IAudioCodecFactory codecs) => new()
+    // The sender and receiver come from an RtpTransport you created; see Audio Pipeline.
+    public static AudioPipelineOptions Create(RtpSender sender, RtpReceiver receiver, RtpAudioMediaMap map, IAudioCodecFactory codecs) => new()
     {
-        Path = path,
-        Keying = RtpKeying.None,
+        Sender = sender,
+        Receivers = [receiver],
         MediaMap = map,
         Codecs = codecs,
         Dtmf = new RtpDtmfOptions { Mode = RtpDtmfMode.Rfc4733 },
@@ -80,12 +81,12 @@ public static class SessionDigits
             Console.WriteLine($"event {key.Code}, {key.Duration.TotalMilliseconds} ms, end seen {key.EndSeen}")
     };
 
-    public static async Task SendPinAsync(RtpAudioSession session, CancellationToken cancellationToken)
+    public static async Task SendPinAsync(AudioPipeline pipeline, CancellationToken cancellationToken)
     {
-        if (session.CanSendDtmf)
+        if (pipeline.CanSendDtmf)
         {
             DtmfDigit[] pin = [DtmfDigit.Four, DtmfDigit.Two, DtmfDigit.Pound];
-            await session.SendDtmfAsync(pin, TimeSpan.FromMilliseconds(100), cancellationToken);
+            await pipeline.SendDtmfAsync(pin, TimeSpan.FromMilliseconds(100), cancellationToken);
         }
     }
 }
@@ -93,11 +94,11 @@ public static class SessionDigits
 
 Events share the audio stream's SSRC and sequence numbers. Each digit sends a start packet with the marker bit, packets with growing durations one packet time apart, then `EndPacketCount` end packets one packet time apart. A tone longer than a 16-bit duration splits into segments. With the jitter buffer on, event packets take their sequence numbers out of playout without counting as loss.
 
-While a digit plays, it owns the packet-time slots when `SuppressAudioDuringEvents` is true (the default), always for in-band tones, and always when the telephone-event clock differs from the codec's. With pacing, the audio queue waits, so nothing is lost and its latency grows by the digit's length; without pacing, frames written meanwhile are dropped and counted in `SuppressedOutboundFrames`. `ClearAsync` does not cancel digits. Calls run one at a time in order; cancellation lets the digit in progress finish and drops the rest; disposing the session ends the digit in progress at once, sending its end packets back to back.
+While a digit plays, it owns the packet-time slots when `SuppressAudioDuringEvents` is true (the default), always for in-band tones, and always when the telephone-event clock differs from the codec's. With send scheduling, the audio queue waits, so nothing is lost and its latency grows by the digit's length; without scheduling, frames written meanwhile are dropped and counted in `SuppressedOutboundFrames`. `ClearAsync` does not cancel digits. Calls run one at a time in order; cancellation lets the digit in progress finish and drops the rest; disposing the session ends the digit in progress at once, sending its end packets back to back.
 
 ## Options
 
-`RtpDtmfOptions` (in `HPD.Audio.Rtp`) is on `RtpAudioCallOptions.Dtmf`, `RtpAudioSessionOptions.Dtmf`, and `SipMediaOptions.Dtmf`:
+`RtpDtmfOptions` (in `HPD.Audio.Rtp`) is on `RtpCallOptions.Dtmf`, `AudioPipelineOptions.Dtmf`, and `SipMediaOptions.Dtmf`:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -112,16 +113,18 @@ The other DTMF options:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `AudioCallOptions.DetectInBandDtmf` | `bool` | false | Runs the in-band detector on decoded inbound audio. |
-| `RtpAudioCallOptions.TelephoneEvents` | `bool` | true | Offers and accepts RFC 4733 telephone events on an RTP call. |
-| `CarrierAudioCallOptions.SendDtmfAsTones` | `bool` | true | Sends a carrier call's digits as tones; false makes `CanSendDtmf` false. |
+| `CallOptions.Audio.DetectInBandDtmf` | `bool` | false | Runs the in-band detector on decoded inbound audio. |
+| `RtpCallOptions.TelephoneEvents` | `bool` | true | Offers and accepts RFC 4733 telephone events on an RTP call. |
+| `CarrierCallOptions.SendDtmfAsTones` | `bool` | true | Sends a carrier call's digits as tones; false makes `CanSendDtmf` false. |
 | `DtmfToneOptions.LowGroupDbm0`, `HighGroupDbm0` | `double` | -9, -7 | The generator's tone levels. |
 | `DtmfToneOptions.Ramp`, `Gap` | `TimeSpan` | 2 ms, 50 ms | The generator's rise and fall time, and the silence after each tone. |
 | `DtmfDetectorOptions.MinLevelDbm0` | `double` | -30 | The weakest tone accepted. |
 | `DtmfDetectorOptions.MaxTwistDb`, `MaxReverseTwistDb` | `double` | 8, 4 | How far the high tone may be below, or above, the low tone. |
 | `DtmfDetectorOptions.MinTone`, `MinPause` | `TimeSpan` | 40 ms, 40 ms | The shortest digit, and the shortest pause between digits. |
 
-`AudioCall.SendDtmfAsync` takes a tone length from 40 ms to 5 s, 100 ms when null. A received RFC 4733 event shorter than 10 ms with no end packet is dropped.
+`Call.SendDtmfAsync` takes a tone length from 40 ms to 5 s, 100 ms when null. A received RFC 4733 event shorter than 10 ms with no end packet is dropped.
+
+Disposing the pipeline, or a renegotiation that stops sending, ends a digit in progress at once: its end packets go out back to back, and `SendDtmfAsync` throws `InvalidOperationException` for the digits left.
 
 ## Pitfalls
 
@@ -131,10 +134,10 @@ That is the deduplication hold. Out-of-band digits are not held.
 
 ### Audio Latency Grows While Digits Play
 
-With pacing, the audio queue waits while a digit owns the packet-time slots. Send digits between utterances, or set `SuppressAudioDuringEvents` to false when the telephone-event clock matches the codec's.
+With scheduling, the audio queue waits while a digit owns the packet-time slots. Send digits between utterances, or set `SuppressAudioDuringEvents` to false when the telephone-event clock matches the codec's.
 
 ## Next
 
 - [DTMF](/guides/dtmf): digits on every call kind.
 - [SIP Media](/guides/sip-media): telephone events on SIP calls, payload type 101.
-- [RTP Audio Session](/guides/rtp-audio-session): the session these options apply to.
+- [Audio Pipeline](/guides/audio-pipeline): the pipeline these options apply to.

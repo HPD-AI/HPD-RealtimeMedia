@@ -18,10 +18,10 @@ Every public type that configures a SIP trunk for `SipEndpoint`: the trunk and i
 | `SipCallLimiter`, `SipCallLease` | sealed classes | Concurrency and calls-per-second limits of a trunk. |
 | `SipTrunkStatus` | sealed record | A snapshot of a trunk's registration and calls. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`. The numbers they use, `PhoneNumber` and `PhoneNumberFormat`, are in `HPD.Audio.Calls`, shared with carrier calls. Trunks are configuration: immutable records validated when the `SipEndpoint` (or a `SipTrunkMatcher`) is built, which throws `ArgumentException` naming the trunk and the problem.
+All are in the namespace `HPD.Calls.Sip`, package `HPD-Calls.Sip`. The numbers they use, `PhoneNumber` and `PhoneNumberFormat`, are in `HPD.Calls`, shared with carrier calls. Trunks are configuration: immutable records validated when the `SipEndpoint` (or a `SipTrunkMatcher`) is built, which throws `ArgumentException` naming the trunk and the problem.
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 
 public static class Trunks
@@ -46,7 +46,7 @@ public static class Trunks
                 MaxConcurrentCalls = 20,
                 MaxCallsPerSecond = 1
             },
-            Media = new SipAudioCallOptions { Encryption = SipMediaEncryption.Required }
+            Media = new SipCallOptions { Encryption = SipMediaEncryption.Required }
         },
         new SipTrunk
         {
@@ -66,12 +66,12 @@ public static class Trunks
 
 | Property | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Name` | `string` | required | Unique among the endpoint's trunks, compared without regard to case; no leading or trailing spaces or control characters. Shown in status and call information, and part of the route of its calls: `sip:{Name}` in `AudioCall.Route`, in metric tags, and in `AudioCallDialRequest.Route`. |
+| `Name` | `string` | required | Unique among the endpoint's trunks, compared without regard to case; no leading or trailing spaces or control characters. Shown in status and call information, and part of the route of its calls: `sip:{Name}` in `Call.Route`, in metric tags, and in `CallDialRequest.Route`. |
 | `Inbound` | `SipInboundTrunk?` | null | The calls this trunk sends you. |
 | `Outbound` | `SipOutboundTrunk?` | null | Where your calls through it go. |
 | `Registration` | `SipTrunkRegistration?` | null | Registers to receive calls on a contact. |
 | `DefaultCountryCode` | `string?` | null | The E.164 country code (1 to 3 digits, no plus) of national numbers written without one. See [Numbers](#numbers). |
-| `Media` | `SipAudioCallOptions?` | null | Call options of this trunk's calls in both directions; null uses the endpoint's `Calls`. |
+| `Media` | `SipCallOptions?` | null | Call options of this trunk's calls in both directions; null uses the endpoint's `Calls`. |
 
 A trunk has at least one of `Inbound`, `Outbound`, and `Registration`. Credentials on any part need a `UserName` and a `Password` (or `Ha1` values), and a realm or `*`.
 
@@ -125,7 +125,7 @@ True for the headers the SIP stack writes itself, which `Headers` on a trunk or 
 
 ## PhoneNumberFormat
 
-In `HPD.Audio.Calls`.
+In `HPD.Calls`.
 
 | Value | Writes | For |
 | --- | --- | --- |
@@ -139,9 +139,9 @@ In `HPD.Audio.Calls`.
 
 ```csharp
 public static SipTrunk TwilioElasticSipTrunking(string name, string terminationName, SipCredentials? credentials,
-    IReadOnlyList<string> numbers, TwilioSipEdge edge = TwilioSipEdge.Default, bool secure = false, SipAudioCallOptions? media = null)
+    IReadOnlyList<string> numbers, TwilioSipEdge edge = TwilioSipEdge.Default, bool secure = false, SipCallOptions? media = null)
 public static SipTrunk Telnyx(string name, SipCredentials credentials, IReadOnlyList<string> numbers,
-    TelnyxRegion region = TelnyxRegion.UnitedStates, bool register = false, SipAudioCallOptions? media = null)
+    TelnyxRegion region = TelnyxRegion.UnitedStates, bool register = false, SipCallOptions? media = null)
 public static IReadOnlyList<SipAddressRange> TwilioSignalingAddresses { get; }
 public static IReadOnlyList<SipAddressRange> TelnyxSignalingAddresses(TelnyxRegion region)
 ```
@@ -171,7 +171,7 @@ public static IReadOnlyList<SipAddressRange> TelnyxSignalingAddresses(TelnyxRegi
 `TwilioSignalingAddresses` holds one /30 per Twilio edge: 54.172.60.0/30, 54.244.51.0/30, 54.171.127.192/30, 35.156.191.128/30, 54.65.63.192/30, 54.169.127.128/30, 54.252.254.64/30, and 177.71.206.192/30. A trunk's `Media` replaces the endpoint's `Calls` for its calls, so pass the endpoint's call options as `media` to keep their ports, bind address, and timers. `TwilioElasticSipTrunking` throws `ArgumentException` for a name that is empty or not a host label, or no caller ID; both throw `ArgumentOutOfRangeException` for an undefined edge or region.
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 
 SipTrunk twilio = SipTrunkPresets.TwilioElasticSipTrunking(
@@ -195,7 +195,7 @@ In configuration, `"Preset": "Twilio"` or `"Telnyx"` on a trunk selects a preset
 
 ```csharp
 using System.Net;
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 
 public static class MatchCheck
@@ -239,7 +239,7 @@ The constructor refuses trunk sets in which a call could match two trunks with n
 
 ## Numbers
 
-`PhoneNumber` (in `HPD.Audio.Calls`) parses what people and trunks write: `+1 (555) 123-4567`, `15551234567`, `tel:+1-555-123-4567`, and local numbers with a `phone-context` such as `8631234;phone-context=+1-914-555`. Parsing removes the separators `- . ( )` (and spaces in typed text), keeps a leading `+`, and reads the `ext` and `phone-context` parameters. A global number has 1 to 15 digits.
+`PhoneNumber` (in `HPD.Calls`) parses what people and trunks write: `+1 (555) 123-4567`, `15551234567`, `tel:+1-555-123-4567`, and local numbers with a `phone-context` such as `8631234;phone-context=+1-914-555`. Parsing removes the separators `- . ( )` (and spaces in typed text), keeps a leading `+`, and reads the `ext` and `phone-context` parameters. A global number has 1 to 15 digits.
 
 | Member | Meaning |
 | --- | --- |
@@ -262,8 +262,8 @@ The constructor refuses trunk sets in which a call could match two trunks with n
 `SipUriPhoneNumbers.TryGetPhoneNumber(this SipUri? uri, out PhoneNumber? number)` reads the number of a URI: the subscriber of a `tel:` URI, or a `sip:`/`sips:` user part that is a number (with `user=phone`, an RFC 3966 subscriber that may hold the hexadecimal digits of local numbers; without, decimal digits, `*`, and `#` with an optional plus). `sip:anonymous@...` and other names are not numbers.
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 
 PhoneNumber typed = PhoneNumber.Parse("+1 (555) 123-4567");
@@ -298,7 +298,7 @@ A single address (`203.0.113.7`, `2001:db8::7`) or a CIDR block (`54.172.60.0/30
 
 ## SipCallIdentity
 
-`SipCallIdentity.FromInvite(invite, trustIdentity)` reads an incoming INVITE: `CallerNumber`, `CalledNumber`, `CallerUri`, `CalledUri`, `ToUri`, `CallerDisplayName`, `AssertedIdentities` (only with `trustIdentity`), `Privacy`, `IsPrivate`, `Diversion`, and `HistoryInfo`, the same values as [`SipCallInfo`](/reference/sip-audio-call#sipcallinfo). `IsAnonymous(uri)` tells whether a URI is an anonymous caller's. `SipHistoryInfoEntry` gives one `History-Info` entry's `Target`, `Index`, `Rc`, `Mp`, `Np`, `Reason`, and `IsPrivate`.
+`SipCallIdentity.FromInvite(invite, trustIdentity)` reads an incoming INVITE: `CallerNumber`, `CalledNumber`, `CallerUri`, `CalledUri`, `ToUri`, `CallerDisplayName`, `AssertedIdentities` (only with `trustIdentity`), `Privacy`, `IsPrivate`, `Diversion`, and `HistoryInfo`, the same values as [`SipCallInfo`](/reference/sip-call#sipcallinfo). `IsAnonymous(uri)` tells whether a URI is an anonymous caller's. `SipHistoryInfoEntry` gives one `History-Info` entry's `Target`, `Index`, `Rc`, `Mp`, `Np`, `Reason`, and `IsPrivate`.
 
 ## SipCallLimiter
 
@@ -306,7 +306,7 @@ The limits of one outbound trunk. `SipEndpoint` creates one per trunk; `new SipC
 
 | Member | Meaning |
 | --- | --- |
-| `AcquireAsync(ct)` | Takes a slot for an outbound call: fails at once with `AudioCallException` (`Busy`) at the concurrency limit; otherwise reserves the next calls-per-second start and waits for it, or fails with `Busy` when it is more than `CallsPerSecondWait` away. A waiting call already counts against the concurrency limit; a cancelled wait gives its slot back. |
+| `AcquireAsync(ct)` | Takes a slot for an outbound call: fails at once with `CallException` (`Busy`) at the concurrency limit; otherwise reserves the next calls-per-second start and waits for it, or fails with `Busy` when it is more than `CallsPerSecondWait` away. A waiting call already counts against the concurrency limit; a cancelled wait gives its slot back. |
 | `TryAcquire(out lease)` | Takes a concurrency slot without pacing, as the endpoint does for incoming calls. |
 | `ActiveCalls`, `WaitingCalls`, `RefusedCalls` | The calls holding a slot, those waiting for their start, and how many were refused. |
 | `MaxConcurrentCalls`, `MaxCallsPerSecond`, `CallsPerSecondWait` | The limits. |

@@ -6,7 +6,7 @@ This guide opens WebRTC data channels on a `WebRtcPeerConnection` and sends mess
 
 Use data channels when you drive [`WebRtcPeerConnection`](/reference/peer-connection) yourself and both sides agree on the channels out of band. They run SCTP over the connection's DTLS association (RFC 8261) as RFC 8831 describes, in the same bundle as the audio.
 
-Only negotiated channels are supported (the W3C `negotiated: true` form): both sides open the same stream id with the same options, and nothing is sent to open them. DCEP (RFC 8832), where one side announces a channel in-band, is not implemented. Browser calls (`WebRtcAudioCall`) carry no data channels: their peer connection has the data channel section off, and a browser's data channel m-line is rejected.
+Only negotiated channels are supported (the W3C `negotiated: true` form): both sides open the same stream id with the same options, and nothing is sent to open them. DCEP (RFC 8832), where one side announces a channel in-band, is not implemented. Browser calls (`WebRtcCall`) carry no data channels: their peer connection has the data channel section off, and a browser's data channel m-line is rejected.
 
 LiveKit rooms open LiveKit's own negotiated channels, `_reliable` (stream 100) and `_lossy` (stream 101), on every room's peer connection. Their calls and rooms send and read messages with `SendDataAsync` and `ReadDataAsync` instead of these types; see [LiveKit Rooms](/guides/livekit-rooms#send-and-receive-data).
 
@@ -173,7 +173,7 @@ A peer that opens channels in-band, as a browser's `createDataChannel` without `
 A large message fragments into many packets; losing any one of them on a channel with `MaxRetransmits = 0` abandons the whole message. Keep lossy messages small.
 
 ::: info
-Data channels are verified between two HPD peer connections in the test suite: reliable and lossy channels next to audio, over UDP and over an ICE-TCP pair, across an ICE restart, and the peer's message size limit; and the association under simulated loss, reordering, and duplication. Against LiveKit server 1.13.11 in Docker, whose SCTP is pion/sctp, two HPD room clients exchanged 1000 reliable messages in order, 60 KiB ones among them, and lossy messages; the server states `a=max-message-size:65535`. They are not verified against a browser.
+Data channels are verified between two HPD peer connections in the test suite: reliable and lossy channels next to audio, over UDP and over an ICE-TCP pair, across an ICE restart, and the peer's message size limit; and the association under simulated loss, reordering, and duplication. Against LiveKit server 1.13.11 in Docker ([LiveKit Verification](/reference/compatibility#livekit-verification)), whose SCTP is pion/sctp, two HPD room clients exchanged 1000 reliable messages in order, 60 KiB ones among them, and lossy messages; the server states `a=max-message-size:65535`. They are not verified against a browser.
 :::
 
 ## Next

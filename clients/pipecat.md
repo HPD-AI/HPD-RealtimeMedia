@@ -1,6 +1,6 @@
 # Pipecat Clients
 
-This page explains how pipecat's SmallWebRTC clients relate to the WebRTC routes `MapAudioCalls` maps, and what the
+This page explains how pipecat's SmallWebRTC clients relate to the WebRTC routes `MapCalls` maps, and what the
 repository does and does not check. It is for developers who already use those clients.
 
 ## When To Use This
@@ -42,7 +42,7 @@ Trickled candidates sent to `PATCH /offer`, answered with 204 and no body:
 
 So a client that posts this JSON to `/offer` and patches candidates there can reach the endpoint.
 Point the client's offer URL at the path you mapped: `/offer` by default, or the route's `Pattern`
-or the `webRtcPattern` you passed to `MapAudioCalls`. Every operation always shares that one path.
+or the `webRtcPattern` you passed to `MapCalls`. Every operation always shares that one path.
 
 Every field, the routing of `pc_id` and `restart_pc`, and each refusal are in the
 [Signaling API](/reference/signaling-api).
@@ -66,11 +66,11 @@ No test runs a pipecat client against the endpoint.
 
 - **Refusals.** A refused request gets an `application/problem+json` body whose `reason` is a
   [failure reason](/reference/failure-reasons). How a pipecat client surfaces a non-200 response
-  is up to that client; check its behavior for `busy` (409, when the server's `AudioCallHost`
+  is up to that client; check its behavior for `busy` (409, when the server's `CallHost`
   already runs its `MaxCalls`) and `unknown_call` (404).
-- **Audio only.** The endpoint answers each new offer with a `WebRtcAudioCall`. The repository's
+- **Audio only.** The endpoint answers each new offer with a `WebRtcCall`. The repository's
   tests do not cover offers that also carry video or data channels.
-- **Anything beyond offer, answer, candidates, and hang-up.** `MapAudioCalls` maps only
+- **Anything beyond offer, answer, candidates, and hang-up.** `MapCalls` maps only
   `POST`, `PATCH`, and `DELETE` on each WebRTC route's path. A client feature that needs another request is not
   served.
 - **Hanging up.** pipecat's clients do not send `DELETE /offer`, so closing one tells the server

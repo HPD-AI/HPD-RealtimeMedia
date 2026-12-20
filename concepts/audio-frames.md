@@ -16,10 +16,10 @@ rule for what happens when the other falls behind.
 
 ## How HPD-RealtimeMedia Solves It
 
-An `AudioCall` gives you two ends, both in `HPD.Audio.Primitives` types:
+A `Call` gives you two ends, both in `HPD.Audio.Primitives` types:
 
-- `InboundAudio`, an `IAudioSource` of decoded frames from the peer.
-- `OutboundAudio`, an `IAudioSink` that encodes, paces, and sends the frames you write.
+- `Audio.Inbound`, an `IAudioSource` of decoded frames from the peer.
+- `Audio.Outbound`, an `IAudioSink` that encodes, paces, and sends the frames you write.
 
 Between them and the network sit the codec and RTP. See
 [Realtime Networking](/concepts/realtime-networking) for the packet side.
@@ -30,7 +30,7 @@ Between them and the network sit the codec and RTP. See
    RTP packet (SRTP)                      your code: TryWrite(frame)
         |                                      |
         v                                      v
-   jitter buffer (when set)               OutboundAudio
+   jitter buffer (when set)               Audio.Outbound
         |                                      |  dropped before Connected
         v                                      v
    decoder for the packet's codec         encoder for the sending codec
@@ -39,7 +39,7 @@ Between them and the network sit the codec and RTP. See
    copy into a new frame  --or-->         pacing queue (when set):
         |                  InboundAudioSink    |  one frame duration apart
         v                  (view, no copy)     v
-   InboundAudio buffer                    RTP packets -> send queue -> UDP
+   Audio.Inbound buffer                    RTP packets -> send queue -> UDP
    (InboundFrameCapacity)
         |
         v
@@ -68,15 +68,15 @@ rate and channel count come from the first codec in the answer:
 | Opus | 48000 | 2 |
 | PCMU, PCMA | 8000 | 1 |
 
-Inbound and outbound use the same format. Read it from `InboundAudio.Format` or
-`OutboundAudio.PreferredFormat`.
+Inbound and outbound use the same format. Read it from `Audio.Inbound.Format` or
+`Audio.Outbound.PreferredFormat`.
 
 `ReadAsync` returns an `AudioReadResult`. `HasFrame` is true with a frame in `Frame`, and false
 (`IsCompleted`) once the call has ended and the buffer is empty.
 
 ### Codecs Between Frames And Packets
 
-Each entry in `WebRtcAudioCallOptions.Codecs` is an `RtpAudioCodec`:
+Each entry in `WebRtcCallOptions.Codecs` is an `RtpAudioCodec`:
 
 | Member | Meaning |
 | --- | --- |
@@ -95,13 +95,13 @@ Three presets build them:
 The list order is the preference order. When the call answers, the answer lists the shared codecs
 in `Codecs` order, with the payload type numbers from the offer, and the call sends with the first.
 `RealtimeMediaDefaults.Codecs` is Opus then PCMU; where libopus does not load, calls leave Opus out and use PCMU alone.
-`RtpAudioCallOptions.Codecs` on its own defaults to PCMU alone.
+`RtpCallOptions.Codecs` on its own defaults to PCMU alone.
 See [Codecs](/guides/codecs).
 
 ### Inbound Audio
 
 The receive loop decodes each packet into a view over the decoder's scratch buffer. The call then
-copies the view into a new `AudioFrame` and adds it to a buffer of `InboundFrameCapacity` frames
+copies the view into a new `AudioFrame` and adds it to a buffer of `Audio.InboundFrameCapacity` frames
 (default 50). The copy lets you keep the frame as long as you like.
 
 With a jitter buffer (`JitterBuffer` on the call options, off by default), the receive loop only
@@ -109,7 +109,7 @@ checks and buffers each packet, and a playout loop decodes them every 10 ms, in 
 steady clock. A lost packet becomes audio the decoder makes up instead of a gap. See
 [Call Quality](/guides/call-quality#smooth-playout).
 
-When the buffer is full, the newest frame is dropped and counted in `Statistics.DroppedPackets`. The call
+When the buffer is full, the newest frame is dropped and counted in `Audio.Statistics.DroppedPackets`. The call
 does not wait for you, so read without long pauses.
 
 `ReadAsync` resumes on a thread-pool thread, not on the call's media loop. The buffer exists from the
@@ -120,12 +120,12 @@ count differs from the inbound format are dropped.
 
 ### Outbound Audio
 
-`OutboundAudio` exists from the moment the call is created, but it has nowhere to send until the
+`Audio.Outbound` exists from the moment the call is created, but it has nowhere to send until the
 call connects. Before then, `TryWrite` drops each frame and returns true. Await
 `WaitForConnectedAsync` before you start writing.
 
 Once connected, `TryWrite` encodes the frame on your thread before it returns. A call paces what
-it sends (`RtpAudioCallOptions.Pacing`, on by default):
+it sends (`RtpCallOptions.Scheduling`, on by default):
 
 - A frame written on time, with nothing queued ahead of it, is protected and sent at once.
 - Frames written ahead of time wait in a pacing queue and go out one frame duration apart. The
@@ -141,11 +141,11 @@ it sends (`RtpAudioCallOptions.Pacing`, on by default):
 `WriteAsync` waits while the pacing queue is full and completes once the frame is queued, so a
 producer faster than real time, such as speech synthesis, can write with it in a loop. It throws
 `InvalidOperationException` for a frame the encoder refuses and once the call has ended.
-`FlushAsync` waits until the queue is sent. `AudioCall.ClearOutboundAudioAsync` drops what is still
-queued, for example when the listener interrupts. `OutboundAudio` is typed `IAudioSink` and also
+`FlushAsync` waits until the queue is sent. `Call.Audio.ClearAsync` drops what is still
+queued, for example when the listener interrupts. `Audio.Outbound` is typed `IAudioSink` and also
 implements `IClearableAudioSink`, whose `QueuedDuration` reports how much audio is waiting.
 
-A call whose `Pacing` option is null sends each frame as it is written; then pace your own writes,
+A call whose `Scheduling` option is null sends each frame as it is written; then pace your own writes,
 one 20 ms frame (`SampleRate / 50` samples per channel) every 20 ms.
 
 Sent packets go through a send queue of 128 packets shared with RTCP, which drops the oldest when
@@ -154,26 +154,30 @@ reuse as soon as `TryWrite` returns.
 
 ## The Direct Sink
 
-`AudioCallOptions.InboundAudioSink`, set through `WebRtcAudioCallOptions`, takes an `IAudioFrameViewSink`. When it is set, the call
-skips the copy and the buffer: the sink's `TryWrite` receives each decoded frame as an
-`AudioFrameView`, and `InboundAudio` is null.
+`CallOptions.Audio.InboundAudioSink` (`CallAudioOptions`), set through `WebRtcCallOptions`, takes an `IAudioFrameViewSink`.
+When it is set, the call skips the copy and the buffer: the sink's `TryWrite` receives each decoded frame as an
+`AudioFrameView`, and `Audio.Inbound` is a source that is already completed.
 
 - `TryWrite` runs on the call's media loop: the receive loop, or the playout loop with a jitter
   buffer. A slow sink holds up every packet behind it, RTCP included.
 - `AudioFrameView` is a `ref struct` over the decoder's scratch buffer. It is valid only during
   `TryWrite`; copy anything you keep.
-- Returning false drops the frame and counts the packet in `Statistics.DroppedPackets`.
-- A `WebRtcAudioCallEndpoint` gives every call it admits the same options, so one sink instance
+- Returning false drops the frame and counts the packet in `Audio.Statistics.DroppedPackets`.
+- A `WebRtcCallEndpoint` gives every call it admits the same options, so one sink instance
   receives the frames of every call on that endpoint.
 
 ```csharp
 using System.Buffers.Binary;
 using HPD.Audio.Primitives;
-using HPD.Audio.WebRTC;
+using HPD.Calls;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 var meter = new PeakMeter();
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with { InboundAudioSink = meter };
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
+{
+    Audio = new CallAudioOptions { InboundAudioSink = meter }
+};
 
 sealed class PeakMeter : IAudioFrameViewSink
 {

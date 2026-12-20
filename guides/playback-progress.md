@@ -4,11 +4,11 @@ This guide tells what the other party of a call has actually heard of your audio
 
 ## When To Use This
 
-A voice agent that is interrupted needs to know what the caller heard, so it can cut its own transcript at the right word and pick up from there. `AudioCall.Playback` reports it on every route, with an accuracy that depends on the route. [Play Audio](/guides/play-audio) covers playing and clearing.
+A voice agent that is interrupted needs to know what the caller heard, so it can cut its own transcript at the right word and pick up from there. `Call.Audio.Playback` reports it on every route, with an accuracy that depends on the route. [Play Audio](/guides/play-audio) covers playing and clearing.
 
 ## The Playback Timeline
 
-`call.Playback` is an `AudioCallPlayback`:
+`call.Audio.Playback` is an `AudioPlayback`:
 
 | Member | What it gives |
 | --- | --- |
@@ -38,10 +38,10 @@ DTMF follows the audio path. A carrier call's digits are tones queued behind the
 This class writes each sentence's audio, places a mark at its end, and, after a barge-in, returns the sentences the caller heard in full:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
-public sealed class Speaker(AudioCall call)
+public sealed class Speaker(Call call)
 {
     // Writes each sentence's audio (already in the call's format) and marks where it ends.
     // Returns the sentences the caller heard in full, even when a barge-in cancels and clears.
@@ -54,10 +54,10 @@ public sealed class Speaker(AudioCall call)
             {
                 while (await audio.ReadAsync(stop) is { HasFrame: true } read)
                 {
-                    await call.OutboundAudio.WriteAsync(read.Frame, stop); // waits while the queue is full
+                    await call.Audio.Outbound.WriteAsync(read.Frame, stop); // waits while the queue is full
                 }
 
-                marks.Add(call.Playback.Mark(text));
+                marks.Add(call.Audio.Playback.Mark(text));
             }
         }
         catch (OperationCanceledException)
@@ -81,14 +81,14 @@ public sealed class Speaker(AudioCall call)
     public async Task<AudioPlaybackClear> BargeInAsync(CancellationTokenSource speaking)
     {
         await speaking.CancelAsync();
-        return await call.ClearOutboundAudioAsync();
+        return await call.Audio.ClearAsync();
     }
 
     public async Task LogAsync(CancellationToken ct)
     {
-        await foreach (AudioPlaybackEvent change in call.Playback.ReadEventsAsync(ct))
+        await foreach (AudioPlaybackEvent change in call.Audio.Playback.ReadEventsAsync(ct))
         {
-            Console.WriteLine($"{change.Kind} at {change.Position} (played {call.Playback.Played}, queued {call.Playback.Queued})");
+            Console.WriteLine($"{change.Kind} at {change.Position} (played {call.Audio.Playback.Played}, queued {call.Audio.Playback.Queued})");
         }
     }
 }
@@ -102,7 +102,7 @@ A mark resolves through `Reached`, in the order of the marks' positions:
 | `Cleared` | A clear dropped the audio before it, or the call replaced its outbound path first. |
 | `CallEnded` | The call ended first, or the mark was placed after it ended. |
 
-`Reached` never faults or cancels. Its `Name` stays in your process; it is not sent to the peer. At most 256 marks (`AudioCallPlayback.MaxPendingMarks`) may wait at once; another throws `InvalidOperationException`. Each mark allocates once; tracking allocates nothing per frame.
+`Reached` never faults or cancels. Its `Name` stays in your process; it is not sent to the peer. At most 256 marks (`AudioPlayback.MaxPendingMarks`) may wait at once; another throws `InvalidOperationException`. Each mark allocates once; tracking allocates nothing per frame.
 
 ## Read The Changes
 
@@ -119,7 +119,7 @@ Any number of readers may read at once, each from the moment it starts. Each rea
 
 ## The Clear Cut
 
-`ClearOutboundAudioAsync` returns an `AudioPlaybackClear`: `PlayedAt`, the position on the timeline where the listener stopped hearing, and `Discarded`, the audio written but dropped. Every pending mark resolves as `Cleared`, a running `PlayAsync` returns `Cleared`, and a `Cleared` event carries the same cut.
+`Audio.ClearAsync` returns an `AudioPlaybackClear`: `PlayedAt`, the position on the timeline where the listener stopped hearing, and `Discarded`, the audio written but dropped. Every pending mark resolves as `Cleared`, a running `Audio.PlayAsync` returns `Cleared`, and a `Cleared` event carries the same cut.
 
 ## Pitfalls
 
@@ -138,5 +138,5 @@ On SIP and WebRTC, `Played` is send time; the far end plays it later. Allow for 
 ## Next
 
 - [Play Audio](/guides/play-audio): play files, tones, and samples, and stop on barge-in.
-- [AudioCall](/reference/audio-call): every member of the call.
+- [Call](/reference/call): every member of the call.
 - [Choose A Route](/guides/choose-a-route): the routes and what each carries.

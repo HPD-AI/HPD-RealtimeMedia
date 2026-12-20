@@ -15,29 +15,29 @@ Start from a worker project (`dotnet new worker`), which references `Microsoft.E
 ## Answer A Trunk
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls<Agent>()
+builder.Services.AddCalls<Agent>()
     .AddSip(builder.Configuration.GetSection("Sip"));
 builder.Build().Run();
 
-sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
+sealed class Agent(ILogger<Agent> log) : ICallHandler
 {
     private static readonly AudioFormat Narrowband = new() { SampleRate = 8000, ChannelCount = 1, SampleFormat = AudioSampleFormat.Pcm16 };
 
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
         log.LogInformation("Call {CallId} connected on {Route}", call.Id, call.Route);
         await using (IAudioSource beep = AudioSources.Tone(440, Narrowband, TimeSpan.FromSeconds(1)))
         {
-            await call.PlayAsync(beep, ct);
+            await call.Audio.PlayAsync(beep, ct);
         }
 
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -57,7 +57,7 @@ sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
 }
 ```
 
-The handler plays a one-second tone and then echoes the caller. It starts once the call connects, so audio flows at once. `PlayAsync` converts the tone to the call's format and paces it; [Play Audio](/guides/play-audio) covers sources and barge-in. Each call gets its own dependency injection scope, so `Agent` can take scoped services such as a database context.
+The handler plays a one-second tone and then echoes the caller. It starts once the call connects, so audio flows at once. `Audio.PlayAsync` converts the tone to the call's format and paces it; [Play Audio](/guides/play-audio) covers sources and barge-in. Each call gets its own dependency injection scope, so `Agent` can take scoped services such as a database context.
 
 The `Sip` section sets the listeners, the one public address that goes into signaling and media, the media port range, and a trunk built from the Telnyx preset. [Configuration](/guides/configuration) walks through every part, and keeping `Password` out of `appsettings.json`. [Answer A SIP Trunk](/getting-started/answer-a-sip-trunk) runs a service like this step by step.
 
@@ -66,11 +66,11 @@ The `Sip` section sets the listeners, the one public address that goes into sign
 The `configure` callback of `AddSip` receives the options built from configuration and returns the options to use. It sets what configuration cannot hold, such as the incoming-call hook:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddSip(builder.Configuration.GetSection("Sip"), options => options with
     {
         IncomingCall = (incoming, ct) => ValueTask.FromResult(
@@ -87,7 +87,7 @@ Call `AddSip` once per endpoint, for example a public trunk and an internal PBX.
 
 ## Place Calls
 
-`IAudioCallDialer` places calls on every route that can dial, which on the generic host means every SIP endpoint with an outbound trunk. The returned call is admitted and connecting, and the handler runs for it once it answers. [Place A Phone Call](/getting-started/place-a-phone-call) shows it, and [IAudioCallDialer](/reference/audio-call-dialer) lists the routing rules.
+`ICallDialer` places calls on every route that can dial, which on the generic host means every SIP endpoint with an outbound trunk. The returned call is admitted and connecting, and the handler runs for it once it answers. [Place A Phone Call](/getting-started/place-a-phone-call) shows it, and [ICallDialer](/reference/call-dialer) lists the routing rules.
 
 ## How The Endpoints Start And Stop
 
@@ -99,14 +99,14 @@ One hosted service starts every endpoint with the app, in the order added: each 
 | --- | --- | --- | --- |
 | `section` on `AddSip` | `IConfigurationSection` | none | The endpoint's configuration; see [Configuration Schema](/reference/configuration-schema). |
 | `configure` on `AddSip` | `Func<SipEndpointOptions, SipEndpointOptions>?` | `null` | Changes the options built from the section. |
-| `configure` on `AddAudioCalls` | `Func<AudioCallHostOptions, AudioCallHostOptions>?` | `null` | Changes the host options, such as `MaxCalls` or `HandlerStart`. |
+| `configure` on `AddCalls` | `Func<CallHostOptions, CallHostOptions>?` | `null` | Changes the host options, such as `MaxCalls` or `HandlerStart`. |
 
 ## Pitfalls
 
-- **Ringing without `Admitted`.** A `Ring` decision needs `HandlerStart = AudioCallHandlerStart.Admitted`; under the default the endpoint answers the INVITE with 500 and logs an Error.
+- **Ringing without `Admitted`.** A `Ring` decision needs `HandlerStart = CallHandlerStart.Admitted`; under the default the endpoint answers the INVITE with 500 and logs an Error.
 - **Two endpoints with one name.** The app's start fails; give each `AddSip` its own `Name`.
 - **No public address.** An endpoint on a wildcard address with public trunks logs `SipNoPublicAddress` at start, and its calls connect without audio. See [Deploy A Phone Service](/guides/deploy-a-phone-service#fix-the-startup-warnings).
-- **Calling `AddAudioCalls` twice.** The second call throws `InvalidOperationException`; add every endpoint to the builder the first call returned.
+- **Calling `AddCalls` twice.** The second call throws `InvalidOperationException`; add every endpoint to the builder the first call returned.
 
 ## Next
 

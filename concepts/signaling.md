@@ -10,10 +10,10 @@ WebRTC defines what the descriptions contain, but not how they travel. Before th
 
 ## How HPD-RealtimeMedia Solves It
 
-The descriptions are SDP text. `WebRtcAudioCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcAudioCallEndpoint`, added with `AddWebRtc` and mapped with `MapAudioCalls`, supplies one transport, HTTP, for the common case of a browser calling a server. The endpoint admits each new call to an `AudioCallHost`, which runs your handler for it:
+The descriptions are SDP text. `WebRtcCall` reads the remote one and writes the local one, and leaves the transport to you. `WebRtcCallEndpoint`, added with `AddWebRtc` and mapped with `MapCalls`, supplies one transport, HTTP, for the common case of a browser calling a server. The endpoint admits each new call to a `CallHost`, which runs your handler for it:
 
 ```text:no-line-numbers
-Browser                        Endpoint              WebRtcAudioCall
+Browser                        Endpoint              WebRtcCall
 -------                        --------              ---------------
 POST /offer {sdp, pc_id:null}  new call -----------> AnswerAsync(offer)
           <- 200 {sdp, pc_id}  <-------------------- LocalDescription
@@ -29,7 +29,7 @@ DELETE /offer {pc_id}          same pc_id ---------> ends: RemoteHungUp
 `AnswerAsync` parses the offer and writes an answer with these parts:
 
 - **One audio section.** The answer accepts the first audio m-line whose DTLS setup and codecs it can negotiate. Every other m-line, such as video, is answered as rejected (port 0, `inactive`), in the offer's order. An offer with no usable audio m-line is refused with `no_common_codec`.
-- **The codecs.** The answer lists the codecs from `WebRtcAudioCallOptions.Codecs` that the offer also has, in your order. Codecs match by encoding name, clock rate, and channel count, and the answer uses the offer's payload type numbers. The call sends with the first one. RFC 4733 telephone events follow the codecs: `telephone-event/48000` beside Opus and `telephone-event/8000` beside PCMU, kept only at a chosen codec's clock rate, with events `0-15`, so DTMF works both ways ([DTMF](/guides/dtmf)).
+- **The codecs.** The answer lists the codecs from `WebRtcCallOptions.Codecs` that the offer also has, in your order. Codecs match by encoding name, clock rate, and channel count, and the answer uses the offer's payload type numbers. The call sends with the first one. RFC 4733 telephone events follow the codecs: `telephone-event/48000` beside Opus and `telephone-event/8000` beside PCMU, kept only at a chosen codec's clock rate, with events `0-15`, so DTMF works both ways ([DTMF](/guides/dtmf)).
 - **ICE credentials.** A fresh `a=ice-ufrag` and `a=ice-pwd`, which the browser uses to sign its connectivity checks.
 - **The fingerprint.** `a=fingerprint:sha-256` of the call's DTLS certificate. The browser checks that the certificate in the DTLS handshake matches it.
 - **`a=setup`.** The answer's DTLS role. Against a browser's `actpass` it answers `active`, so HPD is the DTLS client. It answers `passive` to `active`, and `active` to `passive`.
@@ -83,37 +83,37 @@ Other changes apply to the running call. An offer that changes the codec the cal
 
 ### The pc_id And The Endpoint
 
-The endpoint names each call it answers with a `pc_id` from `WebRtcAudioCall.NewId()`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate, and with `DELETE /offer` to hang up. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
+The endpoint names each call it answers with a `pc_id` from `WebRtcCall.NewId()`, such as `pc_0123456789abcdef`, and returns it with the answer. The client sends it with every later offer and candidate, and with `DELETE /offer` to hang up. A null `pc_id` starts a new call, a live one renegotiates, and an unknown one gets `unknown_call`. The full routing, the JSON bodies, and every refusal are in [Signaling API](/reference/signaling-api).
 
 ### HPD As The Offerer
 
 HPD can also write the offer. `OfferAsync` writes an offer with `a=setup:actpass` and the same parts as an answer, and the call stays `New`. Send `LocalDescription` to the peer, then pass its answer to `AcceptAnswerAsync`, which starts connecting. If the peer answers `active`, HPD is the DTLS server. The endpoint only answers, so placing a call always uses your own signaling. See [Place A Call](/guides/place-a-call).
 
-`WebRtcAudioCall` has no method that writes a later offer. A call HPD offered cannot start a renegotiation or an ICE restart; only the peer can send a new offer. A peer-driven ICE restart on a call HPD offered has not been verified.
+`WebRtcCall` has no method that writes a later offer. A call HPD offered cannot start a renegotiation or an ICE restart; only the peer can send a new offer. A peer-driven ICE restart on a call HPD offered has not been verified.
 
 ## Bring Your Own Signaling
 
 Any transport that carries strings both ways works. The answering side passes the offer to `AnswerAsync` and sends `LocalDescription` back, then forwards later candidates and offers:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 public static class MySignaling
 {
     // Called when your transport delivers an offer; send the returned answer back the same way.
-    public static async Task<(WebRtcAudioCall Call, string Answer)> AnswerAsync(string offerSdp)
+    public static async Task<(WebRtcCall Call, string Answer)> AnswerAsync(string offerSdp)
     {
-        WebRtcAudioCall call = await WebRtcAudioCall.AnswerAsync(offerSdp, RealtimeMediaDefaults.WebRtc);
+        WebRtcCall call = await WebRtcCall.AnswerAsync(offerSdp, RealtimeMediaDefaults.WebRtc);
         return (call, call.LocalDescription);
     }
 
     // Called for each candidate your transport delivers after the offer.
-    public static Task AddCandidateAsync(WebRtcAudioCall call, string candidate, string? sdpMid) =>
+    public static Task AddCandidateAsync(WebRtcCall call, string candidate, string? sdpMid) =>
         call.AddRemoteCandidateAsync(candidate, sdpMid);
 
     // Called when the peer sends a later offer for the same call.
-    public static Task<string> RenegotiateAsync(WebRtcAudioCall call, string offerSdp) =>
+    public static Task<string> RenegotiateAsync(WebRtcCall call, string offerSdp) =>
         call.RenegotiateAsync(offerSdp);
 }
 ```
@@ -121,15 +121,15 @@ public static class MySignaling
 The offering side does the reverse:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 public static class Placing
 {
     // exchange sends the offer over your signaling and returns the peer's answer.
-    public static async Task<WebRtcAudioCall> PlaceAsync(Func<string, Task<string>> exchange)
+    public static async Task<WebRtcCall> PlaceAsync(Func<string, Task<string>> exchange)
     {
-        WebRtcAudioCall call = await WebRtcAudioCall.OfferAsync(RealtimeMediaDefaults.WebRtc);
+        WebRtcCall call = await WebRtcCall.OfferAsync(RealtimeMediaDefaults.WebRtc);
         try
         {
             string answerSdp = await exchange(call.LocalDescription);
@@ -146,7 +146,7 @@ public static class Placing
 }
 ```
 
-You own each call you create this way, and no handler runs for it: dispose it to hang up. To have an `AudioCallHost` run its handler for such a call, create it inside `AdmitAsync`, as [AudioCallHost](/reference/audio-call-host#admitasync) shows. To keep HTTP but use another web framework, call `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
+You own each call you create this way, and no handler runs for it: dispose it to hang up. To have a `CallHost` run its handler for such a call, create it inside `AdmitAsync`, as [CallHost](/reference/call-host#admitasync) shows. To keep HTTP but use another web framework, call `HandleOfferAsync`, `HandleCandidatesAsync`, and `HandleHangUpAsync` instead. See [Other Web Frameworks](/guides/other-web-frameworks).
 
 ## Where To Learn More
 

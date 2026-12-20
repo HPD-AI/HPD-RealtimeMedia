@@ -1,12 +1,12 @@
 # SipSdpNegotiator
 
-Every public member of `HPD-Audio.Sip`: `SipSdpNegotiator`, `SipRtpMedia`, and the types they exchange. This page is for developers wiring SIP signaling to HPD-RealtimeMedia media. [SIP Media](/guides/sip-media) shows them working together.
+Every public member of `HPD-Calls.Sip`: `SipSdpNegotiator`, `SipRtpMedia`, and the types they exchange. This page is for developers wiring SIP signaling to HPD-RealtimeMedia media. [SIP Media](/guides/sip-media) shows them working together.
 
 | Type | Kind | Summary |
 | --- | --- | --- |
 | `SipSdpNegotiator` | sealed class | RFC 3264 offer/answer for the audio of one SIP dialog. |
-| `SipRtpMedia` | sealed class | The UDP port pair and the `RtpAudioSession` of one SIP call. |
-| `SipRtpMediaHandlers` | sealed record | Session callbacks: telephone events, alerts, remote changes. |
+| `SipRtpMedia` | sealed class | The UDP port pair, the `RtpTransport`, and the `AudioPipeline` of one SIP call. |
+| `SipRtpMediaHandlers` | sealed record | Callbacks: telephone events, alerts, remote changes. |
 | `SipMediaOptions` | sealed record | What is offered and accepted, and how media runs. |
 | `SipMediaAddresses` | sealed record | The address and ports a call advertises. |
 | `SipNegotiatedMedia` | sealed class | The media one exchange produced. |
@@ -16,7 +16,7 @@ Every public member of `HPD-Audio.Sip`: `SipSdpNegotiator`, `SipRtpMedia`, and t
 | `SdesMode` | enum | How media is keyed with SDES. |
 | `SipHoldStyle` | enum | How a hold re-offer is written. |
 
-All are in the namespace `HPD.Audio.Sip`, package `HPD-Audio.Sip`, which references `HPD-Audio.Rtp`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Sip`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages. To run the negotiator under the SIP stack, put it behind the `ISipSessionDescriptionHandler` of a [`SipInviteSession`](/reference/sip-invite-session#the-offer-answer-handler).
+All are in the namespace `HPD.Calls.Sip`, package `HPD-Calls.Sip`, which references `HPD-Calls.Rtp`, `HPD-Audio.Rtp`, `HPD-Media.RtpTransport`, `HPD-Media.Sdes`, `HPD-Media.Sdp`, `HPD-Media.Sip`, `HPD-Media.Srtp`, and `HPD-Media.Transport`. It does not reference the WebRTC, DTLS, Opus, or carrier packages. To run the negotiator under the SIP stack, put it behind the `ISipSessionDescriptionHandler` of a [`SipInviteSession`](/reference/sip-invite-session#the-offer-answer-handler).
 
 ## SipSdpNegotiator
 
@@ -104,14 +104,15 @@ public sealed class SipRtpMedia : IAsyncDisposable
     public static SipRtpMedia Bind(SipMediaOptions options, IPAddress bind, IPAddress? advertised, UdpPortRange? ports);
 
     public SipMediaAddresses LocalAddresses { get; }
-    public RtpAudioSession? Session { get; }
+    public AudioPipeline? Pipeline { get; }
+    public RtpTransport? Transport { get; }
 
-    public ValueTask<RtpAudioSession> StartAsync(
+    public ValueTask<AudioPipeline> StartAsync(
         SipNegotiatedMedia media,
         IAudioFrameViewSink? inbound,
         SipRtpMediaHandlers? handlers = null,
         CancellationToken cancellationToken = default);
-    public ValueTask<RtpAudioSession> ApplyAsync(SipNegotiatedMedia updated, CancellationToken cancellationToken = default);
+    public ValueTask<AudioPipeline> ApplyAsync(SipNegotiatedMedia updated, CancellationToken cancellationToken = default);
     public ValueTask DisposeAsync();
 }
 ```
@@ -122,14 +123,14 @@ Every member may be called from any thread; calls are serialized.
 | --- | --- |
 | `Bind` | Binds RTP on an even port and RTCP on the next (RFC 3550 section 11), from `ports` or any free pair. `advertised` null advertises `bind`, or for a wildcard bind the address of the interface that routes to the internet (loopback when there is none). Throws `ArgumentException` for a bad option or an `advertised` of another address family, `IOException` naming the range when no pair is free, and `InvalidOperationException` when `ports` holds no even/odd pair. |
 | `LocalAddresses` | The addresses to pass to the `SipSdpNegotiator` constructor. |
-| `Session` | The running session; null before `StartAsync` and after disposal. |
-| `StartAsync` | Starts the session for the first negotiated media. `inbound` is a sink for decoded frames, or null to read `Session.InboundAudio`. `inbound` and `handlers` carry over to replacement sessions. Throws `InvalidOperationException` when already started or when `media` is a removed stream, and `ObjectDisposedException` after disposal. |
-| `ApplyAsync` | Applies a later exchange. Media with `Changes` of `None` changes nothing; a removed stream suspends sending. Returns the same session when it took the change in place, else its replacement. Throws `InvalidOperationException` before `StartAsync`. |
-| `DisposeAsync` | Disposes the session, which sends RTCP BYE, and closes both sockets. |
+| `Pipeline`, `Transport` | The running audio pipeline and its RTP transport; null before `StartAsync` and after disposal. |
+| `StartAsync` | Starts the transport and the pipeline for the first negotiated media. `inbound` is a sink for decoded frames, or null to read `Pipeline.InboundAudio`. `inbound` and `handlers` carry over to replacements. Throws `InvalidOperationException` when already started or when `media` is a removed stream, and `ObjectDisposedException` after disposal. |
+| `ApplyAsync` | Applies a later exchange. Media with `Changes` of `None` changes nothing; a removed stream suspends sending. Returns the same pipeline when it took the change in place, else its replacement. Throws `InvalidOperationException` before `StartAsync`. |
+| `DisposeAsync` | Disposes the pipeline and the transport, which sends RTCP BYE, and closes both sockets. |
 
-The session runs with latching when `SipMediaOptions.Latching` is set, a separate RTCP path unless rtcp-mux was negotiated (the RTCP socket closes as soon as mux is in use), `RtpKeying.Sdes` or `RtpKeying.None`, and the negotiated send packet time, media timeout, idle fill, and DTMF settings.
+The transport runs with latching when `SipMediaOptions.Latching` is set, a separate RTCP path unless rtcp-mux was negotiated (the RTCP socket closes as soon as mux is in use), `RtpKeying.Sdes` or `RtpKeying.None`, and the negotiated send packet time, media timeout, idle fill, and DTMF settings.
 
-`ApplyAsync` takes a new remote through `RtpAudioSession.UpdateRemote`, new codecs or a narrower direction through `UpdateMediaMap`, and new SDES keys through `UpdateKeyingAsync`. These replace the session instead: rtcp-mux turned on or off, plain RTP to SRTP or back, a new send packet time, a send or receive direction the session did not start with, and a new sending codec. When the peer drops rtcp-mux, the RTCP port is bound again; when it was taken meanwhile, RTCP stays on the RTP port.
+`ApplyAsync` takes a new remote through `RtpTransport.UpdateRemote`, new codecs or a narrower direction through `RtpTransport.Apply` and `AudioPipeline.UpdateMediaMap`, and new SDES keys through `RtpTransport.UpdateKeyingAsync`. These replace the transport and the pipeline instead: rtcp-mux turned on or off, plain RTP to SRTP or back, a new send packet time, a send or receive direction the pipeline did not start with, and a new sending codec. When the peer drops rtcp-mux, the RTCP port is bound again; when it was taken meanwhile, RTCP stays on the RTP port.
 
 ## SipRtpMediaHandlers
 
@@ -137,12 +138,12 @@ The session runs with latching when `SipMediaOptions.Latching` is set, a separat
 public sealed record SipRtpMediaHandlers
 {
     public Action<RtpTelephoneEventObservation>? TelephoneEventReceived { get; init; }
-    public Action<RtpSessionAlert>? Alert { get; init; }
+    public Action<RtpTransportAlert>? Alert { get; init; }
     public Action<RtpRemoteChange>? RemoteChanged { get; init; }
 }
 ```
 
-Passed to every session `SipRtpMedia` runs, as `RtpAudioSessionOptions.TelephoneEventReceived`, `Alert`, and `RemoteChanged`. They run on session threads and must not block. `TelephoneEventReceived` gets each completed RFC 4733 event once. `Alert` gets `MediaTimeout` and `KeyExpired`, each once until it clears. `RemoteChanged` gets every change of the address media is sent to, with the reason: `InitialLatch`, `Switch`, `RtcpFollowsRtp`, or `Signaled`.
+Passed to every pipeline and transport `SipRtpMedia` runs, as `AudioPipelineOptions.TelephoneEventReceived` and the transport's `Alert` and `RemoteChanged`. They run on media threads and must not block. `TelephoneEventReceived` gets each completed RFC 4733 event once. `Alert` gets `MediaTimeout` and `KeyExpired`, each once until it clears. `RemoteChanged` gets every change of the address media is sent to, with the reason: `InitialLatch`, `Switch`, `RtcpFollowsRtp`, or `Signaled`.
 
 ## SipMediaOptions
 
@@ -163,7 +164,7 @@ Every option, type, default, and effect is in [SIP Media](/guides/sip-media#opti
 | `OriginUserName` | Non-empty, no whitespace. |
 | `SessionName` | Non-empty, no line breaks. |
 | `IdleFill` | `ComfortNoise` needs `ComfortNoise = true`. |
-| `Pacing.MaxQueuedDuration`, `RtcpInterval` | Positive. |
+| `Scheduling.MaxQueuedDuration`, `RtcpInterval` | Positive. |
 
 ## SipMediaAddresses
 
@@ -275,4 +276,4 @@ The message names the offending line or value. A host name that cannot be resolv
 - [SIP Media](/guides/sip-media): the flows and every option.
 - [SRTP With SDES](/guides/srtp-sdes): modes, suites, and rekeying.
 - [SDES](/reference/sdes): the `a=crypto` types underneath.
-- [RTP Audio Session](/guides/rtp-audio-session): the session `SipRtpMedia` runs.
+- [Audio Pipeline](/guides/audio-pipeline): the pipeline `SipRtpMedia` runs.

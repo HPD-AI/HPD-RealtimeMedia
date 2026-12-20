@@ -4,23 +4,23 @@ Every public member of `CarrierCallEndpoint`, its options and builder, the `Carr
 
 | Type | Kind | Package | Summary |
 | --- | --- | --- | --- |
-| `CarrierCallEndpoint` | sealed class | `HPD-Audio.Carriers` | Turns carrier webhooks and media sockets into calls run by an `AudioCallHost`. |
-| `CarrierCallEndpointOptions` | sealed class | `HPD-Audio.Carriers` | The carriers, the public URL and path, call options, the answer, token settings, and logging. |
-| `CarrierCallsBuilder` | sealed class | `HPD-Audio.Carriers` | Collects the same settings and builds the options; provider packages extend it. |
-| `CarrierMediaGrant` | sealed class | `HPD-Audio.Carriers` | A media socket that passed authorization. |
-| `Carrier` | abstract class | `HPD-Audio.Carriers` | One carrier: its webhooks, its answer, its media protocol, its call control, and dialing. |
-| `CarrierDialRequest` | sealed record | `HPD-Audio.Carriers` | A call a provider places through `Carrier.DialCoreAsync`. |
-| `ICarrierProtocol` | interface | `HPD-Audio.Carriers` | Reads and writes one carrier's media-stream messages. |
-| `CarrierEvent`, `CarrierEventKind` | ref struct, enum | `HPD-Audio.Carriers` | One decoded media-stream message. |
-| `CarrierProtocolException` | sealed class | `HPD-Audio.Carriers` | A known message the protocol cannot decode. |
-| `CarrierHttpRequest`, `CarrierHttpResponse` | sealed class, sealed record | `HPD-Audio.Carriers` | A request from a carrier, and the response to write back. |
-| `CarrierIncomingCall` | sealed class | `HPD-Audio.Carriers` | A call a webhook announced, before it is answered. |
-| `CarrierAnswer`, `CarrierRejectReason` | abstract record, enum | `HPD-Audio.Carriers` | How the application answers a call. |
-| `CarrierSignatureMode` | enum | `HPD-Audio.Carriers` | How strictly an optional signature is checked. |
-| `CarrierRejection`, `CarrierRejectionReason` | sealed record, enum | `HPD-Audio.Carriers` | A refused request or call, for logging. |
-| `AddTwilio`, `AddCarriers`, `MapAudioCalls` | extension methods | `HPD-RealtimeMedia.AspNetCore` | Run one endpoint with the application and map its routes. See [In ASP.NET Core](#in-asp-net-core). |
+| `CarrierCallEndpoint` | sealed class | `HPD-Calls.Carriers` | Turns carrier webhooks and media sockets into calls run by a `CallHost`. |
+| `CarrierCallEndpointOptions` | sealed class | `HPD-Calls.Carriers` | The carriers, the public URL and path, call options, the answer, token settings, and logging. |
+| `CarrierCallsBuilder` | sealed class | `HPD-Calls.Carriers` | Collects the same settings and builds the options; provider packages extend it. |
+| `CarrierMediaGrant` | sealed class | `HPD-Calls.Carriers` | A media socket that passed authorization. |
+| `Carrier` | abstract class | `HPD-Calls.Carriers` | One carrier: its webhooks, its answer, its media protocol, its call control, and dialing. |
+| `CarrierDialRequest` | sealed record | `HPD-Calls.Carriers` | A call a provider places through `Carrier.DialCoreAsync`. |
+| `ICarrierProtocol` | interface | `HPD-Calls.Carriers` | Reads and writes one carrier's media-stream messages. |
+| `CarrierEvent`, `CarrierEventKind` | ref struct, enum | `HPD-Calls.Carriers` | One decoded media-stream message. |
+| `CarrierProtocolException` | sealed class | `HPD-Calls.Carriers` | A known message the protocol cannot decode. |
+| `CarrierHttpRequest`, `CarrierHttpResponse` | sealed class, sealed record | `HPD-Calls.Carriers` | A request from a carrier, and the response to write back. |
+| `CarrierIncomingCall` | sealed class | `HPD-Calls.Carriers` | A call a webhook announced, before it is answered. |
+| `CarrierAnswer`, `CarrierRejectReason` | abstract record, enum | `HPD-Calls.Carriers` | How the application answers a call. |
+| `CarrierSignatureMode` | enum | `HPD-Calls.Carriers` | How strictly an optional signature is checked. |
+| `CarrierRejection`, `CarrierRejectionReason` | sealed record, enum | `HPD-Calls.Carriers` | A refused request or call, for logging. |
+| `AddTwilio`, `AddCarriers`, `MapCalls` | extension methods | `HPD-RealtimeMedia.AspNetCore` | Run one endpoint with the application and map its routes. See [In ASP.NET Core](#in-asp-net-core). |
 
-The `HPD-Audio.Carriers` types are in the namespace `HPD.Audio.Carriers`. `CarrierAudioCall` and its options are on [CarrierAudioCall](/reference/carrier-audio-call), and Twilio's carrier on [TwilioCarrier](/reference/twilio-carrier).
+The `HPD-Calls.Carriers` types are in the namespace `HPD.Calls.Carriers`. `CarrierCall` and its options are on [CarrierCall](/reference/carrier-call), and Twilio's carrier on [TwilioCarrier](/reference/twilio-carrier).
 
 ## CarrierCallEndpoint
 
@@ -28,7 +28,7 @@ The `HPD-Audio.Carriers` types are in the namespace `HPD.Audio.Carriers`. `Carri
 public sealed class CarrierCallEndpoint : IAsyncDisposable
 ```
 
-The phone front end of an [`AudioCallHost`](/reference/audio-call-host), independent of any web framework. A web framework maps three kinds of request to it, per carrier:
+The phone front end of an [`CallHost`](/reference/call-host), independent of any web framework. A web framework maps three kinds of request to it, per carrier:
 
 ```text:no-line-numbers
 POST {Path}/{carrier}                  HandleWebhookAsync
@@ -52,7 +52,7 @@ GET  {Path}/{carrier}/media/{token}    AuthorizeMediaSocket, accept the
 ### Constructor
 
 ```csharp
-public CarrierCallEndpoint(AudioCallHost host, CarrierCallEndpointOptions options)
+public CarrierCallEndpoint(CallHost host, CarrierCallEndpointOptions options)
 ```
 
 | Exception | When |
@@ -118,7 +118,7 @@ public Task RunMediaSocketAsync(
     CancellationToken cancellationToken = default)
 ```
 
-Runs an accepted media socket. It reads the carrier's start message within `StartTimeout` and checks it: the stream must start for the token's call, and `Carrier.Matches` must accept it. A stream for a call this side dialed is attached to that call, which then connects. Any other stream admits a new `CarrierAudioCall` into the host. The method completes when the call ends. The socket belongs to the call once attached or admitted. `cancellationToken`, such as the request being aborted, hangs the call up with `RemoteHungUp`.
+Runs an accepted media socket. It reads the carrier's start message within `StartTimeout` and checks it: the stream must start for the token's call, and `Carrier.Matches` must accept it. A stream for a call this side dialed is attached to that call, which then connects. Any other stream admits a new `CarrierCall` into the host. The method completes when the call ends. The socket belongs to the call once attached or admitted. `cancellationToken`, such as the request being aborted, hangs the call up with `RemoteHungUp`.
 
 | Outcome | Socket | Reported as |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ Runs an accepted media socket. It reads the carrier's start message within `Star
 public ValueTask DisposeAsync()
 ```
 
-Ends every call this endpoint admitted or dialed with `AudioCallEnd.HostStopped`; dialed calls still ringing are cancelled through their carrier. The host and the carriers keep running. Dispose disposable carriers yourself; in ASP.NET Core the application does both when it stops.
+Ends every call this endpoint admitted or dialed with `CallEnd.HostStopped`; dialed calls still ringing are cancelled through their carrier. The host and the carriers keep running. Dispose disposable carriers yourself; in ASP.NET Core the application does both when it stops.
 
 ## CarrierCallEndpointOptions
 
@@ -146,13 +146,13 @@ public sealed class CarrierCallEndpointOptions
 | `Carriers` | `IReadOnlyList<Carrier>` | required | The carriers served, each name once. |
 | `PublicBaseUrl` | `string?` | null | The base URL carriers reach this server at, such as `https://example.ngrok.app`. Replaces the scheme and host of each request's URL before a carrier sees it; null uses the URL each request arrived with. Dialing needs it, because the carrier is told where to post the answered call before any request arrives. See [The Public URL](/guides/carrier-security#the-public-url). |
 | `Path` | `string` | `/phone` | The path the routes are mapped under, as carriers request it (including any path base): a carrier's webhook is `{Path}/{carrier}`. Dialing builds the webhook and callback URLs from `PublicBaseUrl` and this path. Starts with `/`, with no query, fragment, or empty segment. |
-| `Call` | `CarrierAudioCallOptions` | `new()` | The options for every admitted call. |
+| `Call` | `CarrierCallOptions` | `new()` | The options for every admitted call. |
 | `Answer` | `Func<CarrierIncomingCall, CancellationToken, ValueTask<CarrierAnswer>>?` | null | Decides each incoming call. Null connects every call, passing the webhook's query fields as stream parameters. |
 | `TokenLifetime` | `TimeSpan` | 60 s | How long a stream token is valid after the webhook answers. Must be positive. |
 | `TokenKey` | `ReadOnlyMemory<byte>` | empty | The key stream tokens are signed with, at least 32 bytes; empty makes 32 random bytes per endpoint. Set the same key on every instance when webhooks and media sockets may reach different ones. |
 | `Rejected` | `Action<CarrierRejection>?` | null | Told about every refused request or call. An exception it throws is ignored. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock for token expiry and for the ringing timeout of dialed calls. |
-| `LoggerFactory` | `ILoggerFactory?` | null | The endpoint's logger (category `HPD.Audio.Carriers.CarrierCallEndpoint`), and the calls' when `CarrierAudioCallOptions.LoggerFactory` is null. Null logs nothing. |
+| `LoggerFactory` | `ILoggerFactory?` | null | The endpoint's logger (category `HPD.Calls.Carriers.CarrierCallEndpoint`), and the calls' when `CarrierCallOptions.LoggerFactory` is null. Null logs nothing. |
 | `MeterFactory` | `IMeterFactory?` | null | The factory the `HPD.RealtimeMedia` meter is created from; null uses the process-wide meter. |
 | `LogCallerIdentity` | `bool` | false | Writes callers' and called numbers in Information logs. Without it they appear only at Debug and below. |
 | `RequestUrlIsPublic` | `bool` | false | Says the URLs the web framework passes are already public, because it restores the forwarded scheme and host from trusted proxies. It only silences the `CarrierNoPublicBaseUrl` warning; requests are handled the same either way. |
@@ -197,7 +197,7 @@ What `Carrier.ReadIncomingCall` reads from a webhook, and what `Answer` decides 
 | `From` | `string?` | The caller's number, or null when unknown. |
 | `To` | `string?` | The called number, or null when unknown. |
 | `AccountId` | `string?` | The carrier account, or null when the carrier does not say. |
-| `Direction` | `AudioCallDirection` | Who placed the call: `Inbound` or `Outbound` (`HPD.Audio.Calls`). |
+| `Direction` | `CallDirection` | Who placed the call: `Inbound` or `Outbound` (`HPD.Calls`). |
 | `Form` | `IReadOnlyList<KeyValuePair<string, string>>` | The webhook's form fields, in order. |
 | `Query` | `IReadOnlyList<KeyValuePair<string, string>>` | The webhook URL's query fields, in order. |
 
@@ -214,7 +214,7 @@ public abstract record CarrierAnswer
 `Connect` connects the call's audio to this application; `parameters` travel with the media stream and arrive in `CarrierCallInfo.CustomParameters`. `Reject` refuses the call with the carrier's reject. The two factories are the only way to make an answer.
 
 ```csharp
-using HPD.Audio.Carriers;
+using HPD.Calls.Carriers;
 
 static class Screening
 {
@@ -320,13 +320,13 @@ One carrier: how its webhooks are checked and answered, its media protocol, how 
 ### Dialing
 
 ```csharp
-protected ValueTask<CarrierAudioCall> DialCoreAsync(
+protected ValueTask<CarrierCall> DialCoreAsync(
     CarrierDialRequest request,
     Func<string, CancellationToken, Task<string>> place,
     CancellationToken cancellationToken)
 ```
 
-The endpoint refuses the call when the host is full (`AudioCallException` with `Busy`). Then `place` asks the carrier to place it, given the public webhook URL the carrier requests once the call is answered (`PublicBaseUrl`, `Path`, and the carrier's name), and returns the carrier's id for the call. The call is admitted with that id, `Outbound`, in `Connecting`, with its audio endpoints at `MediaFormat` and no stream yet, and returned.
+The endpoint refuses the call when the host is full (`CallException` with `Busy`). Then `place` asks the carrier to place it, given the public webhook URL the carrier requests once the call is answered (`PublicBaseUrl`, `Path`, and the carrier's name), and returns the carrier's id for the call. The call is admitted with that id, `Outbound`, in `Connecting`, with its audio endpoints at `MediaFormat` and no stream yet, and returned.
 
 When the answered call's stream starts, the endpoint attaches it to this call, and the call connects. A call that sees neither a stream nor an outcome within `RingingTimeout` plus 30 seconds fails with `NoAnswer` and is ended through `CallControl`. Without an endpoint, or without `PublicBaseUrl`, it throws `InvalidOperationException`.
 
@@ -398,8 +398,8 @@ using System.Buffers;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
-using HPD.Audio.Calls;
-using HPD.Audio.Carriers;
+using HPD.Calls;
+using HPD.Calls.Carriers;
 using HPD.Audio.Codecs;
 
 public sealed class ExampleCarrier(string accountId, byte[] secret) : Carrier
@@ -526,31 +526,31 @@ public sealed class ExampleProtocol(string accountId) : ICarrierProtocol
 }
 ```
 
-Add it with `AddCarriers(carriers => carriers.Add(new ExampleCarrier(accountId, secret)))`. The endpoint then serves `POST {Path}/example` and `GET {Path}/example/media/{token}`, and does the rest: the public URL, the token, the start checks, and admitting the call. `CarrierAudioCall` handles decoding, concealment, pacing, clearing, and DTMF for any protocol whose media is mono PCMU or PCMA.
+Add it with `AddCarriers(carriers => carriers.Add(new ExampleCarrier(accountId, secret)))`. The endpoint then serves `POST {Path}/example` and `GET {Path}/example/media/{token}`, and does the rest: the public URL, the token, the start checks, and admitting the call. `CarrierCall` handles decoding, concealment, pacing, clearing, and DTMF for any protocol whose media is mono PCMU or PCMA.
 
 ## In ASP.NET Core
 
 `HPD-RealtimeMedia.AspNetCore` builds one `CarrierCallEndpoint` for every carrier, runs it with the application, and maps its routes:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    await foreach (var frame in call.ReadAudioAsync(ct))
-        call.OutboundAudio.TryWrite(frame);
+    await foreach (var frame in call.Audio.ReadAsync(ct))
+        call.Audio.Outbound.TryWrite(frame);
 })
 .AddTwilio(builder.Configuration.GetSection("Twilio"))
 .AddCarriers(carriers => carriers.Answer = Screening.AnswerAsync);
 
 var app = builder.Build();
 app.UseWebSockets();
-app.MapAudioCalls(); // carrier routes under /phone
+app.MapCalls(); // carrier routes under /phone
 app.Run();
 ```
 
-`AddTwilio` adds the Twilio carrier; `AddCarriers` sets the endpoint's settings on a `CarrierCallsBuilder` and adds other carriers. `MapAudioCalls(carrierPattern: "/phone")` builds the endpoint with `Path` set to the pattern, unless `AddCarriers` set it, and maps, for each carrier:
+`AddTwilio` adds the Twilio carrier; `AddCarriers` sets the endpoint's settings on a `CarrierCallsBuilder` and adds other carriers. `MapCalls(carrierPattern: "/phone")` builds the endpoint with `Path` set to the pattern, unless `AddCarriers` set it, and maps, for each carrier:
 
 | Route | Calls |
 | --- | --- |
@@ -558,9 +558,9 @@ app.Run();
 | `GET {pattern}/{carrier}/media/{token}` | `AuthorizeMediaSocket`, then accepts the WebSocket and runs `RunMediaSocketAsync` for the call's lifetime |
 | `POST {pattern}/{carrier}/{path}` for each of `ExtraWebhookPaths` | `HandleExtraWebhookAsync` |
 
-A webhook that is not an `application/x-www-form-urlencoded` body of at most 64 KB (`AudioCallRoutes.MaxWebhookBodyBytes`, 65536), a form the endpoint finds invalid, and a media request that is not a WebSocket upgrade get a 400 [`AudioCallProblem`](/reference/failure-reasons#the-problem-body) with `invalid_request`. Signature and token failures get 403 with an empty body. The routes carry the tag `CarrierCalls` (`AudioCallRoutes.CarrierTag`), allow anonymous callers, and are excluded from the OpenAPI document; the conventions `MapAudioCalls` returns do not apply to them.
+A webhook that is not an `application/x-www-form-urlencoded` body of at most 64 KB (`CallRoutes.MaxWebhookBodyBytes`, 65536), a form the endpoint finds invalid, and a media request that is not a WebSocket upgrade get a 400 [`CallProblem`](/reference/failure-reasons#the-problem-body) with `invalid_request`. Signature and token failures get 403 with an empty body. The routes carry the tag `CarrierCalls` (`CallRoutes.CarrierTag`), allow anonymous callers, and are excluded from the OpenAPI document; the conventions `MapCalls` returns do not apply to them.
 
-The media route needs `app.UseWebSockets()` before `MapAudioCalls`. Without it, each media socket gets a 400 problem naming `UseWebSockets`, and the first one is logged as an Error (event 6100).
+The media route needs `app.UseWebSockets()` before `MapCalls`. Without it, each media socket gets a 400 problem naming `UseWebSockets`, and the first one is logged as an Error (event 6100).
 
 Without `PublicBaseUrl`, the request's URL is rebuilt from its scheme, host, path base, path, and raw query. When the application's `ForwardedHeadersOptions` forward both the host and the scheme, `RequestUrlIsPublic` is set for you.
 
@@ -568,8 +568,8 @@ When the application stops, the endpoint is disposed, which ends its calls with 
 
 ## Related
 
-- [CarrierAudioCall](/reference/carrier-audio-call): the call the endpoint admits.
+- [CarrierCall](/reference/carrier-call): the call the endpoint admits.
 - [TwilioCarrier](/reference/twilio-carrier): the Twilio provider.
 - [Carrier Security](/guides/carrier-security): what each check protects.
 - [Other Web Frameworks](/guides/other-web-frameworks#phone-calls-without-asp-net-core): the endpoint without ASP.NET Core.
-- [Hosting Extensions](/reference/hosting-extensions): `AddTwilio`, `AddCarriers`, and `MapAudioCalls`.
+- [Hosting Extensions](/reference/hosting-extensions): `AddTwilio`, `AddCarriers`, and `MapCalls`.

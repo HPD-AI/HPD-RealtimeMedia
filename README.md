@@ -5,17 +5,17 @@ server. Answer a browser call, a carrier phone call, or a SIP trunk call with on
 PCM frames in and out, and deploy it as one Native AOT binary.
 
 ```csharp
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+    await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
     {
-        call.OutboundAudio.TryWrite(frame); // echo
+        call.Audio.Outbound.TryWrite(frame); // echo
     }
 })
 .AddWebRtc();
 
 var app = builder.Build();
-app.MapAudioCalls();
+app.MapCalls();
 ```
 
 This repository is the documentation site. The code lives in

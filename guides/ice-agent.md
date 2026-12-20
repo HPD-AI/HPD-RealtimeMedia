@@ -1,10 +1,10 @@
 # ICE Agent
 
-This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start an [RTP audio session](/guides/rtp-audio-session) on a path of their own or need ICE settings the peer connection does not expose.
+This guide drives the ICE layer directly: creating an ICE factory, gathering candidates, connecting to a selected path, watching consent, and restarting. It is for engineers who start an [audio pipeline](/guides/audio-pipeline) on a path of their own or need ICE settings the peer connection does not expose.
 
 ## When To Use This
 
-A [`WebRtcPeerConnection`](/reference/peer-connection), and so every `WebRtcAudioCall`, creates one `FullIceDatagramPathFactory` and sets eleven of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `TcpPolicy`, `IceServers`, `GatheringTimeout`, `LoggerFactory`, `MeterFactory`). It drives the factory for you: trickle, connecting, consent, and ICE restarts. Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
+A [`WebRtcPeerConnection`](/reference/peer-connection), and so every `WebRtcCall`, creates one `FullIceDatagramPathFactory` and sets eleven of its options (`Mode`, `BindEndPoint`, `Ports`, `AdvertisedAddress`, `Role`, `GatheringPolicy`, `TcpPolicy`, `IceServers`, `GatheringTimeout`, `LoggerFactory`, `MeterFactory`). It drives the factory for you: trickle, connecting, consent, and ICE restarts. Use the factory yourself when you need the rest: the consent timeouts, the check pacing, an mDNS resolver, ICE path events, or an `IDatagramPath` for your own media. [Connecting](/concepts/connecting) explains candidates, checks, roles, and consent.
 
 The ICE types are in `HPD.Media.WebRTC`:
 
@@ -68,7 +68,7 @@ public static class IceGathering
 }
 ```
 
-Put `LocalCredentials` and the candidates in your description ([SDP Negotiation](/guides/sdp-negotiation#describe-the-local-side)). Each event's `SignalingCandidate` holds the candidate as a `candidate:` line, ready to send if you trickle.
+Put `LocalCredentials` and the candidates in your description ([SDP Negotiation](/guides/sdp-negotiation)). Each event's `SignalingCandidate` holds the candidate as a `candidate:` line, ready to send if you trickle.
 
 The host candidate is `AdvertisedAddress` when set, otherwise the bound address; a wildcard bind with no `AdvertisedAddress` advertises loopback (`127.0.0.1` or `::1`). `PublicHostFullIceDatagramPathFactory` queues its events in the constructor, and also offers `TryReadCandidateEvent` to read one without waiting. `FullIceDatagramPathFactory` gathers its server-reflexive and relay candidates on the first `ReadCandidateEventAsync`.
 
@@ -130,7 +130,7 @@ The path starts `Ready`. It sends a consent check every 0.8 to 1.2 times `KeepAl
 | `Failed` | No consent for `FailedTimeout`. Sends throw `InvalidOperationException` and receives complete. |
 | `Closed` | The path was disposed. |
 
-`WebRtcPeerConnection` maps these to its `Connected`, `Disconnected`, and `Failed` states, and `WebRtcAudioCall` to the call's. Read the changes like this:
+`WebRtcPeerConnection` maps these to its `Connected`, `Disconnected`, and `Failed` states, and `WebRtcCall` to the call's. Read the changes like this:
 
 ```csharp
 using HPD.Media.Transport;
@@ -151,7 +151,7 @@ public static class PathWatch
 }
 ```
 
-The path answers the peer's checks and sees consent responses only inside `ReceiveAsync`, and returns only non-STUN datagrams. Something must keep reading it, with buffers of at least 548 bytes (smaller ones throw `ArgumentException`). An `RtpAudioSession` does this from the moment it starts.
+The path answers the peer's checks and sees consent responses only inside `ReceiveAsync`, and returns only non-STUN datagrams. Something must keep reading it, with buffers of at least 548 bytes (smaller ones throw `ArgumentException`). An `AudioPipeline` does this from the moment it starts.
 
 `ReadPathEventAsync` on the factory reports finer events as `IcePathEventKind`: `CheckingStarted`, `CandidatePairSucceeded`, `CandidatePairNominated`, `SelectedPairChanged`, `Ready`, `Degraded`, `Failed`, `Closed`, `RestartStarted`, and `RestartCompleted`.
 
@@ -181,7 +181,7 @@ public static class IceRestart
 }
 ```
 
-While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. A restart gathers server-reflexive and relay candidates again, from the servers in `IceServers`. With an `RtpAudioSession` running on a path of your own, call `RestartAsync` inside `ReplacePathAsync` instead, as [RTP Audio Session](/guides/rtp-audio-session#move-to-a-new-path) shows, so the session switches paths and disposes the old one.
+While the new checks run, the old path keeps receiving the old pair's datagrams, so media continues until the new pair is selected. `RestartStarted` and `RestartCompleted` are both reported when the credentials rotate, before the new checks; `Ready` follows when the new pair is selected. A restart gathers server-reflexive and relay candidates again, from the servers in `IceServers`. With an `AudioPipeline` running on a path of your own, call `RestartAsync` inside `ReplacePathAsync` instead, as [Audio Pipeline](/guides/audio-pipeline#move-to-a-new-path) shows, so the session switches paths and disposes the old one.
 
 A `WebRtcPeerConnection` restarts for you, from either side: `CreateOfferAsync(iceRestart: true)` offers new credentials, and a remote offer with new credentials is restarted once answered. It keeps media on the old pair until the new one is selected, then releases the old path; its media streams stay the same. Before a restart, `SetIceServers` replaces its STUN and TURN servers, such as with fresh short-lived TURN credentials, and the restart gathers from the new ones. See [ICE Restart](/reference/peer-connection#ice-restart).
 
@@ -189,7 +189,7 @@ A `WebRtcPeerConnection` restarts for you, from either side: `CreateOfferAsync(i
 
 ## Gather A Server-Reflexive Candidate
 
-For each `stun:` entry in `IceServers`, `FullIceDatagramPathFactory` sends a STUN Binding request (RFC 8489) from the ICE socket itself. The address and port the STUN server reports become a `typ srflx` candidate, so datagrams sent to that address reach the socket that runs checks and media. `WebRtcAudioCall` passes its `IceServers` through, so a call gathers these candidates too.
+For each `stun:` entry in `IceServers`, `FullIceDatagramPathFactory` sends a STUN Binding request (RFC 8489) from the ICE socket itself. The address and port the STUN server reports become a `typ srflx` candidate, so datagrams sent to that address reach the socket that runs checks and media. `WebRtcCall` passes its `IceServers` through, so a call gathers these candidates too.
 
 ```csharp
 using System.Net;
@@ -294,7 +294,7 @@ The constructor throws `ArgumentException` for options it cannot use: a non-posi
 
 ### Connecting Without Reading
 
-Between `ConnectAsync` returning and your media starting, nobody answers the peer's checks, and they can time out. Start the `RtpAudioSession`, or a read loop, as soon as `ConnectAsync` returns.
+Between `ConnectAsync` returning and your media starting, nobody answers the peer's checks, and they can time out. Start the `AudioPipeline`, or a read loop, as soon as `ConnectAsync` returns.
 
 ### Both Sides Controlling
 
@@ -306,7 +306,7 @@ Only `FullIceDatagramPathFactory` allocates a relay or asks a STUN server. `Publ
 
 ## Next
 
-- [RTP Audio Session](/guides/rtp-audio-session): run RTP and RTCP on the path.
+- [Audio Pipeline](/guides/audio-pipeline): run RTP and RTCP on the path.
 - [Peer Connection](/reference/peer-connection): the bundled connection that drives this factory.
 - [SDP Negotiation](/guides/sdp-negotiation): carry credentials and candidates in the offer and answer.
 - [ICE-TCP](/guides/ice-tcp): when media travels over TCP.

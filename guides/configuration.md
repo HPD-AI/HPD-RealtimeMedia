@@ -9,17 +9,17 @@ Use it when routes come from `AddSip`, `AddTwilio`, `AddWebRtc`, or `AddLiveKit`
 ## Bind The Sections
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddWebRtc(builder.Configuration.GetSection("WebRtc"))
     .AddTwilio(builder.Configuration.GetSection("Twilio"))
     .AddSip(builder.Configuration.GetSection("Sip"));
 
 var app = builder.Build();
 app.UseWebSockets();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 ```
 
@@ -132,12 +132,12 @@ Rules that need the whole endpoint are checked when the start creates it, with a
 The option types are immutable records. Each `configure` callback receives the options built from configuration and returns the options to use, usually with `with`:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(
-        async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct),
+builder.Services.AddCalls(
+        async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct),
         host => host with { MaxCalls = 50 })
     .AddTwilio(builder.Configuration.GetSection("Twilio"), twilio => twilio with
     {
@@ -150,7 +150,7 @@ builder.Services.AddAudioCalls(
 
 var app = builder.Build();
 app.UseWebSockets();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 ```
 

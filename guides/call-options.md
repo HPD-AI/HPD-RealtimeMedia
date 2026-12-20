@@ -4,29 +4,31 @@ This guide lists every option a WebRTC call takes, at each of its three levels, 
 
 ## When To Use This
 
-Read this when the defaults stop fitting: the browser is on another machine, you need TURN, you want G.711 only, or you want quality numbers sooner. Every WebRTC call and every `WebRtcAudioCallEndpoint` takes one `WebRtcAudioCallOptions` instance. The endpoint passes the same instance to every call it answers; for calls that need different options, run [several endpoints](/guides/multiple-endpoints) on one host.
+Read this when the defaults stop fitting: the browser is on another machine, you need TURN, you want G.711 only, or you want quality numbers sooner. Every WebRTC call and every `WebRtcCallEndpoint` takes one `WebRtcCallOptions` instance. The endpoint passes the same instance to every call it answers; for calls that need different options, run [several endpoints](/guides/multiple-endpoints) on one host.
 
 ## The Three Levels
 
 Options are records that build on each other. Each call kind sees only the options that apply to it:
 
 ```text:no-line-numbers
-AudioCallOptions          every call kind       InboundAudioSink, InboundFrameCapacity
-  ^
-RtpAudioCallOptions       calls carried on RTP  Codecs, BindAddress, Ports,
+CallOptions          every call kind       Audio: InboundAudioSink,
+  ^                                             InboundFrameCapacity,
+  |                                             DetectInBandDtmf
+RtpCallOptions       calls carried on RTP  Codecs, BindAddress, Ports,
   ^                                             AdvertisedAddress, RtcpInterval
-  |                                             JitterBuffer, Pacing
-WebRtcAudioCallOptions    WebRTC calls          Dtls, IceServers, IcePolicy, Certificate,
-                                                SrtpProfiles, GatheringTimeout
+  |                                             JitterBuffer, Scheduling
+WebRtcCallOptions    WebRTC calls          Dtls, IceServers, IcePolicy,
+                                                Certificate, SrtpProfiles,
+                                                GatheringTimeout
 ```
 
 | Level | Namespace | Kind | Members |
 | --- | --- | --- | --- |
-| `AudioCallOptions` | `HPD.Audio.Calls` | abstract record | How decoded inbound audio is delivered. |
-| `RtpAudioCallOptions` | `HPD.Audio.Rtp` | abstract record, derives from `AudioCallOptions` | Codecs, addressing, RTCP, inbound playout, and outbound pacing. |
-| `WebRtcAudioCallOptions` | `HPD.Audio.WebRTC` | sealed record, derives from `RtpAudioCallOptions` | DTLS, ICE, and SRTP. |
+| `CallOptions` | `HPD.Calls` | abstract record | The call's audio options, in `Audio`: how decoded inbound audio is delivered, and in-band DTMF. |
+| `RtpCallOptions` | `HPD.Calls.Rtp` | abstract record, derives from `CallOptions` | Codecs, addressing, RTCP, inbound playout, and outbound scheduling. |
+| `WebRtcCallOptions` | `HPD.Calls.WebRTC` | sealed record, derives from `RtpCallOptions` | DTLS, ICE, and SRTP. |
 
-You create only the last level; the first two are abstract. A `WebRtcAudioCallOptions` instance carries every member of all three, and a `with` expression on it can change any of them.
+You create only the last level; the first two are abstract. A `WebRtcCallOptions` instance carries every member of all three, and a `with` expression on it can change any of them.
 
 ## Start From The Defaults
 
@@ -34,7 +36,7 @@ You create only the last level; the first two are abstract. A `WebRtcAudioCallOp
 
 | Member | Type | Value |
 | --- | --- | --- |
-| `WebRtc` | `WebRtcAudioCallOptions` | `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs = Codecs`. Every other option keeps its record default. |
+| `WebRtc` | `WebRtcCallOptions` | `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs = Codecs`. Every other option keeps its record default. |
 | `Codecs` | `IReadOnlyList<RtpAudioCodec>` | Always Opus, then PCMU. Where libopus does not load, the Opus entry is unavailable and calls offer and accept PCMU alone. |
 | `OpusVersion` | `string?` | The loaded libopus version, such as `libopus 1.5.2`, or null when Opus is unavailable. Reading it loads libopus. |
 
@@ -43,13 +45,13 @@ You create only the last level; the first two are abstract. A `WebRtcAudioCallOp
 Reading `WebRtc` or `Codecs` loads nothing. libopus loads once per process, when a call that lists the defaults' Opus first writes its description, or when you read `OpusVersion`. Replace `Codecs` with a list without the defaults' Opus, as in [G.711 Without libopus](#g-711-without-libopus), and it never loads.
 
 ```csharp
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 Console.WriteLine(RealtimeMediaDefaults.OpusVersion ?? "Opus unavailable: offering PCMU only");
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc; // read once, then reuse
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc; // read once, then reuse
 foreach (RtpAudioCodec codec in options.Codecs)
 {
     Console.WriteLine($"{codec.RtpMap.EncodingName}/{codec.RtpMap.ClockRate} available: {codec.IsAvailable()}");
@@ -64,18 +66,22 @@ A `with` expression copies the record and changes the members you name, at any l
 
 ```csharp
 using System.Net;
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions defaults = RealtimeMediaDefaults.WebRtc;
-WebRtcAudioCallOptions lan = defaults with { AdvertisedAddress = IPAddress.Parse("192.168.1.20") };
-WebRtcAudioCallOptions g711 = lan with { Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()] };
-WebRtcAudioCallOptions relay = g711 with { IcePolicy = IceGatheringPolicy.RelayOnly, InboundFrameCapacity = 100 };
+WebRtcCallOptions defaults = RealtimeMediaDefaults.WebRtc;
+WebRtcCallOptions lan = defaults with { AdvertisedAddress = IPAddress.Parse("192.168.1.20") };
+WebRtcCallOptions g711 = lan with { Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()] };
+WebRtcCallOptions relay = g711 with
+{
+    IcePolicy = IceGatheringPolicy.RelayOnly,
+    Audio = new CallAudioOptions { InboundFrameCapacity = 100 }
+};
 ```
 
-`with` copies references. Variants share the same `Dtls` factory, `Certificate`, and `InboundAudioSink` objects.
+`with` copies references. Variants share the same `Dtls` factory, `Certificate`, and `Audio.InboundAudioSink` objects.
 
 ## Options
 
@@ -83,27 +89,27 @@ The defaults below are the records' own. `RealtimeMediaDefaults.WebRtc` changes 
 
 | Option | Level | Type | Default | Effect | In depth |
 | --- | --- | --- | --- | --- | --- |
-| `InboundAudioSink` | `AudioCallOptions` | `IAudioFrameViewSink?` | `null` | Receives decoded frames directly on the call's media loop. When set, `InboundAudio` is null. | [Allocation-Free Audio](/guides/allocation-free-audio) |
-| `InboundFrameCapacity` | `AudioCallOptions` | `int` | 50 | How many decoded frames `InboundAudio` buffers before it drops new ones. | [Audio Frames](/concepts/audio-frames#inbound-audio) |
-| `DetectInBandDtmf` | `AudioCallOptions` | `bool` | `false` | Finds DTMF tones in the decoded inbound audio and delivers them as `DtmfSource.InBand` digits, deduplicated against out-of-band digits. | [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#detect-digits-in-the-audio) |
-| `Codecs` | `RtpAudioCallOptions` | `IReadOnlyList<RtpAudioCodec>` | `[RtpAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. Unavailable codecs are left out; at least one must be available. | [Codecs](/guides/codecs) |
-| `BindAddress` | `RtpAudioCallOptions` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to. | [Network Scenarios](/guides/network-scenarios) |
-| `Ports` | `RtpAudioCallOptions` | `UdpPortRange?` | `null` | The UDP ports the call's socket may use; it binds the first free one. When every port is in use, creating the call fails with `IceFailed`, naming the range. Null lets the operating system pick an ephemeral port. | [Firewalls And Ports](/guides/firewalls-and-ports#limit-calls-to-a-port-range) |
-| `AdvertisedAddress` | `RtpAudioCallOptions` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. | [Network Scenarios](/guides/network-scenarios) |
-| `RtcpInterval` | `RtpAudioCallOptions` | `TimeSpan` | 5 seconds | The mean interval between RTCP reports. | [Call Quality](/guides/call-quality) |
-| `JitterBuffer` | `RtpAudioCallOptions` | `RtpJitterBufferOptions?` | `null` (off) | Buffers inbound packets and plays them out on a steady clock, concealing lost packets. Turn it on when the server plays received audio out in real time. | [Call Quality](/guides/call-quality#smooth-playout) |
-| `Pacing` | `RtpAudioCallOptions` | `RtpPacingOptions?` | `new()` (on) | Sends frames written ahead of real time one frame duration apart. Null sends each frame as it is written. | [Pacing](#pacing) |
-| `TelephoneEvents` | `RtpAudioCallOptions` | `bool` | `true` | Offers and accepts RFC 4733 telephone events, so `ReadDtmfAsync` and `SendDtmfAsync` carry digits. | [DTMF](/guides/dtmf) |
-| `Dtmf` | `RtpAudioCallOptions` | `RtpDtmfOptions` | `new()` | How digits are sent: RFC 4733 or in-band, volume, gap, end packets, audio suppression. | [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options) |
-| `ResamplerQuality` | `RtpAudioCallOptions` | `AudioResamplerQuality` | `Standard` | The filter used when a media session runs at another rate than the call's audio endpoints. A WebRTC call never needs it. | [Audio Resampling](/reference/audio-resampling) |
-| `Dtls` | `WebRtcAudioCallOptions` | `Func<DtlsRole, ISecureHandshake>` | Required, no default | Creates the DTLS-SRTP handshake once the call knows its DTLS role. | [Securing](/concepts/securing) |
-| `IceServers` | `WebRtcAudioCallOptions` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry gives a server-reflexive candidate; `turn:` and `turns:` entries give relay candidates, the first that allocates over each transport to the server (UDP, TCP, TLS). | [Network Scenarios](/guides/network-scenarios) |
-| `IcePolicy` | `WebRtcAudioCallOptions` | `IceGatheringPolicy` | `All` | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates; `RelayOnly` gathers and pairs only relay candidates. | [TURN And Relay](/guides/turn-and-relay) |
-| `Certificate` | `WebRtcAudioCallOptions` | `X509Certificate2?` | `null` | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate per call. | [Securing](/concepts/securing#the-certificate) |
-| `SrtpProfiles` | `WebRtcAudioCallOptions` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. | [Securing](/concepts/securing#srtp) |
-| `GatheringTimeout` | `WebRtcAudioCallOptions` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. | [Signaling](/concepts/signaling#what-the-answer-contains) |
+| `Audio.InboundAudioSink` | `CallOptions` | `IAudioFrameViewSink?` | `null` | Receives decoded frames directly on the call's media loop. When set, `Audio.Inbound` is a completed source. | [Allocation-Free Audio](/guides/allocation-free-audio) |
+| `Audio.InboundFrameCapacity` | `CallOptions` | `int` | 50 | How many decoded frames `Audio.Inbound` buffers before it drops new ones. | [Audio Frames](/concepts/audio-frames#inbound-audio) |
+| `Audio.DetectInBandDtmf` | `CallOptions` | `bool` | `false` | Finds DTMF tones in the decoded inbound audio and delivers them as `DtmfSource.InBand` digits, deduplicated against out-of-band digits. | [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#detect-digits-in-the-audio) |
+| `Codecs` | `RtpCallOptions` | `IReadOnlyList<RtpAudioCodec>` | `[RtpAudioCodec.Pcmu()]` | The codecs to offer or accept, in preference order. Unavailable codecs are left out; at least one must be available. | [Codecs](/guides/codecs) |
+| `BindAddress` | `RtpCallOptions` | `IPAddress` | `IPAddress.Any` | The local address the call's UDP socket binds to. | [Network Scenarios](/guides/network-scenarios) |
+| `Ports` | `RtpCallOptions` | `UdpPortRange?` | `null` | The UDP ports the call's socket may use; it binds the first free one. When every port is in use, creating the call fails with `IceFailed`, naming the range. Null lets the operating system pick an ephemeral port. | [Firewalls And Ports](/guides/firewalls-and-ports#limit-calls-to-a-port-range) |
+| `AdvertisedAddress` | `RtpCallOptions` | `IPAddress?` | `null` | The address in the host candidate. Null uses the bound address, and `127.0.0.1` when that is the wildcard. | [Network Scenarios](/guides/network-scenarios) |
+| `RtcpInterval` | `RtpCallOptions` | `TimeSpan` | 5 seconds | The mean interval between RTCP reports. | [Call Quality](/guides/call-quality) |
+| `JitterBuffer` | `RtpCallOptions` | `RtpJitterBufferOptions?` | `null` (off) | Buffers inbound packets and plays them out on a steady clock, concealing lost packets. Turn it on when the server plays received audio out in real time. | [Call Quality](/guides/call-quality#smooth-playout) |
+| `Scheduling` | `RtpCallOptions` | `AudioSendScheduling?` | `new()` (on) | Sends frames written ahead of real time one frame duration apart. Null sends each frame as it is written. | [Scheduling](#scheduling) |
+| `TelephoneEvents` | `RtpCallOptions` | `bool` | `true` | Offers and accepts RFC 4733 telephone events, so `Dtmf.ReadAsync` and `Dtmf.SendAsync` carry digits. | [DTMF](/guides/dtmf) |
+| `Dtmf` | `RtpCallOptions` | `RtpDtmfOptions` | `new()` | How digits are sent: RFC 4733 or in-band, volume, gap, end packets, audio suppression. | [DTMF Tones And RTP Events](/guides/dtmf-tones-and-rtp#options) |
+| `ResamplerQuality` | `RtpCallOptions` | `AudioResamplerQuality` | `Standard` | The filter used when a pipeline runs at another rate than the call's audio endpoints. A WebRTC call never needs it. | [Audio Resampling](/reference/audio-resampling) |
+| `Dtls` | `WebRtcCallOptions` | `Func<DtlsRole, ISecureHandshake>` | Required, no default | Creates the DTLS-SRTP handshake once the call knows its DTLS role. | [Securing](/concepts/securing) |
+| `IceServers` | `WebRtcCallOptions` | `ReadOnlyMemory<IceServerOptions>` | empty | STUN and TURN servers. Each `stun:` entry gives a server-reflexive candidate; `turn:` and `turns:` entries give relay candidates, the first that allocates over each transport to the server (UDP, TCP, TLS). | [Network Scenarios](/guides/network-scenarios) |
+| `IcePolicy` | `WebRtcCallOptions` | `IceGatheringPolicy` | `All` | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly`. Only `All` gathers server-reflexive candidates; `RelayOnly` gathers and pairs only relay candidates. | [TURN And Relay](/guides/turn-and-relay) |
+| `Certificate` | `WebRtcCallOptions` | `X509Certificate2?` | `null` | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate per call. | [Securing](/concepts/securing#the-certificate) |
+| `SrtpProfiles` | `WebRtcCallOptions` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, then `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. | [Securing](/concepts/securing#srtp) |
+| `GatheringTimeout` | `WebRtcCallOptions` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. | [Signaling](/concepts/signaling#what-the-answer-contains) |
 
-`RtpJitterBufferOptions` is in `HPD.Media.Rtp`, `RtpPacingOptions` and `RtpDtmfOptions` in `HPD.Audio.Rtp`, and `AudioResamplerQuality` in `HPD.Audio.Resampling`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `UdpPortRange`, `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IAudioFrameViewSink` is in `HPD.Audio.Primitives`.
+`CallAudioOptions` is in `HPD.Calls`, `RtpJitterBufferOptions` is in `HPD.Media.Rtp`, `AudioSendScheduling` and `RtpDtmfOptions` in `HPD.Audio.Rtp`, `RtpAudioCodec` in `HPD.Calls.Rtp`, and `AudioResamplerQuality` in `HPD.Audio.Resampling`. `IceServerOptions` and `IceGatheringPolicy` are in `HPD.Media.WebRTC`. `UdpPortRange`, `DtlsRole`, `ISecureHandshake`, and `SrtpProtectionProfile` are in `HPD.Media.Transport`. `IAudioFrameViewSink` is in `HPD.Audio.Primitives`.
 
 ## Dtls
 
@@ -120,7 +126,7 @@ The defaults below are the records' own. `RealtimeMediaDefaults.WebRtc` changes 
 Wrap the factory to observe or change what each call gets. This one logs the role:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.Dtls.BouncyCastle;
 using HPD.Media.Transport;
 using HPD.RealtimeMedia;
@@ -130,7 +136,7 @@ Func<DtlsRole, ISecureHandshake> forCalls = BouncyCastleDtlsSrtpHandshake.ForCal
     HandshakeTimeout = TimeSpan.FromSeconds(15)
 });
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Dtls = role =>
     {
@@ -153,51 +159,52 @@ The DTLS server picks the profile: the first in its own list that the client als
 To allow only AES-GCM, as the repository's browser harness does on its `/gcm/offer` endpoint:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.Transport;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions gcmOnly = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions gcmOnly = RealtimeMediaDefaults.WebRtc with
 {
     SrtpProfiles = [SrtpProtectionProfile.AeadAes128Gcm]
 };
 ```
 
-## RtcpInterval, InboundFrameCapacity, And GatheringTimeout
+## RtcpInterval, Audio.InboundFrameCapacity, And GatheringTimeout
 
 `RtcpInterval` is a mean; each interval is randomized around it. A shorter interval gives `Statistics.RoundTripTime` sooner and sends more RTCP.
 
-`InboundFrameCapacity` sizes the queue behind `InboundAudio`. With 20 ms frames, 50 frames hold about a second. When it is full, the newest frame is dropped and counted in `Statistics.DroppedPackets`.
+`Audio.InboundFrameCapacity` sizes the queue behind `Audio.Inbound`. With 20 ms frames, 50 frames hold about a second. When it is full, the newest frame is dropped and counted in `Audio.Statistics.DroppedPackets`.
 
 `GatheringTimeout` bounds how long `AnswerAsync` and `OfferAsync` wait for local candidates. When it runs out, the description carries the candidates found so far. If there are none, the call throws `ice_failed`. A TURN allocation happens during gathering, so a slow TURN server can need more time.
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     RtcpInterval = TimeSpan.FromSeconds(2),  // Statistics.RoundTripTime arrives sooner
-    InboundFrameCapacity = 100,              // about 2 s of 20 ms frames
+    Audio = new CallAudioOptions { InboundFrameCapacity = 100 }, // about 2 s of 20 ms frames
     GatheringTimeout = TimeSpan.FromSeconds(2)
 };
 ```
 
-## InboundAudioSink
+## Audio.InboundAudioSink
 
-`InboundAudioSink` skips the per-frame copy and queue. The sink runs on the call's media loop (the receive loop, or the playout loop when `JitterBuffer` is set) and sees each frame as a view valid only during `TryWrite`. Because an endpoint gives every call the same options, one sink instance receives the frames of every call on that endpoint.
+`Audio.InboundAudioSink` skips the per-frame copy and queue. The sink runs on the call's media loop (the receive loop, or the playout loop when `JitterBuffer` is set) and sees each frame as a view valid only during `TryWrite`. Because an endpoint gives every call the same options, one sink instance receives the frames of every call on that endpoint.
 
-## Pacing
+## Scheduling
 
-`Pacing` is on by default, so every RTP call, WebRTC calls included, paces what you write to `OutboundAudio`:
+`Scheduling` is on by default, so every RTP call, WebRTC calls included, schedules what you write to `Audio.Outbound`:
 
 - A frame written on time, with nothing queued ahead of it, goes out at once.
 - Frames written ahead of time wait in a queue and go out one frame duration apart. A source faster than real time, such as speech synthesis, can write as fast as it produces.
 - When the queue holds `MaxQueuedDuration` of audio (2 s by default), `TryWrite` returns false and `WriteAsync` waits for room. A single frame always fits an empty queue.
 - When nothing was queued for more than 30 ms, the next frame starts a new talkspurt: its RTP timestamp skips the pause and its marker bit is set (RFC 3551 section 4.1).
-- `OutboundAudio.FlushAsync` waits until the queue is sent. `ClearOutboundAudioAsync` on the call drops what is still queued, for example when the listener interrupts; see [Audio Call](/reference/audio-call#clearoutboundaudioasync).
+- `Audio.Outbound.FlushAsync` waits until the queue is sent. `Audio.ClearAsync` on the call drops what is still queued, for example when the listener interrupts; see [Call](/reference/call#clearasync).
 
-`RtpPacingOptions` has one option:
+`AudioSendScheduling` has one option:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -205,28 +212,28 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 
 ```csharp
 using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions shortQueue = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions shortQueue = RealtimeMediaDefaults.WebRtc with
 {
-    Pacing = new RtpPacingOptions { MaxQueuedDuration = TimeSpan.FromMilliseconds(500) }
+    Scheduling = new AudioSendScheduling { MaxQueuedDuration = TimeSpan.FromMilliseconds(500) }
 };
-WebRtcAudioCallOptions unpaced = RealtimeMediaDefaults.WebRtc with { Pacing = null };
+WebRtcCallOptions unpaced = RealtimeMediaDefaults.WebRtc with { Scheduling = null };
 ```
 
-With `Pacing` null, each frame is encoded, protected, and queued for sending as it is written, and `TryWrite` never refuses for a full queue. Then pace your own writes, one 20 ms frame per 20 ms, or the audio plays fast. `ClearOutboundAudioAsync` then has nothing to drop.
+With `Scheduling` null, each frame is encoded, protected, and queued for sending as it is written, and `TryWrite` never refuses for a full queue. Then pace your own writes, one 20 ms frame per 20 ms, or the audio plays fast. `Audio.ClearAsync` then has nothing to drop.
 
 ## G.711 Without libopus
 
 Replace `Codecs` with the G.711 presets and libopus is never loaded, whether you start from the defaults or build the options yourself:
 
 ```csharp
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions fromDefaults = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions fromDefaults = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()]
 };
@@ -235,11 +242,11 @@ WebRtcAudioCallOptions fromDefaults = RealtimeMediaDefaults.WebRtc with
 Built from scratch, with no reference to `RealtimeMediaDefaults`:
 
 ```csharp
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.Media.Dtls.BouncyCastle;
 
-var options = new WebRtcAudioCallOptions
+var options = new WebRtcCallOptions
 {
     Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls(),
     Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()]
@@ -250,11 +257,11 @@ var options = new WebRtcAudioCallOptions
 
 ### Opus Disappears
 
-`new WebRtcAudioCallOptions { ... }` starts from the record defaults, whose `Codecs` (from `RtpAudioCallOptions`) is PCMU alone. Start from `RealtimeMediaDefaults.WebRtc` to keep Opus, or list it yourself as [Codecs](/guides/codecs) shows.
+`new WebRtcCallOptions { ... }` starts from the record defaults, whose `Codecs` (from `RtpCallOptions`) is PCMU alone. Start from `RealtimeMediaDefaults.WebRtc` to keep Opus, or list it yourself as [Codecs](/guides/codecs) shows.
 
-### Out-Of-Range Playout Or Pacing Options
+### Out-Of-Range Playout Or Scheduling Options
 
-`AnswerAsync` and `OfferAsync` check `JitterBuffer` and `Pacing` before they start the call, and throw `ArgumentOutOfRangeException` for an out-of-range value, naming the option. Keep the delays between 0 and 1 s in order (`MinDelay` <= `InitialDelay` <= `MaxDelay`) and `MaxQueuedDuration` positive.
+`AnswerAsync` and `OfferAsync` check `JitterBuffer` and `Scheduling` before they start the call, and throw `ArgumentOutOfRangeException` for an out-of-range value, naming the option. Keep the delays between 0 and 1 s in order (`MinDelay` <= `InitialDelay` <= `MaxDelay`) and `MaxQueuedDuration` positive.
 
 ### A Hand-Written Dtls Factory Does Not Linger
 

@@ -1,17 +1,18 @@
-# IAudioCallDialer
+# ICallDialer
 
-`IAudioCallDialer` and `AudioCallDialRequest`, in `HPD.Audio.Calls`: placing a call the same way on every route that can dial, and how each route reads the request.
+`ICallDialer` and `CallDialRequest`, in `HPD.Calls`: placing a call the same way on every route that can dial, and how each route reads the request.
 
 | Member | Type | What it does |
 | --- | --- | --- |
 | `Routes` | `IReadOnlyList<string>` | The routes this dialer places calls on, such as `twilio` or `sip:telnyx`. |
-| `DialAsync(request, cancellationToken)` | `ValueTask<AudioCall>` | Places a call and returns it admitted to the host, in `Connecting`. |
+| `Media` | `CallMediaKinds` | The kinds of media the dialer's calls carry. Every route of this release carries `Audio`. |
+| `DialAsync(request, cancellationToken)` | `ValueTask<Call>` | Places a call and returns it admitted to the host, in `Connecting`. |
 
 ## Implementations
 
 | Implementation | Routes |
 | --- | --- |
-| The `IAudioCallDialer` service that `AddAudioCalls` registers | Every route of every SIP endpoint and carrier the app added. |
+| The `ICallDialer` service that `AddCalls` registers | Every route of every SIP endpoint and carrier the app added. |
 | `SipEndpoint` | `sip:` and the name of each trunk with an outbound part or a registration, in trunk order; then `sip`, for SIP URIs dialed without a trunk, unless the endpoint has exactly one such trunk. |
 | `TwilioCarrier` | `twilio`. Dialing needs the carrier to be served by a `CarrierCallEndpoint` with a public base URL. |
 
@@ -20,10 +21,10 @@ WebRTC routes place no calls: a browser offers, and the server answers.
 ## DialAsync
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // Runs once the far end answers, for dialed calls and answered calls alike.
     Console.WriteLine($"{call.Direction} call {call.Id} connected on {call.Route}");
@@ -32,9 +33,9 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 .AddSip(builder.Configuration.GetSection("Sip"));
 
 var app = builder.Build();
-app.MapPost("/call", async (IAudioCallDialer dialer, DialBody body) =>
+app.MapPost("/call", async (ICallDialer dialer, DialBody body) =>
 {
-    AudioCall call = await dialer.DialAsync(new AudioCallDialRequest { To = body.To, Route = "sip:telnyx" });
+    Call call = await dialer.DialAsync(new CallDialRequest { To = body.To, Route = "sip:telnyx" });
     return Results.Ok(call.Id);
 });
 app.Run();
@@ -44,16 +45,16 @@ record DialBody(string To);
 
 The number travels in the request body, not the URL, so it stays out of request logs.
 
-**What it returns.** The call is admitted and connecting. The host's handler runs for it once it connects, as for any other call, under the default `HandlerStart`. To know the outcome in the code that dialed, await `WaitForConnectedAsync` on the returned call: it completes when the far end answers, and throws `AudioCallException` with the failure when the call does not connect.
+**What it returns.** The call is admitted and connecting. The host's handler runs for it once it connects, as for any other call, under the default `HandlerStart`. To know the outcome in the code that dialed, await `WaitForConnectedAsync` on the returned call: it completes when the far end answers, and throws `CallException` with the failure when the call does not connect.
 
-**Outcomes.** A busy call fails with `RemoteBusy`, an unanswered one with `NoAnswer`, on every route. Other failures are the route's own: on SIP the status and Q.850 mapping in [SipEndpoint](/reference/sip-endpoint), on Twilio `Unreachable` for `failed` and `Declined` for `canceled`. A call that fails before it connects never runs the handler; it is logged, counted in `hpd.calls.ended`, and passed to `AudioCallHostOptions.CallEnded`.
+**Outcomes.** A busy call fails with `RemoteBusy`, an unanswered one with `NoAnswer`, on every route. Other failures are the route's own: on SIP the status and Q.850 mapping in [SipEndpoint](/reference/sip-endpoint), on Twilio `Unreachable` for `failed` and `Declined` for `canceled`. A call that fails before it connects never runs the handler; it is logged, counted in `hpd.calls.ended`, and passed to `CallHostOptions.CallEnded`.
 
 **Exceptions.**
 
 | Exception | When |
 | --- | --- |
 | `ArgumentException` | The route is unknown, no route is named while several can dial, a route is served by more than one endpoint, or a field is invalid for the route. The message lists the routes. |
-| `AudioCallException` | The call was refused before anything was sent: `Busy` for the host's `MaxCalls`, a trunk's concurrency or calls-per-second limit, or no free RTP ports; `InvalidState` for an id in use; on SIP, `NotAcceptable` for SRTP that the signaling may not carry keys for. |
+| `CallException` | The call was refused before anything was sent: `Busy` for the host's `MaxCalls`, a trunk's concurrency or calls-per-second limit, or no free RTP ports; `InvalidState` for an id in use; `MediaNotSupported` for a `Media` the route does not carry (video is not yet supported); on SIP, `NotAcceptable` for SRTP that the signaling may not carry keys for. |
 | `InvalidOperationException` | A SIP endpoint is not started, or a carrier has no endpoint or public base URL. |
 
 ## Choosing A Route
@@ -64,7 +65,7 @@ The app's dialer reads `Route`:
 - **A route name.** Compared without regard to case. The one dialer that has it places the call.
 - **A route two endpoints share.** Two SIP endpoints that both have a `sip` route make it ambiguous: `ArgumentException`. Place such calls on the endpoint itself, with `SipEndpoint.PlaceCallAsync`.
 
-## AudioCallDialRequest
+## CallDialRequest
 
 A `sealed record`.
 
@@ -77,6 +78,7 @@ A `sealed record`.
 | `DigitsAfterAnswer` | `string?` | `null` | DTMF digits sent once the far end answers, such as an extension. |
 | `Parameters` | `IReadOnlyDictionary<string, string>` | empty | Values that travel with the call. |
 | `Id` | `string?` | `null` | The call id, or null for one the route assigns. |
+| `Media` | `CallMediaKinds` | `Audio` | The kinds of media the call must carry. A route that does not carry every kind named is refused with `CallFailure.MediaNotSupported`, and `None` throws `ArgumentException`. |
 
 ## How Each Route Reads The Request
 
@@ -85,7 +87,7 @@ A `sealed record`.
 | `To`, `From`, `RingingTimeout`, `DigitsAfterAnswer` | The same members of `SipDialRequest`; digits go as RFC 4733 events, `w` pausing 0.5 s | The same members of `TwilioDialRequest`; digits go as Twilio's `SendDigits` |
 | `Parameters` | INVITE headers: a key that starts with `X-` is the header name as it is, any other key gets the prefix (`customerId` travels as `X-customerId`). An invalid header name, or two keys naming one header, throw `ArgumentException`. | The webhook's query, which the default answer passes to the media stream as custom parameters. |
 | `Id` | The call's id | Must be null: the id is Twilio's `CallSid` |
-| The returned call | A `SipAudioCall` | A `CarrierAudioCall` whose `Id` is the `CallSid` |
+| The returned call | A `SipCall` | A `CarrierCall` whose `Id` is the `CallSid` |
 
 For SIP-only options, such as `AssertIdentity`, `Anonymous`, or headers that are not `X-` headers, call `SipEndpoint.PlaceCallAsync`. For Twilio's progress callbacks, call `TwilioCarrier.DialAsync(TwilioDialRequest)` with `ReportProgress`.
 

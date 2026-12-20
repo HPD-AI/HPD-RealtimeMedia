@@ -4,19 +4,19 @@ This guide reads who a call is from and to, and the route it came on, the same w
 
 ## When To Use This
 
-Every `AudioCall` has three identity members, set when the call is created and fixed for its life:
+Every `Call` has three identity members, set when the call is created and fixed for its life:
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `From` | `AudioCallParty?` | The caller, whatever the direction: the remote party of an incoming call, this side's caller ID on a placed call. |
-| `To` | `AudioCallParty?` | The called party. |
+| `From` | `CallParty?` | The caller, whatever the direction: the remote party of an incoming call, this side's caller ID on a placed call. |
+| `To` | `CallParty?` | The called party. |
 | `Route` | `string` | `webrtc`, `twilio`, `sip:` and a trunk name, `sip` for a SIP call without a trunk, or a LiveKit route's name (`livekit` by default). |
 
-Read them without casting. Cast to `SipAudioCall` or `CarrierAudioCall` only for route-specific detail, in `Info`: Diversion and History-Info on SIP, custom parameters on a carrier.
+Read them without casting. Cast to `SipCall` or `CarrierCall` only for route-specific detail, in `Info`: Diversion and History-Info on SIP, custom parameters on a carrier.
 
 ## The Party
 
-`AudioCallParty` holds what the route knows about one side. Every member is optional:
+`CallParty` holds what the route knows about one side. Every member is optional:
 
 | Member | Holds |
 | --- | --- |
@@ -25,7 +25,7 @@ Read them without casting. Cast to `SipAudioCall` or `CarrierAudioCall` only for
 | `DisplayName` | A display name. |
 | `UserId` | An application identity, such as the authenticated user of a browser call. |
 
-`ToString()` returns the most specific of them: `Number`, then `Uri`, `UserId`, `DisplayName`, else `unknown`. To parse or compare numbers yourself, `PhoneNumber` in `HPD.Audio.Calls` reads international, national, and `tel:` forms, and `Matches` compares two numbers by digits.
+`ToString()` returns the most specific of them: `Number`, then `Uri`, `UserId`, `DisplayName`, else `unknown`. To parse or compare numbers yourself, `PhoneNumber` in `HPD.Calls` reads international, national, and `tel:` forms, and `Matches` compares two numbers by digits.
 
 ## What Each Route Fills In
 
@@ -38,7 +38,7 @@ Read them without casting. Cast to `SipAudioCall` or `CarrierAudioCall` only for
 | `livekit`, a participant in a room | The participant: `UserId` its identity, `DisplayName` its name, and for a SIP participant `Number` from its `sip.phoneNumber` attribute. | This side: `UserId` its identity, `Uri` `livekit:{room}`, and for a SIP participant `Number` from `sip.trunkPhoneNumber`. |
 | `livekit`, placed through LiveKit SIP | This side: `UserId` its identity, `Uri` `livekit:{room}`, `Number` the caller number the request or the route sets (null for the trunk's own number). | `UserId` the SIP participant's identity, `sip-{call id}`, and `Number` the number dialed. |
 
-On LiveKit, a number that is not E.164 leaves `Number` null. On SIP, a national number becomes E.164 with the trunk's `DefaultCountryCode`; a number that cannot be made E.164 leaves `Number` null, and the URI still holds it. When the trunk sets `TrustIdentity` and the INVITE carries `P-Asserted-Identity`, the asserted identity wins over the From. When the caller asked for privacy, `From` has no number or URI, only `DisplayName = "Anonymous"`; `SipAudioCall.Info.IsPrivate` is true. A trusted trunk's asserted number stays in `Info.CallerNumber` for applications that may see it.
+On LiveKit, a number that is not E.164 leaves `Number` null. On SIP, a national number becomes E.164 with the trunk's `DefaultCountryCode`; a number that cannot be made E.164 leaves `Number` null, and the URI still holds it. When the trunk sets `TrustIdentity` and the INVITE carries `P-Asserted-Identity`, the asserted identity wins over the From. When the caller asked for privacy, `From` has no number or URI, only `DisplayName = "Anonymous"`; `SipCall.Info.IsPrivate` is true. A trusted trunk's asserted number stays in `Info.CallerNumber` for applications that may see it.
 
 A SIP call that was transferred to you is a new call with its own identity.
 
@@ -48,13 +48,13 @@ WebRTC signaling carries no identity, so the application supplies it. `IdentifyC
 
 ```csharp
 using System.Security.Claims;
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddAuthentication().AddCookie();
 builder.Services.AddAuthorization();
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     string who = call.Route switch
     {
@@ -65,7 +65,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
     };
     Console.WriteLine($"{call.Direction} call {call.Id} on {call.Route} from {who}");
 
-    if (call is SipAudioCall { Info.IsPrivate: true })
+    if (call is SipCall { Info.IsPrivate: true })
     {
         Console.WriteLine("The caller asked for privacy.");
     }
@@ -75,7 +75,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 .AddWebRtc(options => options with
 {
     // Runs on each offer request, before the call is admitted.
-    IdentifyCaller = context => new AudioCallParty
+    IdentifyCaller = context => new CallParty
     {
         UserId = context.User.FindFirstValue(ClaimTypes.NameIdentifier),
         DisplayName = context.User.Identity?.Name
@@ -88,11 +88,11 @@ var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseWebSockets();
-app.MapAudioCalls().RequireAuthorization(); // the WebRTC routes only; carrier webhooks stay signature-checked
+app.MapCalls().RequireAuthorization(); // the WebRTC routes only; carrier webhooks stay signature-checked
 app.Run();
 ```
 
-Renegotiations keep the call's identity. `RequireAuthorization` on `MapAudioCalls` applies to the WebRTC routes only; carrier webhooks stay anonymous and are checked by signature.
+Renegotiations keep the call's identity. `RequireAuthorization` on `MapCalls` applies to the WebRTC routes only; carrier webhooks stay anonymous and are checked by signature.
 
 ## Privacy And Logging
 
@@ -122,4 +122,4 @@ The caller's number is national and the trunk has no `DefaultCountryCode`, or th
 
 - [Answer SIP Calls](/guides/sip-calls): trunks, `TrustIdentity`, and `DefaultCountryCode`.
 - [Observability](/guides/observability): logs, metrics, and traces.
-- [AudioCall](/reference/audio-call): every member of the call.
+- [Call](/reference/call): every member of the call.

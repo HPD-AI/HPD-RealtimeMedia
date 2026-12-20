@@ -4,22 +4,22 @@ Every public member of `SipEndpoint`, the SIP user agent that answers and places
 
 | Type | Kind | Namespace | Summary |
 | --- | --- | --- | --- |
-| `SipEndpoint` | sealed class | `HPD.Audio.Sip` | Listens for INVITEs, places calls, and runs every call through an `AudioCallHost`. |
-| `SipEndpointOptions` | sealed record | `HPD.Audio.Sip` | Listeners, trunks, call options, and policies. |
-| `SipIncomingCall` | sealed class | `HPD.Audio.Sip` | An incoming call before admission, as the decision hook sees it. |
-| `SipCallDecision`, `SipCallDecisionKind` | sealed record, enum | `HPD.Audio.Sip` | `Answer`, `Ring`, `Reject`, or `Redirect`. |
-| `SipDialRequest` | sealed record | `HPD.Audio.Sip` | An outbound call: target, trunk, caller ID, headers. |
-| `SipTransferRequest` | sealed class | `HPD.Audio.Sip` | A transfer the peer asked for (an incoming REFER). |
-| `SipAuthenticationLimits` | sealed record | `HPD.Audio.Sip` | Per-source limits on digest challenges and failures. |
-| `SipEndpointStatistics` | sealed record | `HPD.Audio.Sip` | Authentication counters. |
-| `SipAudioCallsBuilderExtensions` | static class | `Microsoft.Extensions.DependencyInjection` | `AddSip`. |
+| `SipEndpoint` | sealed class | `HPD.Calls.Sip` | Listens for INVITEs, places calls, and runs every call through a `CallHost`. |
+| `SipEndpointOptions` | sealed record | `HPD.Calls.Sip` | Listeners, trunks, call options, and policies. |
+| `SipIncomingCall` | sealed class | `HPD.Calls.Sip` | An incoming call before admission, as the decision hook sees it. |
+| `SipCallDecision`, `SipCallDecisionKind` | sealed record, enum | `HPD.Calls.Sip` | `Answer`, `Ring`, `Reject`, or `Redirect`. |
+| `SipDialRequest` | sealed record | `HPD.Calls.Sip` | An outbound call: target, trunk, caller ID, headers. |
+| `SipTransferRequest` | sealed class | `HPD.Calls.Sip` | A transfer the peer asked for (an incoming REFER). |
+| `SipAuthenticationLimits` | sealed record | `HPD.Calls.Sip` | Per-source limits on digest challenges and failures. |
+| `SipEndpointStatistics` | sealed record | `HPD.Calls.Sip` | Authentication counters. |
+| `SipCallsBuilderExtensions` | static class | `Microsoft.Extensions.DependencyInjection` | `AddSip`. |
 
-The `HPD.Audio.Sip` types are in the `HPD-Audio.Sip` package, which `HPD-RealtimeMedia` brings. `AddSip` is in `HPD-RealtimeMedia.Hosting`, which `HPD-RealtimeMedia.AspNetCore` brings. The trunk types are on [SIP Trunks](/reference/sip-trunks), the call on [SipAudioCall](/reference/sip-audio-call).
+The `HPD.Calls.Sip` types are in the `HPD-Calls.Sip` package, which `HPD-RealtimeMedia` brings. `AddSip` is in `HPD-RealtimeMedia.Hosting`, which `HPD-RealtimeMedia.AspNetCore` brings. The trunk types are on [SIP Trunks](/reference/sip-trunks), the call on [SipCall](/reference/sip-call).
 
 ## SipEndpoint
 
 ```csharp
-public sealed partial class SipEndpoint : IAsyncDisposable, IAudioCallDialer
+public sealed partial class SipEndpoint : IAsyncDisposable, ICallDialer
 ```
 
 | Member | Kind | Summary |
@@ -27,7 +27,7 @@ public sealed partial class SipEndpoint : IAsyncDisposable, IAudioCallDialer
 | Constructor | | Validates the options and trunks. |
 | `StartAsync` | method | Binds the listeners and starts the trunks' registrations. |
 | `PlaceCallAsync` | method | Places an outbound call. |
-| `DialAsync` | method | Places a call the same way as every other route (`IAudioCallDialer`). |
+| `DialAsync` | method | Places a call the same way as every other route (`ICallDialer`). |
 | `Routes` | property | The routes `DialAsync` places calls on. |
 | `Name` | property | The endpoint's name in logs, metrics, and health checks. |
 | `Stack` | property | The `SipStack` beneath the endpoint. |
@@ -38,7 +38,7 @@ public sealed partial class SipEndpoint : IAsyncDisposable, IAudioCallDialer
 ### Constructor
 
 ```csharp
-public SipEndpoint(AudioCallHost host, SipEndpointOptions options)
+public SipEndpoint(CallHost host, SipEndpointOptions options)
 ```
 
 `host` runs every call of the endpoint, incoming and outbound; several endpoints and other front ends may share it. Throws `ArgumentException` when an option or trunk is invalid, or when two trunks can match the same call with neither more specific (see [Matching](/reference/sip-trunks#matching)).
@@ -86,19 +86,19 @@ A snapshot of the authentication counters. See [SipEndpointStatistics](#sipendpo
 ### PlaceCallAsync
 
 ```csharp
-public ValueTask<SipAudioCall> PlaceCallAsync(SipDialRequest request, CancellationToken cancellationToken = default)
+public ValueTask<SipCall> PlaceCallAsync(SipDialRequest request, CancellationToken cancellationToken = default)
 ```
 
 Places a call: validates the request against its trunk, takes a slot of the trunk's limiter (a calls-per-second slot may wait up to the trunk's `CallsPerSecondWait`), binds the RTP port pair, admits the call to the host so the handler runs it with `Direction` `Outbound`, then sends the INVITE and returns the call. The token cancels only the wait for a calls-per-second slot.
 
-The handler starts when the call connects, unless the host's `HandlerStart` is `Admitted`. Observe the outcome with `WaitForConnectedAsync`, which throws an `AudioCallException` with the mapped reason, or with the state feed; the exact SIP outcome is on `SipAudioCall.Termination`. [Place SIP Calls](/guides/sip-outbound-calls#outcomes) lists the mapping.
+The handler starts when the call connects, unless the host's `HandlerStart` is `Admitted`. Observe the outcome with `WaitForConnectedAsync`, which throws a `CallException` with the mapped reason, or with the state feed; the exact SIP outcome is on `SipCall.Termination`. [Place SIP Calls](/guides/sip-outbound-calls#outcomes) lists the mapping.
 
 | Exception | When |
 | --- | --- |
 | `ArgumentException` | No target, a reserved header, malformed `DigitsAfterAnswer`, a caller ID the trunk does not list, an unknown trunk, or a number target with no trunk to route it. |
-| `AudioCallException` with `Busy` | The trunk is at its concurrency limit, its next calls-per-second slot is further away than its wait, no RTP port pair is free, or the host is full. |
-| `AudioCallException` with `InvalidState` | The call id is in use. |
-| `AudioCallException` with `NotAcceptable` | The call requires SRTP over signaling that may not carry keys. |
+| `CallException` with `Busy` | The trunk is at its concurrency limit, its next calls-per-second slot is further away than its wait, no RTP port pair is free, or the host is full. |
+| `CallException` with `InvalidState` | The call id is in use. |
+| `CallException` with `NotAcceptable` | The call requires SRTP over signaling that may not carry keys. |
 | `InvalidOperationException` | The endpoint is not started. |
 | `ObjectDisposedException` | The endpoint is disposed. |
 
@@ -110,31 +110,31 @@ The trunk is `request.Trunk`, else the endpoint's only trunk that can place call
 public IReadOnlyList<string> Routes { get; }
 ```
 
-The routes `DialAsync` places calls on, in trunk order: `sip:` and the name of each trunk that can place calls (one with an `Outbound` or a `Registration` part), then `sip` for SIP URIs dialed without a trunk. `sip` is left out when the endpoint has exactly one trunk that can place calls, since `PlaceCallAsync` then sends every call through it. `SipAudioCall.RouteName(trunkName)` builds a route name.
+The routes `DialAsync` places calls on, in trunk order: `sip:` and the name of each trunk that can place calls (one with an `Outbound` or a `Registration` part), then `sip` for SIP URIs dialed without a trunk. `sip` is left out when the endpoint has exactly one trunk that can place calls, since `PlaceCallAsync` then sends every call through it. `SipCall.RouteName(trunkName)` builds a route name.
 
 ### DialAsync
 
 ```csharp
-public ValueTask<AudioCall> DialAsync(AudioCallDialRequest request, CancellationToken cancellationToken = default)
+public ValueTask<Call> DialAsync(CallDialRequest request, CancellationToken cancellationToken = default)
 ```
 
-The [`IAudioCallDialer`](/reference/audio-call-dialer) of the endpoint. It places the call with `PlaceCallAsync` and returns the same `SipAudioCall`, admitted and connecting. `Route` picks the trunk: `sip:` and a trunk name places the call through that trunk, `sip` dials a SIP URI directly, and null picks the only route there is. `To`, `From`, `RingingTimeout`, `DigitsAfterAnswer`, and `Id` map to the same members of `SipDialRequest`.
+The [`ICallDialer`](/reference/call-dialer) of the endpoint. It places the call with `PlaceCallAsync` and returns the same `SipCall`, admitted and connecting. `Route` picks the trunk: `sip:` and a trunk name places the call through that trunk, `sip` dials a SIP URI directly, and null picks the only route there is. `To`, `From`, `RingingTimeout`, `DigitsAfterAnswer`, and `Id` map to the same members of `SipDialRequest`.
 
 `Parameters` become INVITE headers. A key that starts with `X-` (in any case) is the header name as it is; any other key gets the `X-` prefix, so `customerId` travels as `X-customerId`. The same parameters therefore work on carrier and SIP routes and never set a header the stack owns. Use `PlaceCallAsync` for other headers and for `AssertIdentity` and `Anonymous`.
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddSip(builder.Configuration.GetSection("Sip"));
 using IHost app = builder.Build();
 await app.StartAsync();
 
 SipEndpoint sip = app.Services.GetRequiredKeyedService<SipEndpoint>("sip");
 Console.WriteLine($"{sip.Name}: {string.Join(", ", sip.Routes)}");
-AudioCall call = await sip.DialAsync(new AudioCallDialRequest
+Call call = await sip.DialAsync(new CallDialRequest
 {
     To = "+15557654321",
     Route = "sip:telnyx",
@@ -144,12 +144,12 @@ await call.WaitForConnectedAsync();
 await app.StopAsync();
 ```
 
-An application with several routes resolves `IAudioCallDialer` instead, which picks the endpoint or carrier that serves `Route`.
+An application with several routes resolves `ICallDialer` instead, which picks the endpoint or carrier that serves `Route`.
 
 | Exception | When |
 | --- | --- |
 | `ArgumentException` | The route is not one of `Routes`, no route is named while several can dial, a parameter is not a valid header name, two parameters name the same header, or the request is invalid for `PlaceCallAsync`. |
-| `AudioCallException` | The call is refused before anything is sent, as with `PlaceCallAsync`. |
+| `CallException` | The call is refused before anything is sent, as with `PlaceCallAsync`. |
 | `InvalidOperationException` | The endpoint is not started. |
 | `ObjectDisposedException` | The endpoint is disposed. |
 
@@ -159,7 +159,7 @@ An application with several routes resolves `IAudioCallDialer` instead, which pi
 public ValueTask DisposeAsync()
 ```
 
-Stops the endpoint: new INVITEs get 503 with `Retry-After: 5`, the endpoint's own calls end with `AudioCallEnd.HostStopped` (BYE with `Reason: Q.850;cause=16` once connected, CANCEL while an outbound call rings, 503 for an unanswered incoming call), the trunks unregister, and the stack is disposed. Calls of other front ends on the same host are untouched. It waits up to 15 s for the calls' teardown.
+Stops the endpoint: new INVITEs get 503 with `Retry-After: 5`, the endpoint's own calls end with `CallEnd.HostStopped` (BYE with `Reason: Q.850;cause=16` once connected, CANCEL while an outbound call rings, 503 for an unanswered incoming call), the trunks unregister, and the stack is disposed. Calls of other front ends on the same host are untouched. It waits up to 15 s for the calls' teardown.
 
 ### Incoming Calls
 
@@ -196,7 +196,7 @@ Validated by the `SipEndpoint` constructor, which throws `ArgumentException` nam
 | `Name` | `string` | `sip` | The endpoint's name in logs, metrics (`endpoint` tag), and health checks. Non-empty, no leading or trailing spaces, no control characters. Comes from configuration; never call data. |
 | `PublicAddress` | `string?` | null | The endpoint's one public address, an IP address or host name. See [PublicAddress](#publicaddress). |
 | `Trunks` | `IReadOnlyList<SipTrunk>` | empty | The trunks; names unique, no ambiguous matches. |
-| `Calls` | `SipAudioCallOptions` | `new()` | Options of calls without a trunk, and of trunks without `Media`. |
+| `Calls` | `SipCallOptions` | `new()` | Options of calls without a trunk, and of trunks without `Media`. |
 | `IncomingCall` | `Func<SipIncomingCall, CancellationToken, ValueTask<SipCallDecision>>?` | null | The decision hook; null answers every call. Its token fires at the deadline, when the caller cancels, or when the endpoint stops. |
 | `TransferRequested` | `Func<SipTransferRequest, CancellationToken, ValueTask<bool>>?` | null | Accepts (true) or refuses (false, 603) a peer's REFER; null refuses every REFER. |
 | `AcceptCallsWithoutTrunk` | `bool` | false | Calls matching no trunk continue with `Calls` and no trunk. |
@@ -219,9 +219,9 @@ For an endpoint behind a one-to-one NAT or a cloud load balancer, `PublicAddress
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `Info` | `SipCallInfo` | Who the call is from and to, the trunk, and the INVITE. See [SipCallInfo](/reference/sip-audio-call#sipcallinfo). |
+| `Info` | `SipCallInfo` | Who the call is from and to, the trunk, and the INVITE. See [SipCallInfo](/reference/sip-call#sipcallinfo). |
 | `Trunk` | `SipTrunk?` | The matched trunk; null for a call accepted without one. |
-| `CallerNumber` | `PhoneNumber?` | The caller's number; null when anonymous or not a number. `PhoneNumber` is in `HPD.Audio.Calls`. |
+| `CallerNumber` | `PhoneNumber?` | The caller's number; null when anonymous or not a number. `PhoneNumber` is in `HPD.Calls`. |
 | `CalledNumber` | `PhoneNumber?` | The called number; null when not a number. |
 | `Request` | `SipRequest` | The INVITE. |
 | `Source` | `SipTransportInfo` | The transport, the peer's address as seen on the socket, and the connection. |
@@ -253,21 +253,21 @@ public sealed record SipCallDecision
 A handler that rings calls and answers them itself starts on admission:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // HandlerStart.Admitted: the handler sees the call while it rings.
-    if (call is SipAudioCall { Direction: AudioCallDirection.Inbound, State: AudioCallState.Connecting } ringing)
+    if (call is SipCall { Direction: CallDirection.Inbound, State: CallState.Connecting } ringing)
     {
         await Task.Delay(TimeSpan.FromSeconds(2), ct);
         await ringing.AnswerAsync(ct);
     }
 
     await call.WaitForEndAsync(ct);
-}, options => options with { HandlerStart = AudioCallHandlerStart.Admitted })
+}, options => options with { HandlerStart = CallHandlerStart.Admitted })
 .AddSip(builder.Configuration.GetSection("Sip"), options => options with
 {
     IncomingCall = (incoming, ct) => ValueTask.FromResult(SipCallDecision.Ring)
@@ -298,7 +298,7 @@ public sealed record SipDialRequest
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `Call` | `SipAudioCall` | The call the REFER arrived on. |
+| `Call` | `SipCall` | The call the REFER arrived on. |
 | `Target` | `SipUri` | Where the new call goes: the `Refer-To` address without its URI headers. |
 | `Replaces` | `SipReplaces?` | The dialog the new call replaces at the target (an attended transfer), or null. |
 | `ReferredBy` | `SipNameAddress?` | `Referred-By`, or null. |
@@ -328,23 +328,23 @@ A limited source is not challenged and its credentials are not checked: its INVI
 ## AddSip
 
 ```csharp
-public static IAudioCallsBuilder AddSip(this IAudioCallsBuilder builder, IConfigurationSection section, Func<SipEndpointOptions, SipEndpointOptions>? configure = null)
-public static IAudioCallsBuilder AddSip(this IAudioCallsBuilder builder, Func<IServiceProvider, SipEndpointOptions> options)
+public static ICallsBuilder AddSip(this ICallsBuilder builder, IConfigurationSection section, Func<SipEndpointOptions, SipEndpointOptions>? configure = null)
+public static ICallsBuilder AddSip(this ICallsBuilder builder, Func<IServiceProvider, SipEndpointOptions> options)
 ```
 
-Adds a `SipEndpoint` to the application's audio calls (`AddAudioCalls`, in `HPD-RealtimeMedia.Hosting`). The endpoint runs its calls through the application's one handler, starts with the application after the routes added before it, and stops in reverse order: new INVITEs get 503 and its calls end with `HostStopped`. Invalid options fail the application's start, before anything listens.
+Adds a `SipEndpoint` to the application's audio calls (`AddCalls`, in `HPD-RealtimeMedia.Hosting`). The endpoint runs its calls through the application's one handler, starts with the application after the routes added before it, and stops in reverse order: new INVITEs get 503 and its calls end with `HostStopped`. Invalid options fail the application's start, before anything listens.
 
 The first overload builds the options from a configuration section (`SipSettings`), with the `Twilio` and `Telnyx` trunk presets; errors name the configuration key, such as `Sip:Trunks:0:AllowedSources:1`. `configure` receives the options built from the section and returns the options to use, for what configuration does not hold: hooks such as `IncomingCall`, a `TimeProvider`, certificates (`options => options with { ... }`). The second overload creates the options in code; it runs once, before the routes start. Either way, a `LoggerFactory` or `MeterFactory` left null is filled from the application's services. See [Configuration Schema](/reference/configuration-schema) for every key and [Hosting Extensions](/reference/hosting-extensions) for the builder.
 
 ```csharp
 using System.Net;
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 using HPD.Media.Sip;
 using HPD.RealtimeMedia;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // Runs once the call connects.
     Console.WriteLine($"{call.Direction} call {call.Id} from {call.From} on {call.Route}");
@@ -368,11 +368,11 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 builder.Build().Run();
 ```
 
-Call `AddSip` once per endpoint, each with a distinct `Name`; two endpoints with one name fail the start. `GetServices<SipEndpoint>()` returns every endpoint, and `GetRequiredKeyedService<SipEndpoint>(name)` one by name. Each endpoint's routes join the application's `IAudioCallDialer`. With `AddHealthChecks().AddAudioCalls()`, each endpoint gets a `sip-{name}` check: Unhealthy before it starts and after it stops, Degraded while a registration trunk is not registered or a trunk with `OptionsPing` stops answering. [Generic Host](/guides/generic-host) shows a complete service.
+Call `AddSip` once per endpoint, each with a distinct `Name`; two endpoints with one name fail the start. `GetServices<SipEndpoint>()` returns every endpoint, and `GetRequiredKeyedService<SipEndpoint>(name)` one by name. Each endpoint's routes join the application's `ICallDialer`. With `AddHealthChecks().AddCalls()`, each endpoint gets a `sip-{name}` check: Unhealthy before it starts and after it stops, Degraded while a registration trunk is not registered or a trunk with `OptionsPing` stops answering. [Generic Host](/guides/generic-host) shows a complete service.
 
 ## Logs And Metrics
 
-With `LoggerFactory` set (`AddSip` sets it from the application's services), the endpoint logs under `HPD.Audio.Sip.SipEndpoint` and its calls under `HPD.Audio.Sip.SipAudioCall`, with event ids 3000-3299; the SIP stack beneath logs under `HPD.Media.Sip.*` with event ids 2000-2999 (see [SipStack](/reference/sip-stack#logs)). Events at Information and above name the endpoint, a trunk, a route, a call id, a SIP Call-ID, a status code, or an address; phone numbers and URIs appear there only with `LogCallerIdentity`. Passwords, digest responses, and keys are never written.
+With `LoggerFactory` set (`AddSip` sets it from the application's services), the endpoint logs under `HPD.Calls.Sip.SipEndpoint` and its calls under `HPD.Calls.Sip.SipCall`, with event ids 3000-3299; the SIP stack beneath logs under `HPD.Media.Sip.*` with event ids 2000-2999 (see [SipStack](/reference/sip-stack#logs)). Events at Information and above name the endpoint, a trunk, a route, a call id, a SIP Call-ID, a status code, or an address; phone numbers and URIs appear there only with `LogCallerIdentity`. Passwords, digest responses, and keys are never written.
 
 | Ids | Area |
 | --- | --- |
@@ -402,7 +402,7 @@ A trunk is on the public internet when its outbound or registrar host is a publi
 ## RealtimeMediaDefaults.Sip
 
 ```csharp
-public static SipAudioCallOptions Sip { get; }
+public static SipCallOptions Sip { get; }
 ```
 
 In `HPD.RealtimeMedia`: call options with the codecs trunks and PBXs carry, PCMU then PCMA. Opus is not in it; a trunk that carries Opus sets it in its own `Media`. A new instance is returned on each read, and reading it loads no native library.
@@ -410,7 +410,7 @@ In `HPD.RealtimeMedia`: call options with the codecs trunks and PBXs carry, PCMU
 ## Related
 
 - [Answer SIP Calls](/guides/sip-calls): the endpoint in practice.
-- [SipAudioCall](/reference/sip-audio-call): the calls the endpoint creates.
+- [SipCall](/reference/sip-call): the calls the endpoint creates.
 - [SIP Trunks](/reference/sip-trunks): trunks, matching, numbers, and limits.
 - [SipStack](/reference/sip-stack): the stack beneath the endpoint.
 - [Generic Host](/guides/generic-host): `AddSip` in a complete service.

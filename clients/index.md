@@ -6,8 +6,8 @@ you choose a client. It is for app developers picking a client and for client au
 ## When To Use This
 
 Read this page before you write the code that places calls. The server side is the same for
-every client: a WebRTC route added with `AddWebRtc` and mapped with `MapAudioCalls`, whose
-`WebRtcAudioCallEndpoint` admits calls into an `AudioCallHost` that runs your handler. Only the
+every client: a WebRTC route added with `AddWebRtc` and mapped with `MapCalls`, whose
+`WebRtcCallEndpoint` admits calls into a `CallHost` that runs your handler. Only the
 browser side changes.
 
 ## How The Pieces Fit
@@ -18,13 +18,13 @@ through them:
 ```text:no-line-numbers
  Browser                              Your ASP.NET Core server
 +----------------------+  POST /offer  +----------------------------+
-| client               | ------------> | MapAudioCalls              |
-|  RealtimeAudioCall,  | <-- answer -- |   |                        |
+| client               | ------------> | MapCalls              |
+|  RealtimeCall,  | <-- answer -- |   |                        |
 |  pipecat SmallWebRTC,| PATCH /offer  |   v                        |
-|  or your own page    | ------------> | WebRtcAudioCallEndpoint    |
-+----------------------+ <--- 204 ---  |   |  one WebRtcAudioCall   |
+|  or your own page    | ------------> | WebRtcCallEndpoint    |
++----------------------+ <--- 204 ---  |   |  one WebRtcCall   |
            ^             DELETE /offer |   v  per new call          |
-           |                           | AudioCallHost              |
+           |                           | CallHost              |
            |                           |   |                        |
            |                           |   v                        |
            |                           | your handler               |
@@ -34,13 +34,13 @@ through them:
 ```
 
 1. The client creates an `RTCPeerConnection`, makes an offer, and posts it to `POST /offer`.
-2. The route `MapAudioCalls` mapped reads the JSON and hands it to `WebRtcAudioCallEndpoint`.
-3. The endpoint answers with a new `WebRtcAudioCall`, admits it into the `AudioCallHost`, and
+2. The route `MapCalls` mapped reads the JSON and hands it to `WebRtcCallEndpoint`.
+3. The endpoint answers with a new `WebRtcCall`, admits it into the `CallHost`, and
    returns the answer SDP and a `pc_id`. The host runs your handler once for the call.
 4. The client sends later candidates with `PATCH /offer` and later offers, such as an ICE
    restart, with `POST /offer`. Both carry the `pc_id`.
 5. To hang up, the client sends `DELETE /offer` with the `pc_id`. The endpoint ends the call with
-   `AudioCallEnd.RemoteHungUp` and answers 204.
+   `CallEnd.RemoteHungUp` and answers 204.
 6. Audio flows directly between the browser and your server's process, or through a TURN relay
    when one is configured. There is no media server in between.
 
@@ -101,7 +101,7 @@ Whatever you choose, a working client:
 
 - **A client that does not hang up.** A client that closes without `DELETE /offer`, such as a
   pipecat client or a tab that was killed, leaves the server's call running until ICE consent
-  expires. It then ends as `Failed` with `ice_failed`, and its `End` is `AudioCallEnd.Failed`.
+  expires. It then ends as `Failed` with `ice_failed`, and its `End` is `CallEnd.Failed`.
 - **One path for every operation.** `POST`, `PATCH`, and `DELETE` always share one path. If you
   map the route at `/calls/offer`, point the client there for all three.
 - **The network decides whether audio flows.** Signaling can succeed while ICE finds no path. See

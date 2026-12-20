@@ -19,6 +19,7 @@ const plan = [
   ]],
   ['Concepts', [
     ['How A Call Works', 'concepts/how-a-call-works'],
+    ['Call Model', 'concepts/call-model'],
     ['Signaling', 'concepts/signaling'],
     ['Connecting', 'concepts/connecting'],
     ['Securing', 'concepts/securing'],
@@ -36,7 +37,8 @@ const plan = [
     ['Failures And Errors', 'guides/failures-and-errors'],
     ['Multiple Endpoints', 'guides/multiple-endpoints'],
     ['DTMF', 'guides/dtmf'],
-    ['DTMF Tones And RTP Events', 'guides/dtmf-tones-and-rtp']
+    ['DTMF Tones And RTP Events', 'guides/dtmf-tones-and-rtp'],
+    ['Migrating To 3.0', 'guides/migrating-to-3']
   ]],
   ['Phone Calls', [
     ['Choose A Route', 'guides/choose-a-route'],
@@ -89,7 +91,7 @@ const plan = [
     ['Generate A Client', 'clients/generate-a-client']
   ]],
   ['Building Blocks', [
-    ['RTP Audio Session', 'guides/rtp-audio-session'],
+    ['Audio Pipeline', 'guides/audio-pipeline'],
     ['ICE Agent', 'guides/ice-agent'],
     ['Data Channels', 'guides/data-channels'],
     ['SDP Negotiation', 'guides/sdp-negotiation'],
@@ -99,19 +101,20 @@ const plan = [
   ['Development', [['Development', 'development/index']]],
   ['Reference', [
     ['Packages', 'reference/index'],
-    ['AudioCall', 'reference/audio-call'],
-    ['AudioCallHost', 'reference/audio-call-host'],
-    ['IAudioCallDialer', 'reference/audio-call-dialer'],
+    ['Call', 'reference/call'],
+    ['CallHost', 'reference/call-host'],
+    ['ICallDialer', 'reference/call-dialer'],
     ['Hosting Extensions', 'reference/hosting-extensions'],
     ['Configuration Schema', 'reference/configuration-schema'],
     ['Metrics And Events', 'reference/metrics-and-events'],
-    ['WebRtcAudioCall', 'reference/webrtc-audio-call'],
-    ['WebRtcAudioCallEndpoint', 'reference/webrtc-audio-call-endpoint'],
+    ['WebRtcCall', 'reference/webrtc-call'],
+    ['WebRtcCallEndpoint', 'reference/webrtc-call-endpoint'],
     ['WebRtcPeerConnection', 'reference/peer-connection'],
-    ['CarrierAudioCall', 'reference/carrier-audio-call'],
+    ['RtpTransport', 'reference/rtp-transport'],
+    ['CarrierCall', 'reference/carrier-call'],
     ['CarrierCallEndpoint', 'reference/carrier-call-endpoint'],
     ['TwilioCarrier', 'reference/twilio-carrier'],
-    ['SipAudioCall', 'reference/sip-audio-call'],
+    ['SipCall', 'reference/sip-call'],
     ['SipEndpoint', 'reference/sip-endpoint'],
     ['SIP Trunks', 'reference/sip-trunks'],
     ['LiveKit Rooms And Calls', 'reference/livekit'],
@@ -133,6 +136,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Realtime Media 3.0', 'changelog/2026-12-20-realtime-media-3'],
     ['LiveKit Rooms', 'changelog/2026-12-04-livekit-rooms'],
     ['ICE-TCP And TURN Over TCP/TLS', 'changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls'],
     ['Bundled Peer Connection', 'changelog/2026-12-04-bundled-peer-connection'],

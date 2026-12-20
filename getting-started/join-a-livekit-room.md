@@ -5,13 +5,13 @@ Build a .NET service with no web server that joins a LiveKit room as an agent an
 ## Prerequisites
 
 - The .NET 10 SDK or later.
-- Docker, to run a LiveKit server on your machine. Any LiveKit server works; these steps use `livekit/livekit-server:v1.13.11`, the version the library is tested against.
+- Docker, to run a LiveKit server on your machine. Any LiveKit server works; these steps use `livekit/livekit-server:v1.14.1`, the version the library pins.
 - Chrome, for the person who joins the room from a web page.
 
 You do not need a LiveKit SDK, a LiveKit Cloud account, or a native WebRTC library: the service joins the room over HPD-RealtimeMedia's own WebRTC stack. It only connects out to the server, so it needs no public address and no open inbound port.
 
 ::: info
-These steps run against LiveKit server 1.13.11 in Docker on macOS, with Chrome and `livekit-client` 2.25.0 on the page: the echo comes back at about 40 dB. See [Compatibility](/reference/compatibility).
+These steps ran against LiveKit server 1.13.11 in Docker on macOS, with Chrome and `livekit-client` 2.25.0 on the page: the echo came back at about 40 dB. See [LiveKit Verification](/reference/compatibility#livekit-verification).
 :::
 
 ## Run A LiveKit Server
@@ -42,7 +42,7 @@ docker run --rm --name livekit \
   -p 127.0.0.1:3478:3478/udp \
   -p 127.0.0.1:50010-50019:50010-50019/udp \
   -e LIVEKIT_CONFIG="$(cat livekit.yaml)" \
-  livekit/livekit-server:v1.13.11 --dev --bind 0.0.0.0
+  livekit/livekit-server:v1.14.1 --dev --bind 0.0.0.0
 ```
 
 ## Create The Project
@@ -59,12 +59,12 @@ dotnet add package HPD-RealtimeMedia.Hosting
 Replace `Program.cs` with this:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 using HPD.Media.LiveKit;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls<Agent>()
+builder.Services.AddCalls<Agent>()
     .AddLiveKit(builder.Configuration.GetSection("LiveKit"));
 IHost app = builder.Build();
 
@@ -74,14 +74,14 @@ Console.WriteLine(server.CreateToken(new LiveKitTokenRequest { Identity = "user-
 
 app.Run();
 
-sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
+sealed class Agent(ILogger<Agent> log) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
         log.LogInformation("Call {Id} from {User} via {Route}", call.Id, call.From?.UserId, call.Route);
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -162,7 +162,7 @@ Open `http://localhost:8000/join.html` in Chrome, paste the token, click **Join*
 
 **Each call publishes its own track.** The call sends its outbound audio as Opus on a track only its participant may subscribe to, so a second person in the room gets a call of their own and does not hear the first. The call is connected once that track is published; the handler starts then.
 
-**`ReadAudioAsync`** yields the participant's microphone track as 16-bit PCM frames at 48000 Hz, mono. It yields nothing until the participant publishes a microphone, and nothing while they are muted.
+**`Audio.ReadAsync`** yields the participant's microphone track as 16-bit PCM frames at 48000 Hz, mono. It yields nothing until the participant publishes a microphone, and nothing while they are muted.
 
 **`LiveKitServerClient`** is the server API, registered by `AddLiveKit` when the API key and secret are set. `CreateToken` mints the token a person joins with; in a real app your web backend does this. See [LiveKit Server API](/guides/livekit-server-api).
 

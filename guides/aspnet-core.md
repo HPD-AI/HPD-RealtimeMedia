@@ -1,6 +1,6 @@
 # ASP.NET Core
 
-This guide runs browser and phone calls in an ASP.NET Core app: one handler, the routes `MapAudioCalls` maps, the caller's identity, and how calls start and stop with the app.
+This guide runs browser and phone calls in an ASP.NET Core app: one handler, the routes `MapCalls` maps, the caller's identity, and how calls start and stop with the app.
 
 ## When To Use This
 
@@ -12,32 +12,32 @@ dotnet add package HPD-RealtimeMedia.AspNetCore
 
 ## Add The Calls
 
-`AddAudioCalls` registers the handler and returns a builder; every route added to it runs its calls through that handler. `MapAudioCalls` maps the HTTP routes of every browser and carrier route:
+`AddCalls` registers the handler and returns a builder; every route added to it runs its calls through that handler. `MapCalls` maps the HTTP routes of every browser and carrier route:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls<EchoHandler>(options => options with { MaxCalls = 20 })
+builder.Services.AddCalls<EchoHandler>(options => options with { MaxCalls = 20 })
     .AddWebRtc()
     .AddTwilio(builder.Configuration.GetSection("Twilio"));
-builder.Services.AddHealthChecks().AddAudioCalls();
+builder.Services.AddHealthChecks().AddCalls();
 
 var app = builder.Build();
 app.UseWebSockets();             // a carrier's media stream is a WebSocket
-app.MapAudioCalls();             // POST, PATCH, and DELETE /offer; the Twilio routes under /phone
+app.MapCalls();             // POST, PATCH, and DELETE /offer; the Twilio routes under /phone
 app.MapHealthChecks("/healthz");
 app.Run();
 
-sealed class EchoHandler(ILogger<EchoHandler> log) : IAudioCallHandler
+sealed class EchoHandler(ILogger<EchoHandler> log) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
         log.LogInformation("Call {CallId} connected on {Route}", call.Id, call.Route);
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -45,9 +45,9 @@ sealed class EchoHandler(ILogger<EchoHandler> log) : IAudioCallHandler
 
 The handler starts once the call connects, so it reads and writes audio at once. A call that fails before it connects never reaches it; see [How A Call Works](/concepts/how-a-call-works#when-the-handler-starts). [Configuration](/guides/configuration) lists the `Twilio` keys, and [Observability](/guides/observability) covers the logs, metrics, and health checks.
 
-## What MapAudioCalls Maps
+## What MapCalls Maps
 
-`MapAudioCalls(webRtcPattern = "/offer", carrierPattern = "/phone")` maps:
+`MapCalls(webRtcPattern = "/offer", carrierPattern = "/phone")` maps:
 
 | Route | Served for | What it does |
 | --- | --- | --- |
@@ -60,19 +60,19 @@ SIP routes listen on their own sockets and need no mapping.
 
 A refused offer is an `application/problem+json` body with a `reason`, as [Failure Reasons](/reference/failure-reasons#the-problem-body) describes. A carrier request with a bad signature or token gets 403 with an empty body; see [Carrier Security](/guides/carrier-security).
 
-`MapAudioCalls` returns the conventions of the WebRTC routes, so `RequireAuthorization()`, `RequireRateLimiting(...)`, and `RequireCors(...)` apply to them; [ASP.NET Core Routes](/guides/aspnet-core-routes) shows each. The carrier routes are a separate group that allows anonymous callers, because carriers authenticate by signing their requests. They carry the tag `CarrierCalls` (`AudioCallRoutes.CarrierTag`) and stay out of the OpenAPI document.
+`MapCalls` returns the conventions of the WebRTC routes, so `RequireAuthorization()`, `RequireRateLimiting(...)`, and `RequireCors(...)` apply to them; [ASP.NET Core Routes](/guides/aspnet-core-routes) shows each. The carrier routes are a separate group that allows anonymous callers, because carriers authenticate by signing their requests. They carry the tag `CarrierCalls` (`CallRoutes.CarrierTag`) and stay out of the OpenAPI document.
 
 ## The Handler And Its Services
 
-`AddAudioCalls` takes the handler in one of three forms:
+`AddCalls` takes the handler in one of three forms:
 
 | Form | The handler |
 | --- | --- |
-| `AddAudioCalls<THandler>()` | A class implementing `IAudioCallHandler`, registered as scoped and resolved from a dependency injection scope created for each call. The scope is disposed once the call has closed. |
-| `AddAudioCalls(AudioCallHandler handler)` | One delegate for every call. |
-| `AddAudioCalls(Func<IServiceProvider, AudioCallHandler> handler)` | A delegate created for each call from that call's scoped services. |
+| `AddCalls<THandler>()` | A class implementing `ICallHandler`, registered as scoped and resolved from a dependency injection scope created for each call. The scope is disposed once the call has closed. |
+| `AddCalls(CallHandler handler)` | One delegate for every call. |
+| `AddCalls(Func<IServiceProvider, CallHandler> handler)` | A delegate created for each call from that call's scoped services. |
 
-Each form takes an optional `configure` callback that receives the default `AudioCallHostOptions` and returns the options to use, such as `options => options with { MaxCalls = 20 }`. The logger factory, meter factory, and `TimeProvider` come from the app's services unless you set them. A handler that throws is logged at Error by the host unless you set `HandlerFailed`. Call `AddAudioCalls` once; a second call throws `InvalidOperationException`.
+Each form takes an optional `configure` callback that receives the default `CallHostOptions` and returns the options to use, such as `options => options with { MaxCalls = 20 }`. The logger factory, meter factory, and `TimeProvider` come from the app's services unless you set them. A handler that throws is logged at Error by the host unless you set `HandlerFailed`. Call `AddCalls` once; a second call throws `InvalidOperationException`.
 
 [Hosting Extensions](/reference/hosting-extensions) lists every overload.
 
@@ -81,21 +81,21 @@ Each form takes an optional `configure` callback that receives the default `Audi
 A browser call has no phone number. `IdentifyCaller` runs on each offer request before the call is admitted, and its result becomes the call's `From`:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     Console.WriteLine($"Browser call from {call.From?.UserId ?? "an anonymous user"}");
     await call.WaitForEndAsync(ct);
 })
 .AddWebRtc(options => options with
 {
-    IdentifyCaller = context => new AudioCallParty { UserId = context.User.Identity?.Name }
+    IdentifyCaller = context => new CallParty { UserId = context.User.Identity?.Name }
 });
 
 var app = builder.Build();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 ```
 
@@ -108,27 +108,27 @@ One hosted service runs every route. When the app starts, it creates every route
 The start fails with a message that names the fix when:
 
 - a route's configuration is invalid; the message starts with the configuration key, such as `Twilio:AccountSid`;
-- `AddWebRtc`, `AddTwilio`, or `AddCarriers` was called but `MapAudioCalls` was not;
+- `AddWebRtc`, `AddTwilio`, or `AddCarriers` was called but `MapCalls` was not;
 - two routes share a name, such as two `AddSip` endpoints without distinct names.
 
-The services resolve from dependency injection: `AudioCallHost`, `IAudioCallDialer`, every `WebRtcAudioCallEndpoint`, the `CarrierCallEndpoint`, the `TwilioCarrier`, and every `SipEndpoint`. To place calls, see [Place A Phone Call](/getting-started/place-a-phone-call).
+The services resolve from dependency injection: `CallHost`, `ICallDialer`, every `WebRtcCallEndpoint`, the `CarrierCallEndpoint`, the `TwilioCarrier`, and every `SipEndpoint`. To place calls, see [Place A Phone Call](/getting-started/place-a-phone-call).
 
 ## Options
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `webRtcPattern` on `MapAudioCalls` | `string` | `"/offer"` | The path of each WebRTC route that sets no `Pattern`. Set the client's `endpoint` to match. |
-| `carrierPattern` on `MapAudioCalls` | `string` | `"/phone"` | The path carrier routes are mapped under. |
+| `webRtcPattern` on `MapCalls` | `string` | `"/offer"` | The path of each WebRTC route that sets no `Pattern`. Set the client's `endpoint` to match. |
+| `carrierPattern` on `MapCalls` | `string` | `"/phone"` | The path carrier routes are mapped under. |
 | `WebRtcRouteOptions.Pattern` | `string?` | `null` | A WebRTC route's own path; each route added more than once needs one. |
 | `WebRtcRouteOptions.OpenApi` | `bool` | `false` | Publishes the signaling operations in an OpenAPI document. |
-| `WebRtcRouteOptions.IdentifyCaller` | `Func<HttpContext, AudioCallParty?>?` | `null` | The caller of each offer. |
-| `WebRtcRouteOptions.Calls` | `WebRtcAudioCallOptions` | `RealtimeMediaDefaults.WebRtc` | The options of each call. |
+| `WebRtcRouteOptions.IdentifyCaller` | `Func<HttpContext, CallParty?>?` | `null` | The caller of each offer. |
+| `WebRtcRouteOptions.Calls` | `WebRtcCallOptions` | `RealtimeMediaDefaults.WebRtc` | The options of each call. |
 
 ## Pitfalls
 
 - **No WebSocket middleware.** Without `app.UseWebSockets()`, every phone call's webhook succeeds and its media socket gets a 400 problem naming `UseWebSockets`. The first refusal is logged at Error (event 6100).
-- **Routes not mapped.** Calling `AddWebRtc` or `AddTwilio` without `app.MapAudioCalls()` fails the app's start.
-- **Two calls to `MapAudioCalls`, or two WebRTC routes on one pattern.** `MapAudioCalls` throws `InvalidOperationException`.
+- **Routes not mapped.** Calling `AddWebRtc` or `AddTwilio` without `app.MapCalls()` fails the app's start.
+- **Two calls to `MapCalls`, or two WebRTC routes on one pattern.** `MapCalls` throws `InvalidOperationException`.
 - **A rewritten path.** A reverse proxy must leave `POST`, `PATCH`, and `DELETE` on the same path; the client sends all three to one `endpoint`.
 
 ## Next

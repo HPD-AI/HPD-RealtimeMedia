@@ -7,7 +7,7 @@ What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipm
 | Browsers | Chrome | Firefox, Safari, Edge, mobile browsers |
 | Carriers | Twilio's webhook, signature, TwiML, Media Streams, and REST formats, against a fake Twilio in the test suite | A call through Twilio's network; any other carrier |
 | SIP equipment | Asterisk 22.11.0, FreeSWITCH 1.11.3, and Kamailio 6.1.6 in Docker, driven by `HPD-Media.Sip` and by `SipEndpoint` with trunk configuration, over UDP, TCP, and TLS | Any SIP trunk from a carrier, SIP phone, SBC, or other PBX or proxy |
-| LiveKit | LiveKit server 1.13.11 (`livekit/livekit-server:v1.13.11 --dev`) in Docker: rooms, calls, data channels, ICE-TCP, recovery, the server API, and Chrome in a room; LiveKit SIP v1.26.0 with Asterisk 22 as the phone network | LiveKit Cloud, other server versions, LiveKit SIP with a carrier's trunk, browsers other than Chrome in a room |
+| LiveKit | LiveKit server 1.13.11 (`livekit/livekit-server:v1.13.11 --dev`) in Docker: rooms, calls, data channels, ICE-TCP, recovery, the server API, and Chrome in a room; LiveKit SIP v1.26.0 with Asterisk 22 as the phone network. Re-verification at the pinned versions is pending; see [LiveKit Verification](#livekit-verification) | LiveKit Cloud, other server versions, LiveKit SIP with a carrier's trunk, browsers other than Chrome in a room |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
@@ -35,7 +35,7 @@ Chrome was run against a server on the same Mac, with the Chrome 156 engine, bot
 | Hang-up through the client | `close()` sent `DELETE /offer`; the server's call was `Closed` with `RemoteHungUp` about 0.1 s later |
 | Descriptions with `c=IN IP4 0.0.0.0` in each media section | Chrome applied the server's offers and answers |
 | DTMF, browser to server (Opus call, browser offers) | `call.sendDtmf('1234#', 100, 70)` arrived as `1234#`, each digit `Rfc4733` with a reported duration of 120 ms (Chrome rounds a 100 ms tone up to whole 20 ms packets); 0 lost during the digits |
-| DTMF, server to browser | `SendDtmfAsync("9")` went out on payload type 110, `telephone-event/48000`; Chrome played it (852 Hz and 1477 Hz rose from about -78 and -92 dB to -33 and -30 dB); 0 lost |
+| DTMF, server to browser | `Dtmf.SendAsync("9")` went out on payload type 110, `telephone-event/48000`; Chrome played it (852 Hz and 1477 Hz rose from about -78 and -92 dB to -33 and -30 dB); 0 lost |
 
 Not verified in Chrome:
 
@@ -45,7 +45,7 @@ Not verified in Chrome:
 - DTMF on a PCMU or PCMA call (`telephone-event/8000` on 126), and in-band tones.
 - PCMU and PCMA. Their 8 kHz mono frame format is confirmed from the code and loopback tests between two servers, not in Chrome.
 - Server-reflexive candidates from a `stun:` entry, behind a real NAT. They were tested against a STUN server in the test suite.
-- The jitter buffer. It is tested between two sessions on loopback, including with added delay and loss.
+- The jitter buffer. It is tested between two audio pipelines on loopback, including with added delay and loss.
 - A `Ports` range. It was tested with loopback calls between two servers.
 
 No other browser has been run against HPD-RealtimeMedia.
@@ -54,7 +54,7 @@ A remote ICE-lite peer (`a=ice-lite` in its description), against which the call
 
 ## Carriers
 
-`HPD-Audio.Carriers.Twilio` is built from Twilio's documented wire formats and the request-validation tests of Twilio's own SDK. The test suite runs it against a fake Twilio: an in-process peer that speaks Media Streams over a loopback WebSocket, plays out what it receives in real time, echoes marks, drops its buffer on a clear, and records REST requests. The package's tests also run 63 Twilio conformance fixtures: media-stream messages in each direction, webhook and media-socket signatures, and TwiML answers.
+`HPD-Calls.Carriers.Twilio` is built from Twilio's documented wire formats and the request-validation tests of Twilio's own SDK. The test suite runs it against a fake Twilio: an in-process peer that speaks Media Streams over a loopback WebSocket, plays out what it receives in real time, echoes marks, drops its buffer on a clear, and records REST requests. The package's tests also run 63 Twilio conformance fixtures: media-stream messages in each direction, webhook and media-socket signatures, and TwiML answers.
 
 | Area | What ran against the fake | Result |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ A remote ICE-lite peer (`a=ice-lite` in its description), against which the call
 | Stream tokens | Expired, reused, tampered, and other-carrier tokens refused with 403 and no upgrade; a stream for another call closed with 1008 and nothing admitted | Passed |
 | Audio | A tone each way at level, outbound as 160-byte µ-law frames 20 ms apart, a 16 kHz `SampleRate`, stalls and bursts with and without paced playout, timestamp gaps concealed | Passed |
 | Control | Every DTMF key received as `Carrier` digits, clear reaching the fake before any more media, flush completing on a mark echo | Passed |
-| DTMF to the caller | `SendDtmfAsync("123")` decoded by the fake as the right tones in order; in-band detection deduplicated against the carrier's events | Passed |
+| DTMF to the caller | `Dtmf.SendAsync("123")` decoded by the fake as the right tones in order; in-band detection deduplicated against the carrier's events | Passed |
 | Hanging up | Twilio's stop ends the call as `RemoteHungUp` with no REST request; a dropped socket and a local hang-up each make one REST hang-up | Passed |
 | REST | Hang-up and dialing requests, with authentication, retries, and errors, against a fake HTTP handler | Passed |
 | Dialing | A dialed call admitted connecting with its CallSid, connected by the answered call's webhook and stream; `busy`, `no-answer`, `failed`, and `canceled` status callbacks failing it as `RemoteBusy`, `NoAnswer`, `Unreachable`, and `Declined`; the ringing timeout plus 30 seconds failing it with `NoAnswer` and a REST cancel; a second stream for it closed with 1008; a stream for an unknown call admitted as a new one | Passed |
@@ -79,7 +79,7 @@ No other carrier has a provider package.
 
 ## SIP Equipment
 
-These results cover `HPD-Audio.Sip`, which handles SDP and media. The SIP signaling of these runs came from a test-only user agent, not from `HPD-Media.Sip`. In the test suite, without a PBX:
+These results cover `HPD-Calls.Sip`, which handles SDP and media. The SIP signaling of these runs came from a test-only user agent, not from `HPD-Media.Sip`. In the test suite, without a PBX:
 
 | Area | What ran | Result |
 | --- | --- | --- |
@@ -137,9 +137,9 @@ Call setup took 12 ms against Asterisk, 35 ms against FreeSWITCH (emulated), and
 
 ### SIP Calls
 
-`SipEndpoint` and `SipAudioCall` are verified in the test suite, between endpoints over loopback UDP, TCP, and TLS and against a scripted SIP peer: incoming calls answered, rung, refused, redirected, and timed out; trunk matching, digest challenges, and capacity refusals; outbound calls with every failure outcome, redirects, and the 488 retry without crypto; early media with forking; hold and resume both ways; blind and attended transfer both ways; incoming REFER and Replaces; SIP INFO digits; the media timeout, rekeying, and the longest call; and a soak of 1,000 calls through two endpoints with 5% loss on the signaling links.
+`SipEndpoint` and `SipCall` are verified in the test suite, between endpoints over loopback UDP, TCP, and TLS and against a scripted SIP peer: incoming calls answered, rung, refused, redirected, and timed out; trunk matching, digest challenges, and capacity refusals; outbound calls with every failure outcome, redirects, and the 488 retry without crypto; early media with forking; hold and resume both ways; blind and attended transfer both ways; incoming REFER and Replaces; SIP INFO digits; the media timeout, rekeying, and the longest call; and a soak of 1,000 calls through two endpoints with 5% loss on the signaling links.
 
-The same calls ran against the Docker images above, configured only as trunks, with media from `SipAudioCall`:
+The same calls ran against the Docker images above, configured only as trunks, with media from `SipCall`:
 
 | Scenario | Asterisk 22.11.0 | FreeSWITCH 1.11.3 | Kamailio 6.1.6 |
 | --- | --- | --- | --- |
@@ -162,7 +162,11 @@ Not verified: SIP trunks from a carrier, SBCs, SIP phones, any other PBX or prox
 
 ## LiveKit
 
-`HPD-Media.LiveKit` speaks the LiveKit signal protocol 18 over `/rtc/v1`, with client protocol 0 and SDK `DOTNET`, from the protocol definitions at livekit/protocol commit `36e1b27375d9`. Its protobuf codec is checked against golden vectors written by `@livekit/protocol` 1.54.2, LiveKit's JavaScript codec. LiveKit server 1.13.11 speaks this protocol.
+`HPD-Media.LiveKit` speaks the LiveKit signal protocol 18 over `/rtc/v1`, with client protocol 0 and SDK `DOTNET`, from the protocol definitions at livekit/protocol commit `74479d5d92ba`. Its protobuf codec is checked against golden vectors written by `@livekit/protocol` 1.56.0, LiveKit's JavaScript codec. LiveKit server 1.14.1 accepts protocol 18; the features LiveKit gates above it are not used. The server's SCTP is pion/sctp v1.12.1.
+
+### LiveKit Verification
+
+The interop results and measured numbers on this page and on the pages that link here were measured at LiveKit server 1.13.11 and LiveKit SIP 1.26.0. The library pins LiveKit server v1.14.1 and LiveKit SIP v1.29.0; re-verification at those versions is pending.
 
 The interop tests ran the room client, calls, and the server API against `livekit/livekit-server:v1.13.11` started with `--dev` in Docker Desktop on macOS arm64, with the server advertising `127.0.0.1`. Audio was measured as the signal-to-noise ratio of a tone; every audio check passed at 30 dB or more.
 
@@ -173,7 +177,7 @@ The interop tests ran the room client, calls, and the server API against `liveki
 | Subscription permissions | A track kept private is not available to another participant |
 | The room deleted through the server API | Every membership ends |
 | Relay-only through the server's built-in TURN | Audio at 30 dB or more |
-| A hosted app (`AddAudioCalls` and `AddLiveKit`) in a configured room: a user hears their own echo on a private track; a second user gets their own call and cannot hear the first | Echo at 30 dB or more |
+| A hosted app (`AddCalls` and `AddLiveKit`) in a configured room: a user hears their own echo on a private track; a second user gets their own call and cannot hear the first | Echo at 30 dB or more |
 | A recorder (egress participant) subscribes to every private track | Yes |
 | The room deleted; the host stopped; a host at `MaxCalls` | Calls end `RemoteHungUp` and `HostStopped`; the second user is refused |
 | ICE-TCP: a second server whose UDP ports are not published and whose TURN is off, so only `rtc.tcp_port` reaches it | Two clients join over TCP to the server's `tcp passive` candidates and hear each other at 30 dB or more |
@@ -203,7 +207,7 @@ Phone calls through LiveKit SIP ran against `livekit/livekit-server:v1.13.11` wi
 | `TransferAsync` to another extension | Asterisk receives the REFER; the call ends `Transferred` |
 | A call from Asterisk into the inbound trunk | An inbound call of kind `Sip`, with `From.Number` the caller's number and `To.Number` the trunk's; hanging it up sends a BYE |
 | Keys sent by Asterisk as RFC 4733 events (`159#A`) | Read on the call once each, as `DtmfSource.DataChannel` |
-| `SendDtmfAsync("1937*")` | Read by the Asterisk dialplan as `1937*` |
+| `Dtmf.SendAsync("1937*")` | Read by the Asterisk dialplan as `1937*` |
 
 Not verified:
 
@@ -223,7 +227,7 @@ The server's TURN client uses long-term credentials and reaches the TURN server 
 | --- | --- | --- |
 | coturn (`coturn/coturn:latest`) | A Docker network on Linux arm64, with every peer inside it | Allocate, refresh, CreatePermission, ChannelBind, ChannelData both ways (coturn sends it unpadded), the stale-nonce retry, a refused wrong password, a DTLS-SRTP PCMU call through a relay, and a relay-only call between two HPD peers in which each relay permitted only the other relay |
 | coturn over TCP and TLS | Docker Desktop on macOS, through published ports | Allocate, CreatePermission, ChannelBind, refresh, and delete over each stream, and a refused wrong password |
-| The test suite's TURN server | In process, in the test suite | A relay-only `WebRtcAudioCall` with no `typ host` in either SDP, audio both ways, and every packet the relay saw coming from the other relay; over TCP and TLS, relay-only connections through each, padded ChannelData both ways, an ICE restart through a TCP relay, the UDP relay chosen when all three transports allocate, a refused untrusted certificate, and the relay removed when its connection drops |
+| The test suite's TURN server | In process, in the test suite | A relay-only `WebRtcCall` with no `typ host` in either SDP, audio both ways, and every packet the relay saw coming from the other relay; over TCP and TLS, relay-only connections through each, padded ChannelData both ways, an ICE restart through a TCP relay, the UDP relay chosen when all three transports allocate, a refused untrusted certificate, and the relay removed when its connection drops |
 
 Not verified: Chrome through either server, media through coturn over TCP or TLS, an ICE restart over a UDP or TLS relay, and any TURN server other than these two. Docker Desktop on macOS puts NAT between the host and its containers, which breaks TURN permissions; see [TURN And Relay](/guides/turn-and-relay).
 
@@ -255,9 +259,9 @@ Every package is marked `IsAotCompatible`.
 
 | Target | What ran | Result |
 | --- | --- | --- |
-| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcAudioCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; SIP signaling over UDP, TCP, and TLS with a digest REGISTER; SIP calls between `SipEndpoint`s on loopback (an incoming and an outbound call with audio both ways, hold and resume, a blind transfer to a third endpoint, and a busy outcome); the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
+| `osx-arm64` | The repository's AOT smoke app: a full `WebRtcCall` over loopback, with a frame carried, the endpoint JSON round-tripped, and the bundled libopus loaded; RFC 4733 digits between two calls; an SDES-keyed session pair for each of the 8 suites; latching through a relay; SIP offer/answer, audio, a digit, and hold through `SipSdpNegotiator` and `SipRtpMedia`; SIP signaling over UDP, TCP, and TLS with a digest REGISTER; SIP calls between `SipEndpoint`s on loopback (an incoming and an outbound call with audio both ways, hold and resume, a blind transfer to a third endpoint, and a busy outcome); the tone generator and detector for all 16 keys; comfort noise; carrier DTMF tones | Published and ran with 0 IL warnings |
 | `osx-arm64` | A minimal ASP.NET Core app serving the signaling routes and `MapOpenApi` | Published with 0 warnings; served the OpenAPI document and a typed refusal |
-| `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcAudioCall`, published in a Linux container | Published and ran |
+| `linux-arm64` | An earlier version of the smoke app, covering the layers below `WebRtcCall`, published in a Linux container | Published and ran |
 | `osx-x64`, `linux-x64`, `win-x64` | Nothing | Not verified |
 
 A full call and the bundled libopus under Native AOT are verified only on `osx-arm64`. See [Native AOT](/guides/native-aot).

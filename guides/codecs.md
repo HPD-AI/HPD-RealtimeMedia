@@ -8,7 +8,7 @@ The defaults suit most browser calls, so read this when you need G.711 only, wan
 
 ## The Presets
 
-Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Audio.Rtp` namespace: an SDP rtpmap (`RtpMap`), optional fmtp parameters (`FmtpParameters`), the factory that encodes and decodes it (`Factory`), and whether it can run (`IsAvailable`). Three presets cover browser calls:
+Each codec a call may negotiate is an `RtpAudioCodec`, in the `HPD.Calls.Rtp` namespace: an SDP rtpmap (`RtpMap`), optional fmtp parameters (`FmtpParameters`), the factory that encodes and decodes it (`Factory`), and whether it can run (`IsAvailable`). Three presets cover browser calls:
 
 | Preset | Payload type | rtpmap | fmtp | Frames |
 | --- | --- | --- | --- | --- |
@@ -22,11 +22,11 @@ Frames are always 16-bit little-endian PCM, and outbound frames are 20 ms. See [
 
 `RtpAudioCodec` is a record, so you adjust a preset with `with { ... }`. `IsAvailable` is a `Func<bool>`, true by default, that a call checks when it writes its description. A codec that returns false is left out of the offer or answer, as if it were not in the list. A codec backed by a native library uses it to load the library on first use instead of when the options are built.
 
-`RtpAudioCodec.Combine(codecs)` turns a list into one `IAudioCodecFactory`, where the first available codec that can make a format wins. You need it only when you run an [`RtpAudioSession`](/guides/rtp-audio-session) yourself, whose `Codecs` option takes a single factory; calls take the list.
+`RtpAudioCodec.Combine(codecs)` turns a list into one `IAudioCodecFactory`, where the first available codec that can make a format wins. You need it only when you run an [`AudioPipeline`](/guides/audio-pipeline) yourself, whose `Codecs` option takes a single factory; calls take the list.
 
 ## Order Is Preference
 
-The `Codecs` option lists codecs in preference order. It is declared on `RtpAudioCallOptions`, so `WebRtcAudioCallOptions` has it. When answering, the call walks your list in order and keeps each codec the offer also has, matched by encoding name, clock rate, and channel count. The answer lists the matches in your order, using the payload types the offer assigned, and the first match is the codec the call sends. The payload types in the presets matter when HPD makes the offer.
+The `Codecs` option lists codecs in preference order. It is declared on `RtpCallOptions`, so `WebRtcCallOptions` has it. When answering, the call walks your list in order and keeps each codec the offer also has, matched by encoding name, clock rate, and channel count. The answer lists the matches in your order, using the payload types the offer assigned, and the first match is the codec the call sends. The payload types in the presets matter when HPD makes the offer.
 
 If no codec matches, the offer is refused with `no_common_codec`.
 
@@ -78,8 +78,8 @@ Create the libopus factory yourself to change the encoder settings:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 var settings = new LibOpusOptions { Bitrate = 24_000, ExpectedPacketLossPercent = 20 };
@@ -88,7 +88,7 @@ if (!LibOpusCodecProviderFactory.TryCreate(settings, out LibOpusCodecProviderFac
     Console.WriteLine($"libopus unavailable ({error}); offering PCMU only.");
 }
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = opus is null
         ? [RtpAudioCodec.Pcmu()]
@@ -104,8 +104,8 @@ Point `LibraryPath` at the shared library:
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 if (!LibOpusCodecProviderFactory.TryCreate(
@@ -118,7 +118,7 @@ if (!LibOpusCodecProviderFactory.TryCreate(
 
 Console.WriteLine(opus!.Version); // the loaded library's version string
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
@@ -131,11 +131,11 @@ A library that loads but lacks the libopus entry points is refused with `The loa
 List only the G.711 presets. G.711 runs in managed code:
 
 ```csharp
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = [RtpAudioCodec.Pcmu(), RtpAudioCodec.Pcma()]
 };
@@ -152,7 +152,7 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 | `RtpAudioCodec.L16(44100)` | `L16/44100` | 11 (static) |
 | `RtpAudioCodec.L16(48000, 1, 97)` | `L16/48000` | 97 |
 
-Without `payloadType`, 44.1 kHz uses its static payload type and every other rate 96. An explicit payload type must be dynamic (96 to 127) or the matching static one; anything else throws `ArgumentOutOfRangeException`. As with every codec, an answer takes the offer's payload type. L16 is not in `RealtimeMediaDefaults.Codecs`; list it yourself, for example in the `Codecs` of an [`RtpAudioSession`](/guides/rtp-audio-session) that talks to a plain RTP peer.
+Without `payloadType`, 44.1 kHz uses its static payload type and every other rate 96. An explicit payload type must be dynamic (96 to 127) or the matching static one; anything else throws `ArgumentOutOfRangeException`. As with every codec, an answer takes the offer's payload type. L16 is not in `RealtimeMediaDefaults.Codecs`; list it yourself, for example in the `Codecs` of an [`AudioPipeline`](/guides/audio-pipeline) that talks to a plain RTP peer.
 
 Uncompressed PCM is large: 20 ms at 48 kHz mono is 1920 bytes. The encoder splits a frame larger than 1200 bytes into several equal packets, each with its own duration, so every datagram fits in 1500 bytes with room for the RTP header, an SRTP tag, and TURN overhead. A 20 ms frame at 48 kHz goes out as two packets in mono and four in stereo; at 16 kHz mono it is one 640-byte packet. `new L16CodecFactory(maxPayloadBytes)` changes the 1200-byte limit.
 
@@ -160,7 +160,7 @@ Byte order is part of the encoding. `AudioEncoding.L16` is network (big-endian) 
 
 ```csharp
 using HPD.Audio.Codecs;
-using HPD.Audio.Rtp;
+using HPD.Calls.Rtp;
 
 RtpAudioCodec wideband = RtpAudioCodec.L16();
 RtpAudioCodec stereo = RtpAudioCodec.L16(44100, 2);
@@ -224,7 +224,7 @@ A renegotiation that changes the sending codec is refused with `renegotiation_re
 
 ### Opus Missing On A Platform
 
-On a platform without a bundled build and no system libopus, calls with the defaults offer and accept PCMU alone, and your frames are 8000 Hz mono. Check `RealtimeMediaDefaults.OpusVersion` at startup, and write frame code that reads the format from `InboundAudio` rather than assuming 48000 Hz.
+On a platform without a bundled build and no system libopus, calls with the defaults offer and accept PCMU alone, and your frames are 8000 Hz mono. Check `RealtimeMediaDefaults.OpusVersion` at startup, and write frame code that reads the format from `Audio.Inbound` rather than assuming 48000 Hz.
 
 ### No Common Codec
 

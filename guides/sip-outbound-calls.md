@@ -4,7 +4,7 @@ This guide dials phone numbers and SIP addresses through a SIP trunk, sets the c
 
 ## When To Use This
 
-Use it when your server starts the call and your provider or PBX takes calls over SIP. `IAudioCallDialer.DialAsync` returns the call at once, already admitted, so the same handler runs it as runs incoming calls, with `Direction` `Outbound`, once the called party answers. The code that dials watches the outcome; the handler drives the conversation.
+Use it when your server starts the call and your provider or PBX takes calls over SIP. `ICallDialer.DialAsync` returns the call at once, already admitted, so the same handler runs it as runs incoming calls, with `Direction` `Outbound`, once the called party answers. The code that dials watches the outcome; the handler drives the conversation.
 
 Set up the endpoint as [Answer SIP Calls](/guides/sip-calls) does. For calls through a carrier's REST API instead, see [Outbound Phone Calls](/guides/outbound-phone-calls); the dialer is the same.
 
@@ -37,11 +37,11 @@ The password goes in `Sip:Trunks:0:Password`. For Twilio Elastic SIP Trunking an
 ## Dial A Number
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // Runs once the called party answers.
     Console.WriteLine($"{call.Direction} call {call.Id} to {call.To} connected");
@@ -52,16 +52,16 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 using IHost host = builder.Build();
 await host.StartAsync();
 
-IAudioCallDialer dialer = host.Services.GetRequiredService<IAudioCallDialer>();
-AudioCall call = await dialer.DialAsync(new AudioCallDialRequest { To = "+15557654321", Route = "sip:provider" });
+ICallDialer dialer = host.Services.GetRequiredService<ICallDialer>();
+Call call = await dialer.DialAsync(new CallDialRequest { To = "+15557654321", Route = "sip:provider" });
 try
 {
     await call.WaitForConnectedAsync();
     await call.WaitForEndAsync();
 }
-catch (AudioCallException ex)
+catch (CallException ex)
 {
-    Console.WriteLine($"Not connected: {ex.Reason} ({((SipAudioCall)call).Termination?.StatusCode})");
+    Console.WriteLine($"Not connected: {ex.Reason} ({((SipCall)call).Termination?.StatusCode})");
 }
 
 await host.StopAsync();
@@ -71,7 +71,7 @@ The INVITE goes to `sip:+15557654321@example.pstn.provider.test;transport=tcp`, 
 
 The route of a trunk is `sip:` and its name. With one route that can dial, `Route` can be null. A target that is a `sip:` or `sips:` URI, such as `sip:1001@pbx.example.com`, is used as given, with the trunk supplying routing, credentials, and limits. When the endpoint does not have exactly one trunk that can place calls, the route `sip` calls a SIP URI directly, routed by RFC 3263 to its host; a number needs a trunk.
 
-`AudioCallDialRequest` maps onto SIP as follows:
+`CallDialRequest` maps onto SIP as follows:
 
 | Member | Effect on SIP |
 | --- | --- |
@@ -87,13 +87,13 @@ The route of a trunk is `sip:` and its name. With one route that can dial, `Rout
 `SipEndpoint.PlaceCallAsync` takes a `SipDialRequest` with what only SIP has: a display name, an asserted identity, anonymity, and any header. Resolve the endpoint by its name:
 
 ```csharp
-using HPD.Audio.Calls;
-using HPD.Audio.Sip;
+using HPD.Calls;
+using HPD.Calls.Sip;
 using Microsoft.Extensions.DependencyInjection;
 
 public static class Dialing
 {
-    public static ValueTask<SipAudioCall> CallSupportAsync(IServiceProvider services)
+    public static ValueTask<SipCall> CallSupportAsync(IServiceProvider services)
     {
         SipEndpoint sip = services.GetRequiredKeyedService<SipEndpoint>("sip");
         return sip.PlaceCallAsync(new SipDialRequest
@@ -122,14 +122,14 @@ Headers the SIP stack writes itself are refused with `ArgumentException`: Via, F
 
 ## Follow The Call
 
-Before it connects, the call is `Connecting`, and `SipAudioCall.Progress` says how far it got: `Trying` (the INVITE is sent), `Ringing` (180, or 183 without SDP), or `EarlyMedia` (183 or 180 with SDP: `InboundAudio` carries ringback or an announcement). `ReadProgressAsync` streams the changes, starting with the current value:
+Before it connects, the call is `Connecting`, and `SipCall.Progress` says how far it got: `Trying` (the INVITE is sent), `Ringing` (180, or 183 without SDP), or `EarlyMedia` (183 or 180 with SDP: `Audio.Inbound` carries ringback or an announcement). `ReadProgressAsync` streams the changes, starting with the current value:
 
 ```csharp
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 
 public static class ProgressLog
 {
-    public static async Task PrintAsync(SipAudioCall call)
+    public static async Task PrintAsync(SipCall call)
     {
         await foreach (SipCallProgress progress in call.ReadProgressAsync())
         {
@@ -143,9 +143,9 @@ The handler starts once the call connects, unless `HandlerStart` is `Admitted`. 
 
 ## Outcomes
 
-`WaitForConnectedAsync` throws an `AudioCallException` whose `Reason` says why the call did not connect, and the call ends `Failed` with the same `Failure`. The handler does not run. A Q.850 cause in the response's `Reason` header (other than 16) decides over the status code:
+`WaitForConnectedAsync` throws a `CallException` whose `Reason` says why the call did not connect, and the call ends `Failed` with the same `Failure`. The handler does not run. A Q.850 cause in the response's `Reason` header (other than 16) decides over the status code:
 
-| Final response | Q.850 cause | `AudioCallFailure` |
+| Final response | Q.850 cause | `CallFailure` |
 | --- | --- | --- |
 | 486, 600 | 17 | `RemoteBusy` |
 | 408, 480; nobody answered within the ringing timeout | 18, 19, 20, 31 | `NoAnswer` |
@@ -155,9 +155,9 @@ The handler starts once the call connects, unless `HandlerStart` is `Admitted`. 
 | 488, 606, 415, 406 | 65, 79, 88 | `NotAcceptable` |
 | 5xx, other 4xx, no response, a transport failure | any other | `Unreachable` |
 
-A provider's capacity rejection is never `RemoteBusy`: a 503 is `Unreachable`, and so is a 486 or 403 with a Twilio or Telnyx capacity marker. The exact outcome stays on `SipAudioCall.Termination`: the status code, the `Reason`, and which side ended the session.
+A provider's capacity rejection is never `RemoteBusy`: a 503 is `Unreachable`, and so is a 486 or 403 with a Twilio or Telnyx capacity marker. The exact outcome stays on `SipCall.Termination`: the status code, the `Reason`, and which side ended the session.
 
-Some failures happen before the INVITE, and `DialAsync` itself throws: `ArgumentException` for an unknown route, a caller ID the trunk does not list, a reserved header, or malformed digits; `AudioCallException` with `Busy` when the trunk is at `MaxConcurrentCalls`, its next calls-per-second slot is further away than `CallsPerSecondWait` (10 s by default), no RTP port is free, or the host is full.
+Some failures happen before the INVITE, and `DialAsync` itself throws: `ArgumentException` for an unknown route, a caller ID the trunk does not list, a reserved header, or malformed digits; `CallException` with `Busy` when the trunk is at `MaxConcurrentCalls`, its next calls-per-second slot is further away than `CallsPerSecondWait` (10 s by default), no RTP port is free, or the host is full.
 
 When the ringing timeout passes, the endpoint sends CANCEL and the call fails with `NoAnswer`. Hanging up an unanswered call sends CANCEL too.
 

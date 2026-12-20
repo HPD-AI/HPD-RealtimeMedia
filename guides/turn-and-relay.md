@@ -13,11 +13,11 @@ The server gathers relay candidates only from `turn:` and `turns:` entries. A `s
 Put the server in `IceServers`:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -63,11 +63,11 @@ Any other form is refused when the options are validated, with the reason in the
 Use `?transport=tcp` or `turns:` when the server's network blocks outbound UDP, or when only TCP port 443 leaves it:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -116,7 +116,7 @@ When the TCP or TLS connection to the server closes, the relay is gone. The ICE 
 To send everything through the relay and keep the server's address out of the SDP, add `IcePolicy = IceGatheringPolicy.RelayOnly`:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -140,9 +140,9 @@ Relay-only limits only the local candidates. It hides the server's host address 
 The relay forwards only traffic from addresses the server has permitted, and the server permits each remote candidate the browser signals. Chrome signals its host address as an mDNS `.local` name, which HPD ignores, and nothing can be learned from checks through a relay. So the browser must signal a server-reflexive or relay candidate, which takes an entry in its `iceServers`:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   iceServers: [{ urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' }],
 });
@@ -151,9 +151,9 @@ const call = await RealtimeAudioCall.connect({
 The client passes `iceServers` to the browser's `RTCPeerConnection`. It has no relay-only option; to force the browser through TURN as well, create the peer connection yourself:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   iceServers: [{ urls: 'turn:turn.example.com:3478', username: 'u', credential: 'p' }],
   createPeerConnection: configuration => new RTCPeerConnection({ ...configuration, iceTransportPolicy: 'relay' }),
@@ -184,7 +184,7 @@ The server's TURN client implements these parts of TURN (RFC 8656):
 | One relay per transport to the server | Yes; at most three per call |
 | SHA-256 passwords (RFC 8489) | No |
 
-The allocation refreshes itself one minute before it expires, but not before half its lifetime, using the lifetime the server grants. Permissions and channel bindings are refreshed every four minutes. These intervals are not configurable through `WebRtcAudioCallOptions`.
+The allocation refreshes itself one minute before it expires, but not before half its lifetime, using the lifetime the server grants. Permissions and channel bindings are refreshed every four minutes. These intervals are not configurable through `WebRtcCallOptions`.
 
 ## Run coturn For Development
 
@@ -206,7 +206,7 @@ Run coturn, the server, and any test peer on one network. Docker Desktop on macO
 ## What Was Verified
 
 - A relay-only audio call between two HPD peers through coturn, on Linux, with each relay permitting only the other relay's address. ChannelData both ways, refresh and re-binding, the stale-nonce retry, and a refused wrong password also passed against coturn.
-- A relay-only `WebRtcAudioCall` through the test suite's TURN server, with no `typ host` in either SDP and every packet the relay saw coming from the other relay.
+- A relay-only `WebRtcCall` through the test suite's TURN server, with no `typ host` in either SDP and every packet the relay saw coming from the other relay.
 - Against the test suite's TURN server over TCP and over TLS: relay-only connections through a TCP relay and through a TLS relay, ChannelData padded both ways, an ICE restart through a TCP relay, the UDP relay chosen when all three transports allocate, a refused untrusted certificate, and the relay removed when the connection drops.
 - Against coturn over TCP and TLS, through published ports on macOS: allocation, a permission, a channel binding, a refresh, the delete, and a refused wrong password. Media through coturn over TCP or TLS has not been verified.
 - Chrome in relay mode has not been verified.

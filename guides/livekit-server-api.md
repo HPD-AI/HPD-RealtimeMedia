@@ -11,11 +11,11 @@ Your users join LiveKit rooms with LiveKit's SDKs, and each needs a token your b
 With hosting, `AddLiveKit` registers the route's client as a singleton when the route has its API key and secret:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Media.LiveKit;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddLiveKit(builder.Configuration.GetSection("LiveKit"));
 
 var app = builder.Build();

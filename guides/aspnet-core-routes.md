@@ -1,6 +1,6 @@
 # ASP.NET Core Routes
 
-This guide puts the WebRTC signaling routes `MapAudioCalls` maps behind the usual ASP.NET Core protections: the OpenAPI document clients are generated from, authorization, rate limits, HTTPS, and CORS. It is for developers taking a call server to production.
+This guide puts the WebRTC signaling routes `MapCalls` maps behind the usual ASP.NET Core protections: the OpenAPI document clients are generated from, authorization, rate limits, HTTPS, and CORS. It is for developers taking a call server to production.
 
 ## When To Use This
 
@@ -11,23 +11,23 @@ Use it once the routes from [ASP.NET Core](/guides/aspnet-core) work and you nee
 Set `OpenApi` on the route, then serve the document with `app.MapOpenApi()`:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddWebRtc(options => options with { OpenApi = true });
 
 var app = builder.Build();
-app.MapAudioCalls(); // POST, PATCH, and DELETE /offer
-app.MapOpenApi();    // /openapi/hpd-realtime-media-v2.json
+app.MapCalls(); // POST, PATCH, and DELETE /offer
+app.MapOpenApi();    // /openapi/hpd-realtime-media-v3.json
 app.Run();
 ```
 
-`AddWebRtc` adds the document itself, named `hpd-realtime-media-v2` (`AudioCallRoutes.OpenApiDocumentName`). The document:
+`AddWebRtc` adds the document itself, named `hpd-realtime-media-v3` (`CallRoutes.OpenApiDocumentName`). The document:
 
 - is OpenAPI 3.1;
-- includes only operations tagged `WebRtcAudioCalls` (`AudioCallRoutes.WebRtcTag`), so your other routes and the carrier routes stay out of it;
-- has the title `HPD Realtime Media signaling` and the version `2.3.0` (`AudioCallRoutes.ContractVersion`);
+- includes only operations tagged `WebRtcCalls` (`CallRoutes.WebRtcTag`), so your other routes and the carrier routes stay out of it;
+- has the title `HPD Realtime Media signaling` and the version `3.0.0` (`CallRoutes.ContractVersion`);
 - lists no servers, because each deployment serves it at its own address;
 - types integers as JSON numbers only, without the numeric-string form ASP.NET Core's web JSON defaults allow.
 
@@ -35,14 +35,14 @@ The served document equals the committed contract clients are generated from. Se
 
 ## Protect The Routes
 
-The routes answer any valid offer. Who may call, and how often, is up to your app. Add ASP.NET Core's conventions to what `MapAudioCalls` returns:
+The routes answer any valid offer. Who may call, and how often, is up to your app. Add ASP.NET Core's conventions to what `MapCalls` returns:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using Microsoft.AspNetCore.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddWebRtc();
 // Register your authentication scheme with builder.Services.AddAuthentication().
 builder.Services.AddAuthorization();
@@ -54,7 +54,7 @@ builder.Services.AddRateLimiter(limits => limits.AddFixedWindowLimiter("calls", 
 
 var app = builder.Build();
 app.UseRateLimiter();
-app.MapAudioCalls()
+app.MapCalls()
     .RequireAuthorization()
     .RequireRateLimiting("calls");
 app.Run();
@@ -65,11 +65,11 @@ app.Run();
 The browser client sends extra headers on every signaling request through its `headers` option, which can be a function called per request:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
 declare function getToken(): Promise<string>;
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: 'https://calls.example.com/offer',
   headers: async () => ({ Authorization: `Bearer ${await getToken()}` }),
 });
@@ -86,10 +86,10 @@ HTTPS also matters for the page: Chrome offers the microphone only to secure ori
 When the page comes from another origin than the routes, the browser sends a CORS preflight before every request: `PATCH` and `DELETE` are not simple methods, and the client sends `Content-Type: application/json`. Add a policy and require it on the routes:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => await call.WaitForEndAsync(ct))
+builder.Services.AddCalls(async (Call call, CancellationToken ct) => await call.WaitForEndAsync(ct))
     .AddWebRtc();
 builder.Services.AddCors(cors => cors.AddPolicy("calls", policy => policy
     .WithOrigins("https://app.example.com")
@@ -99,7 +99,7 @@ builder.Services.AddCors(cors => cors.AddPolicy("calls", policy => policy
 var app = builder.Build();
 app.UseHttpsRedirection();
 app.UseCors();
-app.MapAudioCalls().RequireCors("calls");
+app.MapCalls().RequireCors("calls");
 app.Run();
 ```
 

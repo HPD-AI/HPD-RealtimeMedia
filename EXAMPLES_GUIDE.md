@@ -109,8 +109,8 @@ A new example takes the next free port, 5225 on.
   shapes (getting-started/, guides/, concepts/); prefer them. Read
   `/Users/localdmluser/Desktop/HPD-RealtimeMedia/WRITING_GUIDE.md` "Verified facts" and "Known
   pitfalls" and respect them.
-- A handler that throws ends its call with `AudioCallEnd.HandlerFaulted`, and the host logs the
-  exception (event 1004) or passes it to `AudioCallHostOptions.HandlerFailed`. Catch exceptions only
+- A handler that throws ends its call with `CallEnd.HandlerFaulted`, and the host logs the
+  exception (event 1004) or passes it to `CallHostOptions.HandlerFailed`. Catch exceptions only
   where the example prints something useful about them, such as a failed dial.
 - Default options advertise `127.0.0.1`: examples assume Chrome on the same machine unless they
   are about networking.

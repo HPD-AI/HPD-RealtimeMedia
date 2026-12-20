@@ -22,15 +22,15 @@ There are three ways around both: publish a UDP port range and advertise the hos
 Every option changes only the media settings of the WebRTC route, so read them from configuration and set them per environment. `AddWebRtc` with a section reads `AdvertisedAddress`, `Ports`, `IcePolicy`, and `IceServers` from it:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
-    await foreach (AudioFrame frame in call.ReadAudioAsync())
+    await foreach (AudioFrame frame in call.Audio.ReadAsync())
     {
-        call.OutboundAudio.TryWrite(frame);
+        call.Audio.Outbound.TryWrite(frame);
     }
 
     Console.WriteLine($"Call ended: {call.End} {call.Failure}");
@@ -38,7 +38,7 @@ builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
 .AddWebRtc(builder.Configuration.GetSection("WebRtc"));
 
 var app = builder.Build();
-app.MapAudioCalls();
+app.MapCalls();
 app.Run();
 ```
 
@@ -108,7 +108,7 @@ A UDP `Service` maps fixed ports, so it cannot expose ports the operating system
 
 ### More Than One Replica
 
-`AudioCallHost` keeps its calls in memory, in the process that answered the offer. A `PATCH /offer` with trickled candidates, or a `POST` that renegotiates with the call's `pc_id`, must reach that same process, or it gets `unknown_call` (HTTP 404). Route a caller's requests to one replica, for example with session affinity on the `Service` or ingress.
+`CallHost` keeps its calls in memory, in the process that answered the offer. A `PATCH /offer` with trickled candidates, or a `POST` that renegotiates with the call's `pc_id`, must reach that same process, or it gets `unknown_call` (HTTP 404). Route a caller's requests to one replica, for example with session affinity on the `Service` or ingress.
 
 ## A Minimal Image
 

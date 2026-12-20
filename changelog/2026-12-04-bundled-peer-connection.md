@@ -51,12 +51,12 @@ static string DescribeSecurity(WebRtcAudioCall call) =>
         : "not keyed yet";
 ```
 
-**Code that keyed an `RtpAudioSession` with `DtlsSrtpKeying`.** Create a `WebRtcPeerConnection`, add a transceiver, negotiate it, and start the session on `transceiver.Stream` with `RtpKeying.ProtectedByPath`. The connection runs the handshake and checks the peer's fingerprint. [RTP Audio Session](/guides/rtp-audio-session#run-on-a-peer-connection-stream) shows the session and [WebRtcPeerConnection](/reference/peer-connection#create-a-connection) the connection.
+**Code that keyed an `RtpAudioSession` with `DtlsSrtpKeying`.** Create a `WebRtcPeerConnection`, add a transceiver, negotiate it, and start the session on `transceiver.Stream` with `RtpKeying.ProtectedByPath`. The connection runs the handshake and checks the peer's fingerprint. [RTP Audio Session](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) shows the session and [WebRtcPeerConnection](/reference/peer-connection#create-a-connection) the connection.
 
 **A log filter or alert on event 5006.** Use event 5735 in the category `HPD.Media.WebRTC.WebRtcPeerConnection`.
 
 ## Next
 
 - [WebRtcPeerConnection](/reference/peer-connection): every member of the connection.
-- [RTP Audio Session](/guides/rtp-audio-session): a session on a peer connection stream.
+- [RTP Audio Session](/guides/audio-pipeline): a session on a peer connection stream.
 - [Changelog](/changelog/): every release that changed the API.

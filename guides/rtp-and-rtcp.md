@@ -1,31 +1,49 @@
 # RTP And RTCP
 
 This guide reads and writes RTP and RTCP packets with HPD-RealtimeMedia's packet packages, tracks
-reception statistics, and builds feedback, congestion-control, and retransmission messages. It is
-for media engineers building their own media path, tools, or tests.
+reception statistics, and builds feedback, congestion-control, and retransmission messages. It also
+says what the RTP transport does with them: the pacer and RTCP per transport. It is for media
+engineers building their own media path, tools, or tests.
 
 ## When To Use This
 
-`WebRtcAudioCall` already writes and reads every RTP and RTCP packet of a call;
-[Realtime Networking](/concepts/realtime-networking) describes what it sends. Use these packages
-directly when you run your own media path, inspect captured packets, or test another stack.
+Every RTP route already writes and reads the RTP and RTCP packets of a call, through an
+[`RtpTransport`](/reference/rtp-transport); [Realtime Networking](/concepts/realtime-networking)
+describes what it sends. Use these packages directly when you run your own media path, inspect
+captured packets, or test another stack.
 
-| Package | Namespace | What it provides | Used by `WebRtcAudioCall` |
+| Package | Namespace | What it provides | Used by `RtpTransport` |
 | --- | --- | --- | --- |
-| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP reader and writer, header extensions, CSRCs, a reorderer, a jitter buffer | Reader and writer; the jitter buffer when `JitterBuffer` is set |
+| `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP reader and writer, header extensions, CSRCs, a reorderer, a jitter buffer | Reader and writer; the jitter buffer when `JitterBuffer` is set on the audio pipeline |
 | `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | SR, RR, and SDES reader and writer; compound packets; `RtcpReceptionReporter` | Writers, SR and RR readers, compound reader, reporter |
-| `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | Payload type maps, an audio packetizer and depacketizer | `RtpAudioFormatMap` only |
-| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | Generic NACK, PLI, FIR, REMB, and raw feedback packets | No |
+| `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | Payload type maps, an audio packetizer and depacketizer | `RtpAudioFormatMap` through the audio pipeline |
+| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | Generic NACK, PLI, FIR, REMB, and raw feedback packets | Generic NACK, and PLI, FIR, and REMB counted per sender |
 | `HPD-Media.Rtcp.Twcc` | `HPD.Media.Rtcp.Twcc` | Transport-wide congestion control feedback | No |
-| `HPD-Media.Rtp.Repair` | `HPD.Media.Rtp.Repair` | RTX payloads and NACK-driven repair requests | No |
+| `HPD-Media.Rtp.Repair` | `HPD.Media.Rtp.Repair` | RTX payloads and NACK-driven repair requests | Repair requests from NACKs |
 
-`HPD-RealtimeMedia` references the first three. Add the others to use them:
+`HPD-RealtimeMedia` references the first three, and through `HPD-Media.RtpTransport` the feedback and repair packages too. Add `HPD-Media.Rtcp.Twcc` to use it, and the others to use them without the transport:
 
 ```bash
 dotnet add package HPD-Media.Rtcp.Feedback
 dotnet add package HPD-Media.Rtcp.Twcc
 dotnet add package HPD-Media.Rtp.Repair
 ```
+
+## The Transport
+
+An `RtpTransport` runs the packet packages for you on one media path. It writes the RTP header around each payload a sender gives it, protects it, and sends it; it unprotects what arrives and routes it to a receiver; and it sends and reads RTCP. [RtpTransport](/reference/rtp-transport) lists its members. Three things happen below the audio that these packages do not show.
+
+### The Pacer
+
+Every packet goes through the transport's pacer, which has four priority queues: audio, retransmissions, video, and padding. An audio packet is released at once, ahead of everything else, so the timing the audio pipeline sets is the timing on the wire. The other classes share a leaky bucket with a budget of 2 Mbit/s and a burst of 40 ms by default (`RtpPacerOptions`); in this release only retransmissions use it. Each queue is bounded by bytes, and the oldest packet is dropped and counted when one is full. The pacer is network pacing; the audio pipeline's `Scheduling` is media timing, which sets the RTP timestamps.
+
+### RTCP Per Transport
+
+One RTCP compound covers every sender and receiver of the transport, with one CNAME,. The interval is randomized between 0.5 and 1.5 times `Rtcp.Interval`, and the first report comes after half of it (RFC 3550 section 6.3). A sender that stops sending falls back to receiver reports after two report intervals (RFC 3550 section 6.3.8), and the closing BYE for every SSRC is skipped when more than 50 members are known or when nothing was ever sent (RFC 3550 section 6.3.7). Sender reports take their RTP timestamp from the audio pipeline's send schedule, so the NTP and RTP timestamps of a report name the same instant.
+
+### Retransmission
+
+A sender keeps the plaintext of the packets it sent, 10 seconds and up to 512 packets for audio. A generic NACK resends a packet through the pacer at retransmission priority, written and protected again: the same SSRC, sequence number, and payload, with a newly computed SRTP tag from the same key and index. A packet is resent at most once per 100 ms.
 
 Every reader and writer returns a status instead of throwing and works on spans and memory you own.
 The span-based RTP and RTCP readers and writers do not allocate; their tests check this.
@@ -114,7 +132,7 @@ which throws on an invalid packet.
 up to `capacity` packets (64 by default) and declares a missing packet lost once the newest packet
 is more than `maxReorderDistance` (8 by default) past it. `TryPush` adds a packet; `TryReadAvailable` drains ordered
 `RtpPacketEvent` values, each of kind `Packet` or `Loss`, to an `IRtpPacketEventSink`, and
-`ReadAsync` reads them one at a time. `WebRtcAudioCall` does not use it.
+`ReadAsync` reads them one at a time. `WebRtcCall` does not use it.
 
 ### Buffer Packets For Playout
 
@@ -377,7 +395,7 @@ How it counts:
 
 `TryCreateReceiverReport` returns false until two packets in sequence from `remoteSsrc` have
 arrived. To report
-while sending, put the block in `RtcpSenderReport.Reports` instead. `WebRtcAudioCall` does this,
+while sending, put the block in `RtcpSenderReport.Reports` instead. `WebRtcCall` does this,
 and starts a new reporter when the remote SSRC changes.
 
 ## Feedback, Congestion Control, And Repair
@@ -470,11 +488,12 @@ first TWCC delta is measured from the reference time, which is in 64 ms units.
 | NACK to and from repair requests | `RtpRepairRequestWriter`, `RtpRepairRequestReader` | `HPD-Media.Rtp.Repair` |
 
 The TWCC package does not read transport-wide sequence numbers from RTP header extensions; you
-pass them in. `WebRtcAudioCall` declares no `a=rtcp-fb` and references none of these three packages.
+pass them in. A call's descriptions declare generic NACK (`a=rtcp-fb ... nack`) and nothing else, so the
+transport uses the feedback and repair packages for NACKs only; nothing in a call uses TWCC.
 
 ## What Is Verified
 
-- In Chrome, through `WebRtcAudioCall`: Chrome built its remote statistics from the call's Sender
+- In Chrome, through `WebRtcCall`: Chrome built its remote statistics from the call's Sender
   Reports and report blocks, and the call read Chrome's, under both SRTP profiles. That covers the
   RTP writer and reader, the SR and RR writers and readers, and `RtcpReceptionReporter`.
 - The Native AOT smoke test round-trips RTP, RTCP, and feedback packets in a published binary.

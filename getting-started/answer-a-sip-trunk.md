@@ -31,27 +31,27 @@ Copy your greeting into the project folder as `greeting.wav`, and set it to copy
 Replace `Program.cs` with this:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddAudioCalls<Agent>()
+builder.Services.AddCalls<Agent>()
     .AddSip(builder.Configuration.GetSection("Sip"));
 builder.Build().Run();
 
-sealed class Agent(ILogger<Agent> log) : IAudioCallHandler
+sealed class Agent(ILogger<Agent> log) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
         log.LogInformation("Call {Id} from {From} via {Route}", call.Id, call.From, call.Route);
         await using (var greeting = new WavAudioSource("greeting.wav"))
         {
-            await call.PlayAsync(greeting, ct);
+            await call.Audio.PlayAsync(greeting, ct);
         }
 
-        await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
+        await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
         {
-            call.OutboundAudio.TryWrite(frame);
+            call.Audio.Outbound.TryWrite(frame);
         }
     }
 }
@@ -116,7 +116,7 @@ Call your Telnyx number from a phone.
 
 **`Host.CreateApplicationBuilder`** is the .NET generic host: configuration, logging, and dependency injection with no web server.
 
-**`AddAudioCalls<Agent>()`** registers `Agent` as the handler of every call. The host creates a dependency injection scope for each call and resolves a new `Agent` in it, so the handler can take scoped services such as a database context. The handler starts once the call is connected.
+**`AddCalls<Agent>()`** registers `Agent` as the handler of every call. The host creates a dependency injection scope for each call and resolves a new `Agent` in it, so the handler can take scoped services such as a database context. The handler starts once the call is connected.
 
 **`AddSip`** binds the `Sip` section into a SIP endpoint, starts it with the app, and stops it at shutdown, ending its calls with `HostStopped`. Invalid configuration stops the app at startup with a message that names the key. [Configuration](/guides/configuration) lists every key.
 
@@ -126,7 +126,7 @@ Call your Telnyx number from a phone.
 
 **`Media.Ports`** fixes the UDP range for audio, so a firewall can allow it.
 
-**`PlayAsync`** converts the WAV file to the call's format, 8000 Hz mono for G.711, and plays it in real time. It returns once the greeting has been sent. See [Play Audio](/guides/play-audio).
+**`Audio.PlayAsync`** converts the WAV file to the call's format, 8000 Hz mono for G.711, and plays it in real time. It returns once the greeting has been sent. See [Play Audio](/guides/play-audio).
 
 ## Troubleshooting
 

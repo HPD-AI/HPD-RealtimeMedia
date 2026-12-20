@@ -12,7 +12,7 @@ Once media flows, each side must keep checking that the other still wants it, or
 
 ## How HPD-RealtimeMedia Solves It
 
-`WebRtcAudioCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port, or on the first free port in `Ports` when you set a range. ICE checks, STUN requests to `stun:` servers, DTLS, RTP, RTCP, and TURN traffic over UDP all share it. A relay reached over TCP or TLS has its own connection to the TURN server.
+`WebRtcCall` runs full ICE (RFC 8445) on one UDP socket per call. The socket binds `BindAddress` on an ephemeral port, or on the first free port in `Ports` when you set a range. ICE checks, STUN requests to `stun:` servers, DTLS, RTP, RTCP, and TURN traffic over UDP all share it. A relay reached over TCP or TLS has its own connection to the TURN server.
 
 ### Candidates
 
@@ -68,7 +68,7 @@ Through the relay, the browser only ever sees the relayed address, and the check
 
 ### Roles And Nomination
 
-One side of the call is controlling and decides which pair to use; the other is controlled. `WebRtcAudioCall.AnswerAsync` makes the call ICE-controlled, so when HPD answers a browser, the browser decides. `WebRtcAudioCall.OfferAsync` makes it controlling.
+One side of the call is controlling and decides which pair to use; the other is controlled. `WebRtcCall.AnswerAsync` makes the call ICE-controlled, so when HPD answers a browser, the browser decides. `WebRtcCall.OfferAsync` makes it controlling.
 
 - **Controlling.** Once a pair's check succeeds, the call checks the best succeeded pair again with `USE-CANDIDATE`, and selects it when that check succeeds.
 - **Controlled.** The call selects the pair the peer nominated with `USE-CANDIDATE`, once its own check on that pair has also succeeded.
@@ -87,7 +87,7 @@ A connected call keeps asking the peer for consent to send (RFC 7675). It sends 
 | Consent returns | Ready | `Connected` |
 | 16 seconds | Failed | `Failed`, with `Failure` set to `IceFailed` |
 
-Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser goes away without hanging up, such as a closed tab whose page sent no `DELETE /offer`: the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `AudioCallEnd.Failed`. A client that hangs up through signaling ends the call at once with `AudioCallEnd.RemoteHungUp` instead. [Failure Reasons](/reference/failure-reasons#ice-failed) lists the other causes.
+Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser goes away without hanging up, such as a closed tab whose page sent no `DELETE /offer`: the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `CallEnd.Failed`. A client that hangs up through signaling ends the call at once with `CallEnd.RemoteHungUp` instead. [Failure Reasons](/reference/failure-reasons#ice-failed) lists the other causes.
 
 ### ICE Restart
 
@@ -106,11 +106,11 @@ The client binds a ChannelData channel to each remote candidate, which also inst
 The relay candidate carries `raddr 0.0.0.0 rport 0`, so it does not reveal the host behind it. With `IcePolicy = IceGatheringPolicy.RelayOnly`, the call gathers and pairs only relay candidates: it leaves out its host candidate and never answers or learns from anything that arrives directly, even when no relay allocated:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {

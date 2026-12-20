@@ -18,7 +18,7 @@ This page replaces the hand-written browser code from
 npm install @hpd/realtime-media-client
 ```
 
-The package is ES modules only. It exports `RealtimeAudioCall`, `RealtimeMediaError`, and the
+The package is ES modules only. It exports `RealtimeCall`, `RealtimeMediaError`, and the
 generated signaling types.
 
 ## Write The Page
@@ -44,16 +44,16 @@ The page has two buttons and a status line:
 `call.js` is what your bundler builds from this `call.ts`:
 
 ```ts
-import { RealtimeAudioCall, RealtimeMediaError } from '@hpd/realtime-media-client';
-import type { RealtimeAudioCallState } from '@hpd/realtime-media-client';
+import { RealtimeCall, RealtimeMediaError } from '@hpd/realtime-media-client';
+import type { RealtimeCallState } from '@hpd/realtime-media-client';
 
 const startButton = document.querySelector<HTMLButtonElement>('#start')!;
 const hangUpButton = document.querySelector<HTMLButtonElement>('#hang-up')!;
 const status = document.querySelector<HTMLParagraphElement>('#status')!;
 
-let call: RealtimeAudioCall | null = null;
+let call: RealtimeCall | null = null;
 
-function show(state: RealtimeAudioCallState): void {
+function show(state: RealtimeCallState): void {
   status.textContent = state;
   if (state === 'failed' || state === 'closed') {
     startButton.disabled = false;
@@ -64,7 +64,7 @@ function show(state: RealtimeAudioCallState): void {
 startButton.addEventListener('click', async () => {
   startButton.disabled = true;
   try {
-    call = await RealtimeAudioCall.connect({ endpoint: '/offer' });
+    call = await RealtimeCall.connect({ endpoint: '/offer' });
     show(call.state);
     call.on('state', show);
     call.on('error', error => console.warn(error.reason, error.message));
@@ -113,7 +113,7 @@ plain JavaScript, without the type annotations, inside the page:
 
 ```html
 <script type="module">
-  import { RealtimeAudioCall, RealtimeMediaError } from '/client/index.js';
+  import { RealtimeCall, RealtimeMediaError } from '/client/index.js';
   // the code from call.ts, without types
 </script>
 ```
@@ -132,12 +132,12 @@ Start the server with `dotnet run`, open the page on the server's address in Chr
 
 ## What Happens
 
-`RealtimeAudioCall.connect` opens the microphone, creates the peer connection, sends the offer
+`RealtimeCall.connect` opens the microphone, creates the peer connection, sends the offer
 to `POST /offer`, and applies the answer. It resolves once the answer is applied, so the state is
 usually `connecting` at that point. That is why the page shows `call.state` before subscribing.
 
 `call.on('state', ...)` reports every change. The names match the server's
-`AudioCallState`:
+`CallState`:
 
 | State | Meaning |
 | --- | --- |
@@ -156,7 +156,7 @@ Playback is automatic. When the remote track arrives, the client attaches it to 
 `microphone: false` to receive only.
 
 `close()` hangs up. It first sends `DELETE /offer` with the call id, so the server ends its call
-at once with `AudioCallEnd.RemoteHungUp` and the handler's `InboundAudio` reports no more frames.
+at once with `CallEnd.RemoteHungUp` and the handler's `Audio.Inbound` reports no more frames.
 Then it closes the peer connection, stops a microphone the call opened, and removes the audio
 element it created. The hang-up is best effort: `close()` waits at most two seconds for the reply
 and never rejects because of it.
@@ -189,7 +189,7 @@ microphone API. Allow the microphone in Chrome's site settings and reload, or pa
 
 ### `busy`
 
-The server's `AudioCallHost` was created with `MaxCalls = 1` and a call is already running. The
+The server's `CallHost` was created with `MaxCalls = 1` and a call is already running. The
 response is HTTP 409. Hang up the other call, or wait for it to end.
 
 ### `unknown_call`

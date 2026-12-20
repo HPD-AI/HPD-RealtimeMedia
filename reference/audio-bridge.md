@@ -9,7 +9,7 @@ Every public member of `AudioBridge`, which connects two calls so each hears the
 | `AudioBridgeDtmf` | enum | What the bridge does with digits a leg receives. |
 | `AudioBridgeStatistics` | record struct | The bridge's counters. |
 
-All four are in the `HPD-Audio.Bridging` package, namespace `HPD.Audio.Bridging`. The package depends on `HPD-Audio.Calls`, `HPD-Audio.Primitives`, and `HPD-Audio.Resampling`, and `HPD-RealtimeMedia` references it. [Bridge Calls](/guides/bridge-calls) shows it in a working server.
+All four are in the `HPD-Audio.Bridging` package, namespace `HPD.Audio.Bridging`. The package depends on `HPD-Calls`, `HPD-Audio.Primitives`, and `HPD-Audio.Resampling`, and `HPD-RealtimeMedia` references it. [Bridge Calls](/guides/bridge-calls) shows it in a working server.
 
 ## AudioBridge
 
@@ -17,7 +17,7 @@ All four are in the `HPD-Audio.Bridging` package, namespace `HPD.Audio.Bridging`
 public sealed class AudioBridge : IAsyncDisposable
 ```
 
-Connects two calls of any kind. Audio read from one leg's `InboundAudio` goes to the other leg's `OutboundAudio`, converted to that leg's sample rate and channel count. Stereo becomes mono by averaging the channels, and mono becomes stereo by copying the channel; rates change through a streaming resampler whose output is regrouped into 20 ms frames.
+Connects two calls of any kind. Audio read from one leg's `Audio.Inbound` goes to the other leg's `Audio.Outbound`, converted to that leg's sample rate and channel count. Stereo becomes mono by averaging the channels, and mono becomes stereo by copying the channel; rates change through a streaming resampler whose output is regrouped into 20 ms frames.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Connects two calls of any kind. Audio read from one leg's `InboundAudio` goes to
 ### Start
 
 ```csharp
-public static AudioBridge Start(AudioCall first, AudioCall second, AudioBridgeOptions? options = null)
+public static AudioBridge Start(Call first, Call second, AudioBridgeOptions? options = null)
 ```
 
 Checks the legs and returns the running bridge before any audio moves. The bridge then waits for both legs to connect, clears both outbound queues, and forwards audio and DTMF in both directions. Null `options` uses the defaults.
@@ -40,15 +40,15 @@ Checks the legs and returns the running bridge before any audio moves. The bridg
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `first` or `second` is null. |
-| `ArgumentException` | The legs are the same call; a leg does not receive into `InboundAudio` (`CanReceiveAudio` is false, or its options set `InboundAudioSink`, which leaves `InboundAudio` completed) or does not send (`CanSendAudio` is false); or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
+| `ArgumentException` | The legs are the same call; a leg does not receive into `Audio.Inbound` (`Audio.CanReceive` is false, or its options set `Audio.InboundAudioSink`, which leaves `Audio.Inbound` completed) or does not send (`Audio.CanSend` is false); or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
 | `ArgumentOutOfRangeException` | `MaxQueuedLatency` is not positive. |
 
 ### RunAsync
 
 ```csharp
 public static Task RunAsync(
-    AudioCall first,
-    AudioCall second,
+    Call first,
+    Call second,
     AudioBridgeOptions? options = null,
     CancellationToken cancellationToken = default)
 ```
@@ -66,7 +66,7 @@ Completes when the bridge has stopped, after it hung up the other leg when it do
 ### EndedBy
 
 ```csharp
-public AudioCall? EndedBy { get; }
+public Call? EndedBy { get; }
 ```
 
 The leg whose end, or failure to connect, stopped the bridge. Null while the bridge runs and after `StopAsync` stopped it.
@@ -99,10 +99,10 @@ Stops the bridge as `StopAsync` does. It never hangs up a leg.
 
 - **Starting.** DTMF readers subscribe before the outbound queues are cleared, and audio starts after.
 - **Converting.** Each direction builds its conversion chain from the first frame's format, and rebuilds it if the format changes. A frame in a format the bridge cannot convert is skipped.
-- **The latency guard.** When the receiving leg's `OutboundAudio` is an `IClearableAudioSink` whose `QueuedDuration` exceeds `MaxQueuedLatency`, the frame is dropped and counted in `DroppedForLatency`. This bounds the delay that clock drift between the legs would otherwise grow. Paced RTP and WebRTC calls and carrier calls report their queue.
-- **Ending.** Either leg ending, or failing to connect, stops both directions and sets `EndedBy`. With `HangUpTogether`, the bridge hangs up the other leg with `AudioCallEnd.HungUp`.
+- **The latency guard.** When the receiving leg's `Audio.Outbound` is an `IClearableAudioSink` whose `QueuedDuration` exceeds `MaxQueuedLatency`, the frame is dropped and counted in `DroppedForLatency`. This bounds the delay that clock drift between the legs would otherwise grow. Paced RTP and WebRTC calls and carrier calls report their queue.
+- **Ending.** Either leg ending, or failing to connect, stops both directions and sets `EndedBy`. With `HangUpTogether`, the bridge hangs up the other leg with `CallEnd.HungUp`.
 - **Ownership.** The bridge never completes or disposes a leg's audio endpoints. The caller keeps the legs and can use or bridge them again after `StopAsync`.
-- **Placed calls.** A leg from `IAudioCallDialer.DialAsync` is admitted and still connecting, so a handler can bridge it at once: `AudioBridge.RunAsync(call, await dialer.DialAsync(request, ct), options, ct)`. The bridge waits for it to connect, and a leg that fails to connect, such as with `NoAnswer`, ends the bridge and sets `EndedBy`. See [IAudioCallDialer](/reference/audio-call-dialer).
+- **Placed calls.** A leg from `ICallDialer.DialAsync` is admitted and still connecting, so a handler can bridge it at once: `AudioBridge.RunAsync(call, await dialer.DialAsync(request, ct), options, ct)`. The bridge waits for it to connect, and a leg that fails to connect, such as with `NoAnswer`, ends the bridge and sets `EndedBy`. See [ICallDialer](/reference/call-dialer).
 
 ## AudioBridgeOptions
 
@@ -117,7 +117,7 @@ A record, so defaults can be adjusted with `with { ... }`.
 | `Quality` | `AudioResamplerQuality` | `LowLatency` | The resampling filter when the legs run at different rates. |
 | `MaxQueuedLatency` | `TimeSpan` | 200 ms | How much audio a leg's outbound queue may hold before the bridge drops audio for it. Must be positive. For a carrier leg the queue includes its playout lead, so keep this above the lead plus one frame. |
 | `Dtmf` | `AudioBridgeDtmf` | `ForwardWhenSupported` | What the bridge does with received digits. |
-| `DtmfReceived` | `Action<AudioCall, DtmfEvent>?` | null | Gets each digit the bridge does not send to the other leg, with the call that received it. Runs on the bridge's DTMF loop; an exception it throws stops the bridge and faults `Completion`. |
+| `DtmfReceived` | `Action<Call, DtmfEvent>?` | null | Gets each digit the bridge does not send to the other leg, with the call that received it. Runs on the bridge's DTMF loop; an exception it throws stops the bridge and faults `Completion`. |
 | `HangUpTogether` | `bool` | true | Hang up the other leg with `HungUp` when one leg ends. |
 
 ## AudioBridgeDtmf
@@ -133,9 +133,9 @@ public enum AudioBridgeDtmf
 | Value | Effect |
 | --- | --- |
 | `Drop` | Never sends digits to the other leg; `DtmfReceived` still sees them. |
-| `ForwardWhenSupported` | Sends each digit to the other leg with `SendDtmfAsync` when that leg's `CanSendDtmf` is true, with the received duration clamped to 40 ms to 5 s. Otherwise, or when the send throws `AudioCallException` (the other leg is not connected), `DtmfReceived` sees it. |
+| `ForwardWhenSupported` | Sends each digit to the other leg with `Dtmf.SendAsync` when that leg's `Dtmf.CanSend` is true, with the received duration clamped to 40 ms to 5 s. Otherwise, or when the send throws `CallException` (the other leg is not connected), `DtmfReceived` sees it. |
 
-A digit without a duration, such as a carrier digit, is sent with the default 100 ms tone. Every call kind in these packages can send digits with its default options (`WebRtcAudioCall` with telephone-event negotiated, `CarrierAudioCall` with `SendDtmfAsTones`), so with `ForwardWhenSupported` digits cross the bridge and `DtmfForwarded` counts them. See [DTMF](/guides/dtmf#digits-through-a-bridge).
+A digit without a duration, such as a carrier digit, is sent with the default 100 ms tone. Every call kind in these packages can send digits with its default options (`WebRtcCall` with telephone-event negotiated, `CarrierCall` with `SendDtmfAsTones`), so with `ForwardWhenSupported` digits cross the bridge and `DtmfForwarded` counts them. See [DTMF](/guides/dtmf#digits-through-a-bridge).
 
 ## AudioBridgeStatistics
 
@@ -159,6 +159,6 @@ public readonly record struct AudioBridgeStatistics(
 ## Related
 
 - [Bridge Calls](/guides/bridge-calls): a phone-to-browser server, and when to stop a bridge.
-- [AudioCall](/reference/audio-call): the legs' members, including DTMF and clearing.
+- [Call](/reference/call): the legs' members, including DTMF and clearing.
 - [Audio Resampling](/reference/audio-resampling): the resampler and its quality settings.
-- [CarrierAudioCall](/reference/carrier-audio-call): the phone leg.
+- [CarrierCall](/reference/carrier-call): the phone leg.

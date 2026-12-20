@@ -55,11 +55,11 @@ Without `Ports`, opening the whole ephemeral range is the price of the per-call 
 `Ports` takes a `UdpPortRange`, an inclusive range of UDP ports from `HPD.Media.Transport`. Each call binds the first port in the range that is free on `BindAddress`:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.Transport;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Ports = new UdpPortRange(50000, 50099)
 };
@@ -77,7 +77,7 @@ A connected call sends a consent check every 2.4 to 3.6 seconds, as well as audi
 
 ```csharp
 using System.Net;
-using HPD.Audio.Sip;
+using HPD.Calls.Sip;
 using HPD.Media.Transport;
 
 var options = new SipMediaOptions();
@@ -114,11 +114,11 @@ Plain-RTP latching lets an attacker who can reach the port and guess the stream 
 With `IcePolicy = IceGatheringPolicy.RelayOnly`, the server talks only to the TURN server. The call advertises no host candidate and answers nothing that arrives directly.
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -218,7 +218,7 @@ Without `Ports`, a rule for a single UDP port, or a port forward on a router, co
 
 ### A Range Too Small For Your Calls
 
-With `Ports`, each call at once needs its own port. A call beyond the range's `Count` fails with `ice_failed`, and the problem's detail names the range. Widen the range, or lower `AudioCallHostOptions.MaxCalls` so extra callers get `busy` (409) instead.
+With `Ports`, each call at once needs its own port. A call beyond the range's `Count` fails with `ice_failed`, and the problem's detail names the range. Widen the range, or lower `CallHostOptions.MaxCalls` so extra callers get `busy` (409) instead.
 
 ### Opening Signaling But Not Media
 

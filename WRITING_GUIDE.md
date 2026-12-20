@@ -23,7 +23,7 @@ validator checks every page against it.
 - Second person, plain words, short sentences. One idea per paragraph.
 - Say what something does, not how good it is. No hype: no "seamless", "powerful",
   "blazing", "effortless", "simply", "just", "easily", "robust", "cutting-edge".
-- Name things exactly as the code does: `AudioCall`, `WebRtcAudioCall`, `InboundAudio`, `pc_id`,
+- Name things exactly as the code does: `Call`, `WebRtcCall`, `Audio.Inbound`, `pc_id`,
   `unknown_call`. Put identifiers, paths, commands, and wire values in backticks.
 - Spell out what is not supported when a reader would reasonably expect it.
 - US spelling. "Opus", "G.711", "PCMU", "PCMA", "ICE", "STUN", "TURN", "DTLS", "SRTP", "RTP",
@@ -108,33 +108,34 @@ One sentence on what is listed.
 
 ## Known pitfalls to respect in samples
 
-- Host calls with `AddAudioCalls` and add every route to the builder it returns:
-  `builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) => ...)` (or
-  `AddAudioCalls<THandler>()` with an `IAudioCallHandler` resolved from a scope per call), then `.AddWebRtc()`,
+- Host calls with `AddCalls` and add every route to the builder it returns:
+  `builder.Services.AddCalls(async (Call call, CancellationToken ct) => ...)` (or
+  `AddCalls<THandler>()` with an `ICallHandler` resolved from a scope per call), then `.AddWebRtc()`,
   `.AddTwilio(builder.Configuration.GetSection("Twilio"))`, `.AddSip(builder.Configuration.GetSection("Sip"))`, and in
-  ASP.NET Core `app.MapAudioCalls()` once. Call `AddAudioCalls` once. The methods are in
-  `Microsoft.Extensions.DependencyInjection` and `Microsoft.AspNetCore.Builder`; `WebRtcRouteOptions` and `AudioCallRoutes`
-  are in `HPD.RealtimeMedia.AspNetCore`, `SipSettings` and `IAudioCallsBuilder` in `HPD.RealtimeMedia.Hosting`. A SIP-only
+  ASP.NET Core `app.MapCalls()` once. Call `AddCalls` once. The methods are in
+  `Microsoft.Extensions.DependencyInjection` and `Microsoft.AspNetCore.Builder`; `WebRtcRouteOptions` and `CallRoutes`
+  are in `HPD.RealtimeMedia.AspNetCore`, `SipSettings` and `ICallsBuilder` in `HPD.RealtimeMedia.Hosting`. A SIP-only
   service uses `Host.CreateApplicationBuilder` and `HPD-RealtimeMedia.Hosting`, with no web server. Type the handler's call
-  as `AudioCall`; cast to a call kind only for its own members. Never write `AddSipEndpoint`, `MapWebRtcAudioCalls`,
-  `MapCarrierCalls`, `AddWebRtcAudioCalls`, or `AddWebRtcAudioCallOpenApi` outside `changelog/`.
+  as `Call`; cast to a call kind only for its own members. Never write `AddSipEndpoint` or `MapCarrierCalls`, nor any
+  name from the old column of the tables in `guides/migrating-to-3`, outside `changelog/` and that page.
 - Every `configure` callback is `Func<T, T>` over an immutable options record: `options => options with { MaxCalls = 20 }`.
-  `AudioCallHostOptions`, `TwilioCarrierOptions`, `SipEndpointOptions`, and `WebRtcRouteOptions` are records.
-- Samples that build calls without hosting (`new AudioCallHost(...)`, `new WebRtcAudioCallEndpoint(...)`,
+  `CallHostOptions`, `TwilioCarrierOptions`, `SipEndpointOptions`, and `WebRtcRouteOptions` are records.
+- Samples that build calls without hosting (`new CallHost(...)`, `new WebRtcCallEndpoint(...)`,
   `new SipEndpoint(...)`) are for other web frameworks and custom front ends only; name the host `calls` there.
-- The handler starts once the call connects (`AudioCallHandlerStart.Connected`, the default), so a handler does not wait
-  with `WaitForConnectedAsync` and reads `InboundAudio` and `OutboundAudio` without `!`: both are non-null. Read audio with
-  `await foreach (AudioFrame frame in call.ReadAudioAsync(ct))`. A call that fails or is hung up before connecting never
-  runs the handler; it is logged, counted, and passed to `AudioCallHostOptions.CallEnded`. Ringing a SIP call
+- The handler starts once the call connects (`CallHandlerStart.Connected`, the default), so a handler does not wait
+  with `WaitForConnectedAsync` and reads `Audio.Inbound` and `Audio.Outbound` without `!`: both are non-null. Read audio with
+  `await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))`. A call that fails or is hung up before connecting never
+  runs the handler; it is logged, counted, and passed to `CallHostOptions.CallEnded`. Ringing a SIP call
   (`SipCallDecision.Ring`), early media, and bridging before the second leg answers need
-  `HandlerStart = AudioCallHandlerStart.Admitted`; under `Connected` a `Ring` decision gets 500
+  `HandlerStart = CallHandlerStart.Admitted`; under `Connected` a `Ring` decision gets 500
   `Ringing Needs HandlerStart Admitted` and an Error log (event 3060).
 - In a read loop that detects the end of a call by `HasFrame` being false, do not pass the
-  handler's token to `InboundAudio.ReadAsync`: the host cancels the token when the call ends, so
+  handler's token to `Audio.Inbound.ReadAsync`: the host cancels the token when the call ends, so
   the read throws instead of returning the end.
-- Read statistics as `call.Statistics.ReceivedPackets`, `.DroppedPackets`, and `.RoundTripTime`;
-  the peer's report is on the session, through `RtpAudioCall.Session`.
-- `MapAudioCalls` maps three WebRTC operations on one path per `AddWebRtc` (default `/offer`): `POST`, `PATCH`, and
+- Read packet counts as `call.Audio.Statistics` (`ReceivedPackets`, `DroppedPackets`, `LostPackets`) and the round-trip
+  time as `call.Statistics.RoundTripTime`; the peer's report is on the pipeline, through `RtpCall.Pipeline`, and
+  the RTCP and SRTP counters on the transport, through `RtpCall.Transport`.
+- `MapCalls` maps three WebRTC operations on one path per `AddWebRtc` (default `/offer`): `POST`, `PATCH`, and
   `DELETE`. Never write "POST and PATCH" as the whole surface, "both operations", or "two operations". It returns the
   conventions of the WebRTC routes only; the carrier routes are a separate anonymous group.
 - `UdpPortRange` is in `HPD.Media.Transport`; add `using HPD.Media.Transport;` to any sample that
@@ -147,46 +148,47 @@ One sentence on what is listed.
   carry `c=IN IP4 0.0.0.0` right after the `m=` line.
 - A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
   the call does.
-- The signaling contract version is `2.3.0`, with 26 conformance fixtures (6 requests and 20 refusals: one
-  for each of the eighteen reasons, from `offer_rejected` through `media_timeout` and the seven call outcomes
+- The signaling contract version is `3.0.0`, with 28 conformance fixtures (6 requests and 22 refusals: one
+  for each of the twenty reasons, from `offer_rejected` through `media_timeout`, the seven call outcomes
   `remote_busy`, `no_answer`, `declined`, `not_found`, `unreachable`, `authentication_failed`, `not_acceptable`,
-  plus two unexpected responses). `busy` is "this host is full"; `remote_busy` is "the party called is busy".
+  `connection_lost`, and `media_not_supported`, plus two unexpected responses). `busy` is "this host is full"; `remote_busy`
+  is "the party called is busy".
 - Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
   `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.
   (`AudioSampleFormat.Pcm16`, the frame sample format, is a different, current name.)
-- Never write that `OutboundAudio.WriteAsync` throws on a full queue, that it completes at once,
-  or that a call sends each frame as written. Calls pace by default; say "with `Pacing` null" for
-  the unpaced case. A raw `RtpAudioSession` is unpaced unless `Pacing` is set.
+- Never write that `Audio.Outbound.WriteAsync` throws on a full queue, that it completes at once,
+  or that a call sends each frame as written. Calls schedule by default; say "with `Scheduling` null" for
+  the unscheduled case. A raw `AudioPipeline` is unscheduled unless `Scheduling` is set.
 - Say the inbound sink runs on "the call's media loop" (the receive loop, or the playout loop with
   `JitterBuffer`), not "the receive loop" alone.
-- DTMF: every call kind receives and sends digits. RTP calls (`WebRtcAudioCall`) use RFC 4733
+- DTMF: every call kind receives and sends digits. RTP calls (`WebRtcCall`) use RFC 4733
   (`DtmfSource.Rfc4733`, published once at the end with a duration; WebRTC offers
   `telephone-event/48000` on 110 beside Opus and `/8000` on 126 beside G.711, fmtp `0-15`).
-  `CarrierAudioCall` receives `DtmfSource.Carrier` (no `Duration`) and sends Q.23 tones queued behind
+  `CarrierCall` receives `DtmfSource.Carrier` (no `Duration`) and sends Q.23 tones queued behind
   the audio (`SendDtmfAsTones`, default true). `DetectInBandDtmf` (default false) adds `DtmfSource.InBand`,
-  delivered 200 ms after the tone, deduplicated within 200 ms. `CanSendDtmf` on an RTP call is the
-  session's (false before connect). Never write that a call kind cannot send digits.
+  delivered 200 ms after the tone, deduplicated within 200 ms. `Dtmf.CanSend` on an RTP call is the
+  pipeline's (false before connect). Never write that a call kind cannot send digits.
 - `ResamplingAudioSink` needs the target's channel count; the resampler changes rate, not
-  channels. A sample that resamples into an Opus call's `OutboundAudio` (2 channels) must make
+  channels. A sample that resamples into an Opus call's `Audio.Outbound` (2 channels) must make
   stereo input. Use `outputFrameDuration: TimeSpan.FromMilliseconds(20)` when input chunks are not
-  20 ms. Never call its `CompleteAsync` on a call's `OutboundAudio` mid-call: it completes the call's
+  20 ms. Never call its `CompleteAsync` on a call's `Audio.Outbound` mid-call: it completes the call's
   sink.
 - `HPD-Audio.Resampling` arrives through `HPD-RealtimeMedia` (via `HPD-Audio.Bridging`) and through
-  `HPD-Audio.Carriers` (so through `HPD-RealtimeMedia.AspNetCore`). Never write that nothing references
+  `HPD-Calls.Carriers` (so through `HPD-RealtimeMedia.AspNetCore`). Never write that nothing references
   it. Only a project with neither adds it with `dotnet add package HPD-Audio.Resampling`.
 - Phone calls through a carrier: `.AddTwilio(builder.Configuration.GetSection("Twilio"))` (keys `AccountSid`, `AuthToken`,
   `PublicBaseUrl`, `TokenKey`, `CallerId`, `Calls`) or `.AddTwilio(services => new TwilioCarrierOptions { ... })` with
-  `.AddCarriers(c => ...)` for the endpoint settings, then `app.UseWebSockets()` before `app.MapAudioCalls()`. Without the
+  `.AddCarriers(c => ...)` for the endpoint settings, then `app.UseWebSockets()` before `app.MapCalls()`. Without the
   WebSocket middleware each media socket gets a 400 problem naming `UseWebSockets`, logged once at Error (event 6100).
   Phone samples need only `HPD-RealtimeMedia.AspNetCore`: it brings `HPD-RealtimeMedia`, which references
-  `HPD-Audio.Carriers.Twilio`. Twilio types are in `HPD.Audio.Carriers.Twilio`.
-- `MapAudioCalls` maps per carrier `POST {carrierPattern}/{carrier}`, `GET {carrierPattern}/{carrier}/media/{token}`, and
+  `HPD-Calls.Carriers.Twilio`. Twilio types are in `HPD.Calls.Carriers.Twilio`.
+- `MapCalls` maps per carrier `POST {carrierPattern}/{carrier}`, `GET {carrierPattern}/{carrier}/media/{token}`, and
   `POST {carrierPattern}/{carrier}/{path}` per `ExtraWebhookPaths` (Twilio: `status`), default pattern `/phone`. The routes
   are tagged `CarrierCalls`, allow anonymous callers, and are excluded from the OpenAPI document; conventions such as
   `RequireAuthorization` never reach them.
-- An answered `CarrierAudioCall` is `Connected` when created; its `Id` is the carrier's call id (Twilio's `CallSid`). A
+- An answered `CarrierCall` is `Connected` when created; its `Id` is the carrier's call id (Twilio's `CallSid`). A
   dialed one is admitted `Connecting` with no stream and connects when its stream starts. Frames are PCM16 mono at
-  8000 Hz unless `CarrierAudioCallOptions.SampleRate` is set. Cast to `CarrierAudioCall` only for `Info` or
+  8000 Hz unless `CarrierCallOptions.SampleRate` is set. Cast to `CarrierCall` only for `Info` or
   `CarrierStatistics`; read the caller from `call.From`.
 - `PublicBaseUrl` replaces only the scheme and host (a base path is prepended); the received path and
   query stay. Signature and token failures are 403 with an empty body; non-form webhooks and
@@ -196,22 +198,22 @@ One sentence on what is listed.
 - SIP samples: `.AddSip(builder.Configuration.GetSection("Sip"))` or `.AddSip(services => new SipEndpointOptions { ... })`;
   each endpoint needs a distinct `Name` (default `sip`), resolvable with `GetServices<SipEndpoint>()` or
   `GetRequiredKeyedService<SipEndpoint>(name)`. Set `PublicAddress` once for signaling and media; `SipListenerOptions.Many`
-  builds one listener per transport. Cast to `SipAudioCall` only for SIP members (`Info`, `Progress`, hold, transfer,
+  builds one listener per transport. Cast to `SipCall` only for SIP members (`Info`, `Progress`, hold, transfer,
   `AnswerAsync` after a `Ring` decision under `Admitted`). Trunk types, `SipEndpoint`, and `SipTrunkPresets` are in
-  `HPD.Audio.Sip`; `SipListenerOptions`, `SipTransportProtocol`, `SipCredentials`, `SipUri`, and `SipNameAddress` are in
-  `HPD.Media.Sip`; `PhoneNumber` and `PhoneNumberFormat` are in `HPD.Audio.Calls` (never write `SipPhoneNumber` or
+  `HPD.Calls.Sip`; `SipListenerOptions`, `SipTransportProtocol`, `SipCredentials`, `SipUri`, and `SipNameAddress` are in
+  `HPD.Media.Sip`; `PhoneNumber` and `PhoneNumberFormat` are in `HPD.Calls` (never write `SipPhoneNumber` or
   `SipNumberFormat` outside `changelog/`).
-- Identity: every call has `From` and `To` (`AudioCallParty?`: `Number` in E.164 with `+`, `Uri`, `DisplayName`, `UserId`)
+- Identity: every call has `From` and `To` (`CallParty?`: `Number` in E.164 with `+`, `Uri`, `DisplayName`, `UserId`)
   and `Route` (`webrtc`, `twilio`, `sip:{trunk}`, or `sip`). A browser call's parties are null unless `IdentifyCaller` sets
   `From`. Log `Route` and `Id` freely; a party is personal data.
-- Placing calls: resolve `IAudioCallDialer` and call `DialAsync(new AudioCallDialRequest { To = ..., Route = ... })`. It
+- Placing calls: resolve `ICallDialer` and call `DialAsync(new CallDialRequest { To = ..., Route = ... })`. It
   returns the call admitted and `Connecting`; the host's handler runs on answer; busy and unanswered calls fail with
   `RemoteBusy` and `NoAnswer` on every route. Put numbers in request bodies, not URLs.
 - Playback: `PlayAsync` returns `AudioPlaybackResult` (`Played`, `Outcome`: `Completed`, `Cleared`, `CallEnded`,
-  `Canceled`) and keeps at most 200 ms queued; `ClearOutboundAudioAsync` returns `AudioPlaybackClear`. `Playback.Accuracy`
+  `Canceled`) and keeps at most 200 ms queued; `Audio.ClearAsync` returns `AudioPlaybackClear`. `Playback.Accuracy`
   is `CarrierConfirmed` on Twilio (marks, lagging at most about 200 ms) and `Sent` on RTP routes (send time, not the far
   end's playout). Sources: `AudioSources.Tone`, `AudioSources.Silence`, `WavAudioSource` (PCM16 only).
-- `AudioBridge` needs `InboundAudio` on both legs (no `InboundAudioSink`). A handler that runs a
+- `AudioBridge` needs `Audio.Inbound` on both legs (no `InboundAudioSink`). A handler that runs a
   bridge awaits `RunAsync` or `Completion`; returning hangs up its own leg. `StopAsync` hangs up
   nobody.
 
@@ -229,7 +231,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   socket's mapped port. Gathered only with `IcePolicy` `All`; left out when the mapped address and
   port equal the host candidate's; retransmitted from 250 ms for up to 3 s, after which a silent
   server adds nothing; `stuns:` is skipped. Not verified behind a real NAT or in Chrome.
-- **Port ranges** (code and tests). `Ports` (`UdpPortRange`, on `RtpAudioCallOptions` and
+- **Port ranges** (code and tests). `Ports` (`UdpPortRange`, on `RtpCallOptions` and
   `IceDatagramPathOptions`) binds the first free port in the range. Exhaustion fails call creation
   with `IceFailed` and a message naming the range (`POST` returns 500 `ice_failed`); the ICE
   factory throws `IOException`. Without `Ports`, the port is ephemeral.
@@ -239,7 +241,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   carry 8000 Hz, 1 channel (confirmed from the code and loopback tests, not in Chrome); always
   16-bit little-endian PCM. Outbound frames are 20 ms (`SampleRate / 50`).
 - **Hanging up** (code and tests). `DELETE {pattern}` with `{"pc_id"}` (operation `HangUp`) ends
-  the call with `AudioCallEnd.RemoteHungUp` and answers 204 once the host removed it; 400
+  the call with `CallEnd.RemoteHungUp` and answers 204 once the host removed it; 400
   `invalid_request`, 404 `unknown_call`. The TypeScript client's `close()` sends it with
   `keepalive` first, waits at most 2 s, ignores `unknown_call` and `network`, never rejects, then
   closes. Not run in Chrome. A client that sends no `DELETE` (pipecat's clients, a plain
@@ -251,12 +253,12 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   restart opens a new generation.
 - **Mid-call failure in a handler.** The host closes a call as soon as it fails, so the inbound
   read loop finishes, then `call.Failure` holds the reason. The handler's token is canceled too.
-- **State is a broadcast.** `AudioCall.ReadStateChangesAsync` can be read by any number of readers
+- **State is a broadcast.** `Call.ReadStateChangesAsync` can be read by any number of readers
   at once; each starts with the current state, sees every later change, and ends after `Closed`.
   A handler may read it; nothing else competes for it.
 - **Consent timing.** A connected call shows `Disconnected` about 8 s after consent stops and
   fails with `ice_failed` about 16 s after; these defaults are not configurable through
-  `WebRtcAudioCallOptions`.
+  `WebRtcCallOptions`.
 - **Relay candidates.** Every relay candidate is written with `raddr 0.0.0.0 rport 0`; relay-only
   additionally drops the host candidate.
 - **TURN transports and URLs** (code and tests). `IceServerUri` parses RFC 7064 and RFC 7065 URLs: `stun:host[:port]`,
@@ -273,19 +275,19 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   its offer/answer role (`IIceDatagramPathFactory.SetRemoteIceLiteAsync`, `WebRtcMediaGeneration.RemoteIceLite`);
   pairs become valid from its own checks. Verified only against the test suite's ICE-lite agent.
 - **Handler exceptions** (code and tests). A handler that throws before its call ends is reported through
-  `AudioCallHostOptions.HandlerFailed`, or logged at Error by the host (event 1004) when it is unset, and the call ends
-  with `AudioCallEnd.HandlerFaulted`. An exception after the call already ended is not reported.
+  `CallHostOptions.HandlerFailed`, or logged at Error by the host (event 1004) when it is unset, and the call ends
+  with `CallEnd.HandlerFaulted`. An exception after the call already ended is not reported.
 - **Observability** (code and tests). Every component logs through `ILogger` with `[LoggerMessage]` events: Calls
   1000-1199, Media.Sip 2000-2999, Audio.Sip 3000-3299, Carriers 4000-4199, Twilio 4200-4399, WebRTC 5000-5199, RTP
   5200-5399, `HPD-Media.WebRTC` 5700-5799 (TURN relays over TCP and TLS and relay removal 5700-5709 in
   `HPD.Media.WebRTC.FullIceDatagramPathFactory`, the peer connection 5710-5799 in `HPD.Media.WebRTC.WebRtcPeerConnection`),
-  Hosting 6000-6099, AspNetCore 6100-6199; categories are type names such as `HPD.Audio.Calls.AudioCallHost`.
+  Hosting 6000-6099, AspNetCore 6100-6199; categories are type names such as `HPD.Calls.CallHost`.
   The host's call scope is `CallId`, `Route`, `Direction`. Numbers and URIs only at Debug unless `LogCallerIdentity`;
   secrets never. One meter and one activity source, both `HPD.RealtimeMedia`: `hpd.calls.active`, `.admitted`,
   `.refused`, `.ended`, `hpd.call.setup.duration`, `hpd.call.duration`, `hpd.call.audio.packets.lost`,
   `hpd.sip.trunk.registered`, `hpd.sip.authentication.refused`, `hpd.carrier.webhooks.rejected`,
   `hpd.webrtc.unknown_ssrc.dropped` (Counter, `{packet}`, no tags); one span per call,
-  `call.setup`. Health checks `audio-calls-host` and `sip-{name}`. Startup warnings: 3050-3054 (SIP) and 4001/4002
+  `call.setup`. Health checks `calls-host` and `sip-{name}`. Startup warnings: 3050-3054 (SIP) and 4001/4002
   (carriers). Hosting fills the logger and meter factories from DI; without hosting pass `LoggerFactory` on each options
   record. Never write that the library has no logs or metrics, or mention `Trace.TraceError` outside `changelog/`.
 - **Configuration** (code and tests). `AddSip(section)`, `AddTwilio(section)`, and `AddWebRtc(section)` bind
@@ -296,7 +298,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `"Telnyx"` (needs `UserName`, `Password`); explicit keys override the preset. Telnyx numbers are `+E.164`, per the
   provider page fetched 2026-11-29; facts not refetched then are marked "not reconfirmed". No call through either preset
   is verified.
-- **RTCP needs sending.** `Statistics.RoundTripTime` and `Session.RemoteReceptionReport` stay null
+- **RTCP needs sending.** `Statistics.RoundTripTime` and `Pipeline.RemoteReceptionReport` stay null
   until the call has sent RTP (a Sender Report carries them).
 - **Lazy libopus** (code and tests). `RealtimeMediaDefaults.Codecs` is always Opus then PCMU.
   Reading `WebRtc` or `Codecs` loads nothing; the Opus entry's `IsAvailable` loads libopus when a
@@ -306,14 +308,14 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   Do not say Opus accepts only 20 ms.
 - **Pipecat.** Say the JSON follows pipecat's SmallWebRTC shape; do not claim a pipecat client
   was run.
-- **One sink for all calls.** `WebRtcAudioCallEndpoint` gives every call it admits the same
-  options, so one `InboundAudioSink` instance receives frames from every call on that endpoint.
+- **One sink for all calls.** `WebRtcCallEndpoint` gives every call it admits the same
+  options, so one `Audio.InboundAudioSink` instance receives frames from every call on that endpoint.
 - **Host and endpoint lifetime.** The host ends a call when its handler returns and removes it when
   it ends. `MaxCalls = 1` refuses a further new call with `busy` (409). Disposing an endpoint ends
   the calls it admitted with `HostStopped`; the host keeps running. Disposing the host ends every
   call with `HostStopped`.
-- **Pacing** (code and tests). `RtpAudioCallOptions.Pacing` is `new RtpPacingOptions()` (on), so
-  WebRTC calls are paced; `RtpAudioSessionOptions.Pacing` is null (off). A frame written on time
+- **Pacing** (code and tests). `RtpCallOptions.Scheduling` is `new AudioSendScheduling()` (on), so
+  WebRTC calls are paced; `AudioPipelineOptions.Scheduling` is null (off). A frame written on time
   with nothing queued goes out at once; frames written ahead wait and go out one frame duration
   apart; more than 60 ms behind, the schedule moves up instead of bursting. `MaxQueuedDuration`
   (default 2 s, must be positive): beyond it `TryWrite` returns false and `WriteAsync` waits; one
@@ -321,21 +323,21 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   talkspurt start (marker bit, timestamp skips the pause). `FlushAsync` waits until the queue is
   sent; `ClearAsync` drops it and the next frame starts a talkspurt. `WriteAsync` throws
   `InvalidOperationException` only for a frame the encoder refuses or after the call ended.
-  `AudioCall.OutboundAudio` is typed `IAudioSink` and implements `IClearableAudioSink`;
-  `RtpAudioSession.OutboundAudio` is typed `IClearableAudioSink`. A loopback burst of 50 frames
+  `Call.Audio.Outbound` is typed `IAudioSink` and implements `IClearableAudioSink`;
+  `AudioPipeline.OutboundAudio` is typed `IClearableAudioSink`. A loopback burst of 50 frames
   printed 980 ms queued and was sent after about 980 ms. Not verified in Chrome by these docs.
 - **Jitter buffer** (code and tests). `JitterBuffer` (`RtpJitterBufferOptions?`, in
   `HPD.Media.Rtp`) is null (off) on both call and session options. Defaults: `MinDelay` 20 ms,
   `MaxDelay` 200 ms, `InitialDelay` 60 ms, `Adaptive` true, `IdleTimeout` 500 ms; valid when
   0 < Min <= Initial <= Max <= 1 s and IdleTimeout > 0. Validation runs in
-  `RtpAudioSession.StartAsync` (`ArgumentOutOfRangeException`); a `WebRtcAudioCall` turns that into
+  `AudioPipeline.StartAsync` (`ArgumentOutOfRangeException`); a `WebRtcCall` turns that into
   a connect failure with `DtlsFailed`. Playout loop every 10 ms. Lost packet: Opus FEC from the
   next buffered packet when `useinbandfec=1` was negotiated, else decoder concealment, else silence;
   gap (`Silence` step): decoder concealment (fades to silence), else silence. Frames carry
   `RecoveryKind` `PacketLossConcealment`/`ForwardErrorCorrection`, and `AudioFrameFlags.Discontinuity`
   after the remote stream changes or restarts (only with the jitter buffer). `ReceivedRtpPackets`
   counts on arrival; duplicates and late packets add to `DroppedRtpPackets`.
-  `RtpAudioSession.JitterBufferStatistics` is null without a buffer.
+  `AudioPipeline.JitterBufferStatistics` is null without a buffer.
 - **Resampler** (code, tests, and a probe run). Rates 8, 16, 24, 32, 44.1, 48 kHz; 1 or 2 channels;
   20 ms in gives 20 ms out. `Latency` depends on quality and the lower rate: Standard 10.8 / 5.4 /
   3.6 / 2.7 / 2.0 ms and LowLatency 2.3 / 1.1 / 0.8 / 0.6 / 0.4 ms for a lower rate of 8 / 16 / 24
@@ -344,10 +346,10 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   payloadType = null)`: PT 96, or static 10 (44.1 kHz stereo) / 11 (44.1 kHz mono). Frames over
   1200 bytes split into equal packets (48 kHz 20 ms: 2 packets mono, 4 stereo). Not in
   `RealtimeMediaDefaults.Codecs`. Static PTs 0, 8, 9, 10, 11 resolve without an rtpmap.
-- **DTMF** (code and tests). `SendDtmfAsync` checks, in order: null (`ArgumentNullException`),
+- **DTMF** (code and tests). `Dtmf.SendAsync` checks, in order: null (`ArgumentNullException`),
   empty or bad character (`ArgumentException`), tone outside 40 ms to 5 s, default 100 ms
-  (`ArgumentOutOfRangeException`), `CanSendDtmf` false (`NotSupportedException`), not `Connected`
-  (`AudioCallException` with `InvalidState`). `ReadDtmfAsync` readers hold 64 digits, drop oldest.
+  (`ArgumentOutOfRangeException`), `Dtmf.CanSend` false (`NotSupportedException`), not `Connected`
+  (`CallException` with `InvalidState`). `Dtmf.ReadAsync` readers hold 64 digits, drop oldest.
 - **Carrier calls** (code, tests, and a fake-Twilio smoke run of the `HttpListener` and ASP.NET Core
   samples). Webhook: 404 unknown carrier, 400 not a valid form (a repeated key included), 403 empty
   for a bad signature, busy reject at `MaxCalls`, then `Answer` (default connects, query fields become
@@ -376,15 +378,15 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `IClearableAudioSink.QueuedDuration` exceeds the limit; a carrier call's queue includes its estimate
   of the carrier's buffer. Either leg ending sets `EndedBy` and hangs up the other with `HungUp`.
 - **DTMF in Chrome.** Chromium 156, Opus call: `call.sendDtmf('1234#', 100, 70)` arrived as `1234#`, each
-  `Rfc4733` with a 120 ms duration (Chrome rounds to 20 ms packets); server `SendDtmfAsync("9")` on PT 110
+  `Rfc4733` with a 120 ms duration (Chrome rounds to 20 ms packets); server `Dtmf.SendAsync("9")` on PT 110
   `telephone-event/48000` played by Chrome; 0 lost both ways. DTMF on PCMU not run in Chrome.
 - **DTMF timing** (code and tests). Call tones 40 ms to 5 s, default 100 ms; session tones 10 ms to 60 s.
   `RtpDtmfOptions`: `Mode` `Auto`, `Volume` 10, `InterDigitGap` 50 ms, `EndPacketCount` 3 (1-5),
   `SuppressAudioDuringEvents` true, `ReceiveEndTimeout` null = max(5 remote ptime, 250 ms). Generator
   -9/-7 dBm0, 2 ms ramps, 50 ms gap; detector `MinLevelDbm0` -30, twist 8/4 dB, `MinTone`/`MinPause` 40 ms.
   TypeScript `sendDtmf(tones, 100, 70)`, 40-6000 ms, gap >= 30, throws `dtmf_unavailable` synchronously.
-- **SIP media** (code, tests, and PBX interop). `SipSdpNegotiator` and `SipRtpMedia` in `HPD-Audio.Sip` handle SDP and media
-  only and send no SIP messages; `SipAudioCall` runs them behind its session (see **SIP calls**). `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
+- **SIP media** (code, tests, and PBX interop). `SipSdpNegotiator` and `SipRtpMedia` in `HPD-Calls.Sip` handle SDP and media
+  only and send no SIP messages; `SipCall` runs them behind its session (see **SIP calls**). `SipMediaOptions` defaults: PCMU then PCMA, telephone-event on 101, 20 ms ptime, single-codec
   answers, separate RTCP on RTP + 1 (mux answered, not offered), `Sdes` `SdesMode.Off`, latching `Follow`,
   inactivity 30 s / 15 s, idle fill `Silence`, pacing on. `SipRtpMedia.Bind` binds an even/odd pair.
   Interop with Asterisk 22.11.0 (`andrius/asterisk:22.11.0_debian-trixie`) and FreeSWITCH 1.11.3
@@ -401,13 +403,13 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `SipRegistration`, and `SipOptionsPinger`. It references `HPD-Buffers`, `HPD-Media.Diagnostics`, and
   `HPD-Media.Stun`, and no audio package. TLS, digest authentication, registration, NAPTR/SRV, and calls over
   UDP, TCP, and TLS ran between two stacks on loopback and in the Native AOT smoke app. `SipEndpoint` (in
-  `HPD-Audio.Sip`) attaches SIP sessions to `AudioCallHost` as `SipAudioCall`s; an application that brings its own
+  `HPD-Calls.Sip`) attaches SIP sessions to `CallHost` as `SipCall`s; an application that brings its own
   signaling writes a description handler over `SipSdpNegotiator` instead. Proxy, registrar, B2BUA, WebSocket, and
   SCTP are not implemented.
-- **SIP calls** (code and tests). `HPD-Audio.Sip` (namespace `HPD.Audio.Sip`) holds `SipEndpoint`, `SipAudioCall`, and the
+- **SIP calls** (code and tests). `HPD-Calls.Sip` (namespace `HPD.Calls.Sip`) holds `SipEndpoint`, `SipCall`, and the
   trunk types; `HPD-RealtimeMedia` brings it, and `HPD-RealtimeMedia.Hosting` adds `AddSip`. Without hosting, `new SipEndpoint(calls, new SipEndpointOptions { Listeners =
   [...], Trunks = [...], Calls = RealtimeMediaDefaults.Sip })`, then `StartAsync`; name the endpoint `sip`. There is no
-  public `SipAudioCall` constructor. `RealtimeMediaDefaults.Sip` is PCMU then PCMA (no Opus, no G.722: the library has no
+  public `SipCall` constructor. `RealtimeMediaDefaults.Sip` is PCMU then PCMA (no Opus, no G.722: the library has no
   G.722 codec). Incoming: 503 when stopping; 32 s replay of final refusals (Call-ID and From tag); trunk match (403 unknown
   source, 404 number not accepted, 403 caller not allowed; `AcceptCallsWithoutTrunk` admits the first two); digest 401
   (`stale=true`), 400 malformed, 403 wrong, `AuthenticationLimits` 32 failures per 30 s per source then 403 without a
@@ -426,7 +428,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `unreachable`. A peer BYE (any Reason) or CANCEL ends `RemoteHungUp`. Hold: `HoldAsync`/`ResumeAsync` (re-INVITE;
   UPDATE in an early dialog), `SipHoldStyle` `SendOnly`/`Inactive`/`LegacyZeroAddress`, refused re-INVITE throws
   `RenegotiationRejected` and leaves the call unchanged. Transfer: `TransferAsync(string)` (REFER, `Timeout` 30 s,
-  `HangUpWait` 2 s) and `TransferAsync(SipAudioCall)` (Replaces); outcomes `Succeeded`, `Failed`, `Rejected`, `TimedOut`,
+  `HangUpWait` 2 s) and `TransferAsync(SipCall)` (Replaces); outcomes `Succeeded`, `Failed`, `Rejected`, `TimedOut`,
   `NoSubscription`, `CallEnded`, `Unknown`; incoming REFER via `TransferRequested` (default 603; 500 late; 491 during a
   transfer); incoming Replaces answered without the hook. INFO DTMF (`dtmf-relay`, `dtmf`) published as `SipInfo`,
   deduplicated with RFC 4733 within 150 ms. `Encryption` `Off` by default; keys only over TLS unless
@@ -441,29 +443,31 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `IceStunMessageClass`.
 - **SDES** (code and tests). Eight suites; offered by default (when on) 128_80, 256_80, 128_32; all eight
   accepted. Keys travel in SDP: `Required` is meaningful only over SIP TLS. Lifetime absent = 2^48 SRTP /
-  2^31 SRTCP; `KeyExpired` status and `RtpSessionAlert.KeyExpired`. Rekey grace 2 s.
-- **Media timeout.** `SipAudioCall` sets `Inactivity` by default (30 s, 15 s, suspended while either side holds)
-  and fails with `media_timeout` after BYE `Reason: Q.850;cause=102`. `WebRtcAudioCall` sets none and relies on ICE
-  consent. Raw sessions and `SipRtpMedia` report `RtpSessionAlert.MediaTimeout` through `Alert` without failing anything.
-- **Session keying.** `RtpAudioSession.StartAsync` never returns null; a keying failure throws.
-  `session.Keying` is the keying it started with: `RtpKeying.None`, `RtpKeying.Sdes(material)`, or
-  `RtpKeying.ProtectedByPath` (plaintext at the session; the path, an `IRtpStreamPath`, applies SRTP; `RtcpPath`
-  must be null). A `WebRtcAudioCall`'s session runs on its peer connection's stream with `ProtectedByPath`; what
-  DTLS negotiated is `call.PeerConnection.Handshake` (`SecureHandshakeResult?`: `LocalRole`,
-  `NegotiatedSrtpProfile`). Never write `DtlsSrtpKeying` outside `changelog/`.
+  2^31 SRTCP; `KeyExpired` status and `RtpTransportAlert.KeyExpired`. Rekey grace 2 s.
+- **Media timeout.** `SipCall` sets `Inactivity` by default (30 s, 15 s, suspended while either side holds)
+  and fails with `media_timeout` after BYE `Reason: Q.850;cause=102`. `WebRtcCall` sets none and relies on ICE
+  consent, and so does `LiveKitCall`; RTP silence is a normal state on those routes. A raw `RtpTransport` and `SipRtpMedia` report
+  `RtpTransportAlert.MediaTimeout` through `Alert` without failing anything.
+- **Keying.** `AudioPipeline.Start` never returns null, and a keying failure surfaces on the transport.
+  `RtpTransportOptions.Keying` is `RtpKeying.None`, `RtpKeying.Sdes(material)`, or `RtpKeying.Srtp(factory)` (or null
+  while keys are pending). A `WebRtcCall`'s pipeline runs on its transceiver's `Sender` and `Receiver`; the
+  connection keys its transport with `Srtp(factory)` once DTLS completes; what DTLS negotiated is
+  `call.PeerConnection.Handshake` (`SecureHandshakeResult?`: `LocalRole`, `NegotiatedSrtpProfile`). Never write
+  `DtlsSrtpKeying` outside `changelog/`.
 - **Peer connection** (code and tests). `WebRtcPeerConnection` (`HPD.Media.WebRTC`) is the bundled connection every
-  `WebRtcAudioCall` runs on (`call.PeerConnection`): one ICE path, one DTLS association, SRTP per SSRC, audio
+  `WebRtcCall` runs on (`call.PeerConnection`): one ICE path, one DTLS association, SRTP per SSRC, audio
   transceivers with mids `"0"`, `"1"`, ... never reused, Unified Plan with BUNDLE, rtcp-mux, trickle, `a=msid`,
-  `a=ssrc` cname, `ssrc-audio-level` (id 1) and `sdes:mid` (id 4) extensions, generic NACK (last 512 packets, each
-  resent at most once per 100 ms). Offers are numbered (`OfferId`); stale answers are ignored. Glare follows
-  `Polite` (default true). Unknown SSRCs are held `UnknownSsrc.HoldTime` 1 s, at most 64 packets, then dropped and
+  `a=ssrc` cname, `ssrc-audio-level` (id 1) and `sdes:mid` (id 4) extensions registered once for the connection,
+  session-level `a=extmap-allow-mixed` in an offer, generic NACK (the transport keeps the last 512 audio packets in plaintext and
+  protects each again at resend, at most once per 100 ms). Offers are numbered (`OfferId`); stale answers are ignored. Glare follows
+  `Polite` (default true). Unknown SSRCs are held `Transport.UnknownSsrc.HoldTime` 1 s, at most 64 packets, then dropped and
   counted. Trickle end to end: checks start as soon as pairs exist; candidates found after ICE connected are still
   trickled. ICE restart: `CreateOfferAsync(iceRestart: true)` or a remote restart offer; media stays on the old pair
   until the new one is selected; `SetIceServers` applies at the next restart. Unusable remote candidates (not UDP, such as ICE-TCP
   `tcp`, or unparsable) are ignored in descriptions (`IgnoredCandidateCount`, event 5737) and in
-  `AddRemoteCandidateAsync` (event 5735), never thrown or refused. A session on a stream takes its RTCP CNAME from
-  `IRtpStreamPath.CanonicalName` when `RtpAudioSessionOptions.CanonicalName` is null. Verified between HPD peers in the test
-  suite; the peer connection on its own is not verified against a browser or a media server by these docs.
+  `AddRemoteCandidateAsync` (event 5735), never thrown or refused. The transport writes the connection's CNAME into the RTCP of
+  every sender. Video is refused with `NotSupportedException("video media is not supported")`; write that video is not yet
+  supported, and never that it is. Verified between HPD peers in the test suite; the peer connection on its own is not verified against a browser or a media server by these docs.
 
 ## Pages already written
 
@@ -472,12 +476,12 @@ Link to these and stay consistent with them. Read the ones your pages build on b
 - Start Here: `getting-started/index`, `answer-a-browser-call` (the 25-line echo server with a
   plain RTCPeerConnection page), `call-from-the-browser`, `work-with-audio`, `answer-a-phone-call`
   (the Twilio echo server with DTMF), `answer-a-sip-trunk` (generic host, a Telnyx preset), `place-a-phone-call`
-  (`IAudioCallDialer`), `troubleshooting`.
-- Concepts: `how-a-call-works`, `signaling`, `connecting`, `securing`, `realtime-networking`,
+  (`ICallDialer`), `troubleshooting`.
+- Concepts: `how-a-call-works`, `call-model`, `signaling`, `connecting`, `securing`, `realtime-networking`,
   `audio-frames`, `glossary`.
 - Guides: `choose-a-route` (carrier media streams, SIP trunks, a PBX), `play-audio` (`PlayAsync`, sources, barge-in),
   `playback-progress` (`Playback`, marks, the clear cut), `call-identity` (`From`, `To`, `Route`, `IdentifyCaller`),
-  `aspnet-core` (`AddAudioCalls`, `MapAudioCalls`, identity, lifetime), `aspnet-core-routes` (OpenAPI, authorization, rate
+  `aspnet-core` (`AddCalls`, `MapCalls`, identity, lifetime), `aspnet-core-routes` (OpenAPI, authorization, rate
   limits, HTTPS, CORS), `generic-host` (SIP without a web server), `configuration` (sections, values, secrets,
   validation), `observability` (logs, metrics, traces, health checks, OpenTelemetry), `deploy-a-phone-service` (public
   address, ports, TLS, several instances, startup warnings), `sip-ring-and-answer`, `sip-other-providers`,
@@ -490,20 +494,21 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `network-scenarios`, `firewalls-and-ports`, `turn-and-relay`, `containers`, `native-aot`,
   `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout),
   `resample-audio` (voice agent and barge-in), `allocation-free-audio`, `other-web-frameworks`,
-  `debugging-a-call`, `rtp-audio-session`, `ice-agent`, `sdp-negotiation`, `srtp`,
-  `rtp-and-rtcp`, `dtmf`, `sip-media`, `srtp-sdes`.
+  `debugging-a-call`, `audio-pipeline`, `ice-agent`, `sdp-negotiation`, `srtp`,
+  `rtp-and-rtcp`, `dtmf`, `sip-media`, `srtp-sdes`, `migrating-to-3`.
 - Clients: `clients/index`, `clients/typescript/index`, `clients/generate-a-client`,
   `clients/pipecat`.
-- Reference: `index` (packages), `audio-call` (including DTMF, identity, `PlayAsync`, and playback), `audio-call-host`,
-  `audio-call-dialer`, `hosting-extensions` (every hosting method), `configuration-schema` (every key),
-  `metrics-and-events` (every instrument, log event, and health check), `peer-connection` (`WebRtcPeerConnection`), `webrtc-audio-call`,
-  `webrtc-audio-call-endpoint`, `carrier-audio-call`, `carrier-call-endpoint` (including `Carrier`,
+- Reference: `index` (packages), `call` (including `call.Audio`, `call.Dtmf`, identity, `Audio.PlayAsync`, and playback), `call-host`,
+  `call-dialer`, `hosting-extensions` (every hosting method), `configuration-schema` (every key),
+  `metrics-and-events` (every instrument, log event, and health check), `peer-connection` (`WebRtcPeerConnection`),
+  `rtp-transport` (`RtpTransport`), `webrtc-call`,
+  `webrtc-call-endpoint`, `carrier-call`, `carrier-call-endpoint` (including `Carrier`,
   `ICarrierProtocol`, and dialing), `twilio-carrier`, `audio-bridge`, `audio-resampling`, `failure-reasons`, `signaling-api`, `typescript-client-api`,
   `standards`, `native-libopus`, `compatibility`, `sip-sdp-negotiator`, `sdes`, `sip-stack`, `sip-invite-session`,
-  `sip-registration`, `sip-dns`, `sip-digest`, `sip-audio-call`, `sip-endpoint` (including `AddSip` and
+  `sip-registration`, `sip-dns`, `sip-digest`, `sip-call`, `sip-endpoint` (including `AddSip` and
   `RealtimeMediaDefaults.Sip`), `sip-trunks` (including the presets).
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-11-29-developer-experience`, `changelog/2026-11-29-sip-calls`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-12-20-realtime-media-3`, `changelog/2026-11-29-developer-experience`, `changelog/2026-11-29-sip-calls`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 
@@ -518,32 +523,32 @@ dotnet add package HPD-RealtimeMedia.Hosting
 npm install @hpd/realtime-media-client
 ```
 
-`HPD-RealtimeMedia` brings every call kind, including carriers and Twilio (`HPD-Audio.Carriers.Twilio`).
-`HPD-RealtimeMedia.Hosting` (generic host, `AddAudioCalls`, `AddSip`) brings `HPD-RealtimeMedia`, and
-`HPD-RealtimeMedia.AspNetCore` (`AddWebRtc`, `AddTwilio`, `MapAudioCalls`) brings both. Never tell readers to add
-`HPD-Audio.Carriers.Twilio` beside either of them.
+`HPD-RealtimeMedia` brings every call kind, including carriers and Twilio (`HPD-Calls.Carriers.Twilio`).
+`HPD-RealtimeMedia.Hosting` (generic host, `AddCalls`, `AddSip`) brings `HPD-RealtimeMedia`, and
+`HPD-RealtimeMedia.AspNetCore` (`AddWebRtc`, `AddTwilio`, `MapCalls`) brings both. Never tell readers to add
+`HPD-Calls.Carriers.Twilio` beside either of them.
 
-SIP calls, SIP media, and SIP signaling arrive through `HPD-RealtimeMedia`: it references `HPD-Audio.Sip`, which
+SIP calls, SIP media, and SIP signaling arrive through `HPD-RealtimeMedia`: it references `HPD-Calls.Sip`, which
 brings `HPD-Media.Sip` (with `HPD-Media.Stun`) and `HPD-Media.Sdes`. A project without `HPD-RealtimeMedia` adds the
 layer it uses:
 
 ```bash
-dotnet add package HPD-Audio.Sip
+dotnet add package HPD-Calls.Sip
 dotnet add package HPD-Media.Sip
 ```
 
-Resampling arrives through `HPD-Audio.Calls`, so every package with calls brings it; a project that uses the resampler
+Resampling arrives through `HPD-Calls`, so every package with calls brings it; a project that uses the resampler
 without any of them adds it:
 
 ```bash
 dotnet add package HPD-Audio.Resampling
 ```
 
-Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.RealtimeMedia.Hosting`, `HPD.Audio.Calls`,
-`HPD.Audio.Rtp`, `HPD.Audio.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
-`HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Audio.Carriers`, `HPD.Audio.Carriers.Twilio`,
+Namespaces: `HPD.RealtimeMedia`, `HPD.RealtimeMedia.AspNetCore`, `HPD.RealtimeMedia.Hosting`, `HPD.Calls`,
+`HPD.Audio.Rtp`, `HPD.Calls.Rtp`, `HPD.Calls.WebRTC`, `HPD.Audio.Primitives`, `HPD.Audio.Codecs`,
+`HPD.Audio.Codecs.Opus`, `HPD.Audio.Resampling`, `HPD.Calls.Carriers`, `HPD.Calls.Carriers.Twilio`,
 `HPD.Audio.Bridging`, `HPD.Media.Rtp`, `HPD.Media.WebRTC`,
-`HPD.Media.Transport`, `HPD.Media.Sdp`, `HPD.Audio.Sip`, `HPD.Media.Sdes`, `HPD.Media.Srtp`, `HPD.Media.Sip`,
+`HPD.Media.Transport`, `HPD.Media.RtpTransport`, `HPD.Media.Sdp`, `HPD.Calls.Sip`, `HPD.Media.Sdes`, `HPD.Media.Srtp`, `HPD.Media.Sip`,
 `HPD.Media.Stun`.
 
 Requirements to state: .NET 10 or later. A browser with WebRTC (verified with Chrome). For phone
@@ -562,38 +567,39 @@ Paths below are absolute. `FW` is
 | Topic | Read |
 | --- | --- |
 | Overview, getting started, signaling, clients, libopus | `RM/README.md` |
-| The call model: states, failures, ends, statistics, shared options | `RM/src/HPD-Audio.Calls/AudioCall.cs` |
-| The host, handler, and host options | `RM/src/HPD-Audio.Calls/AudioCallHost.cs` |
-| RTP calls, RTP options, codec presets, keying | `RM/src/HPD-Audio.Rtp/RtpAudioCall.cs` |
-| The RTP audio session (lower level) and its media map | `RM/src/HPD-Audio.Rtp/RtpAudioSession.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMap.cs` |
-| The WebRTC call and its options | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCall.cs` |
-| The bundled peer connection | `RM/src/HPD-Media.WebRTC/PeerConnection/` (`WebRtcPeerConnection.cs`, `.Negotiation.cs`, `WebRtcPeerConnectionTypes.cs`, `WebRtcMediaStream.cs`, `WebRtcHeaderExtensions.cs`, `WebRtcPeerConnectionLog.cs`), `RM/src/HPD-Audio.Rtp/RtpAudioCall.cs` (`RtpKeying.ProtectedByPath`) |
-| The endpoint and its JSON types | `RM/src/HPD-Audio.WebRTC/WebRtcAudioCallEndpoint.cs` |
+| The call model: states, failures, ends, statistics, shared options | `RM/src/HPD-Calls/Call.cs` |
+| The host, handler, and host options | `RM/src/HPD-Calls/CallHost.cs` |
+| RTP calls, RTP options, codec presets | `RM/src/HPD-Calls.Rtp/RtpCall.cs` |
+| The RTP transport: senders, receivers, parameters, pacer, RTCP, keying | `RM/src/HPD-Media.RtpTransport/` (`RtpTransport.cs`, `RtpSender.cs`, `RtpReceiver.cs`, `RtpParameters.cs`, `RtpTransportOptions.cs`, `RtpTransportTypes.cs`, `RtpKeying.cs`, `RtpPacer.cs`, `RtpHeaderExtensions.cs`, `README.md`) |
+| The audio pipeline (lower level) and its media map | `RM/src/HPD-Audio.Rtp/AudioPipeline.cs`, `RM/src/HPD-Audio.Rtp/AudioPipelineOptions.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMap.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMapSide.cs`, `RM/src/HPD-Audio.Rtp/README.md` |
+| The WebRTC call and its options | `RM/src/HPD-Calls.WebRTC/WebRtcCall.cs` |
+| The bundled peer connection | `RM/src/HPD-Media.WebRTC/PeerConnection/` (`WebRtcPeerConnection.cs`, `.Negotiation.cs`, `WebRtcPeerConnectionTypes.cs`, `WebRtcCapabilities.cs`, `WebRtcNegotiatedMedia.cs`, `WebRtcPeerConnectionLog.cs`), `RM/src/HPD-Media.RtpTransport/RtpKeying.cs` |
+| The endpoint and its JSON types | `RM/src/HPD-Calls.WebRTC/WebRtcCallEndpoint.cs` |
 | Defaults (DTLS, codecs, Opus version) | `RM/src/HPD-RealtimeMedia/RealtimeMediaDefaults.cs` |
-| SDP audio offer/answer | `RM/src/HPD-Media.Sdp/SdpAudioNegotiation.cs` |
+| SDP offer/answer of one RTP section | `RM/src/HPD-Media.Sdp/SdpMediaNegotiator.cs`, `RM/src/HPD-Media.Sdp/SdpFormatRules.cs`, `RM/src/HPD-Media.Rtp.Audio.Sdp/AudioSdpFormatRules.cs` |
 | DTLS for calls | `RM/src/HPD-Media.Dtls.BouncyCastle/BouncyCastleDtlsSrtpHandshake.cs` (`ForCalls`) |
 | ASP.NET Core builder, mapping, problem JSON, OpenAPI, Twilio and WebRTC settings | `RM/src/HPD-RealtimeMedia.AspNetCore/*.cs`, `Configuration/` |
-| Generic host: `AddAudioCalls`, `AddSip`, SIP settings, health checks, front ends | `RM/src/HPD-RealtimeMedia.Hosting/` (`AudioCallsServiceCollectionExtensions.cs`, `SipAudioCallsBuilderExtensions.cs`, `AudioCallsHealthChecks.cs`, `IAudioCallsBuilder.cs`, `Configuration/`) |
-| Identity, dialing, handlers, audio helpers, playback | `RM/src/HPD-Audio.Calls/` (`AudioCallIdentity.cs`, `IAudioCallDialer.cs`, `IAudioCallHandler.cs`, `AudioCall.Audio.cs`, `AudioCallPlayback.cs`, `PhoneNumber.cs`), `RM/src/HPD-Audio.Primitives/` (`AudioSources.cs`, `WavAudioSource.cs`) |
-| Metrics, traces, logs | `RM/src/HPD-Audio.Calls/AudioCallDiagnostics.cs`, each package's `[LoggerMessage]` classes (`SipEndpointLog.cs`, `HPD-Media.Sip/Diagnostics/Logging/`, `CarrierDiagnostics.cs`, `WebRtcLog.cs`, `RtpAudioSessionLog.cs`) |
+| Generic host: `AddCalls`, `AddSip`, SIP settings, health checks, front ends | `RM/src/HPD-RealtimeMedia.Hosting/` (`CallsServiceCollectionExtensions.cs`, `SipCallsBuilderExtensions.cs`, `CallsHealthChecks.cs`, `ICallsBuilder.cs`, `Configuration/`) |
+| Identity, dialing, handlers, audio helpers, playback | `RM/src/HPD-Calls/` (`CallIdentity.cs`, `ICallDialer.cs`, `ICallHandler.cs`, `CallAudio.cs`, `CallDtmf.cs`, `AudioPlayback.cs`, `PhoneNumber.cs`), `RM/src/HPD-Audio.Primitives/` (`AudioSources.cs`, `WavAudioSource.cs`) |
+| Metrics, traces, logs | `RM/src/HPD-Calls/CallDiagnostics.cs`, each package's `[LoggerMessage]` classes (`SipEndpointLog.cs`, `HPD-Media.Sip/Diagnostics/Logging/`, `CarrierDiagnostics.cs`, `WebRtcLog.cs`, `AudioPipelineLog.cs`, `HPD-Media.RtpTransport/RtpTransportLog.cs`) |
 | Hosting proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.Hosting.Tests/`, `.../HPD.RealtimeMedia.AspNetCore.Tests/` |
-| The signaling contract | `RM/contracts/hpd-realtime-media-v2.json` |
-| Carrier calls, the endpoint, tokens, the `Carrier` base | `RM/src/HPD-Audio.Carriers/` (`CarrierAudioCall.cs`, `CarrierCallEndpoint.cs`, `Carrier.cs`, `CarrierProtocol.cs`, `CarrierAudioCallOptions.cs`, `CarrierStreamToken.cs`) |
-| Twilio | `RM/src/HPD-Audio.Carriers.Twilio/` (`TwilioCarrier.cs`, `TwilioCarrierOptions.cs`, `TwilioProtocol.cs`, `TwilioSignature.cs`) |
+| The signaling contract | `RM/contracts/hpd-realtime-media-v3.json` |
+| Carrier calls, the endpoint, tokens, the `Carrier` base | `RM/src/HPD-Calls.Carriers/` (`CarrierCall.cs`, `CarrierCallEndpoint.cs`, `Carrier.cs`, `CarrierProtocol.cs`, `CarrierCallOptions.cs`, `CarrierStreamToken.cs`) |
+| Twilio | `RM/src/HPD-Calls.Carriers.Twilio/` (`TwilioCarrier.cs`, `TwilioCarrierOptions.cs`, `TwilioProtocol.cs`, `TwilioSignature.cs`) |
 | Bridging | `RM/src/HPD-Audio.Bridging/AudioBridge.cs` |
-| Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierAudioCallsBuilderExtensions.cs`, `CarrierRoutes.cs`, `CarrierFrontEnd.cs` |
+| Carrier mapping in ASP.NET Core | `RM/src/HPD-RealtimeMedia.AspNetCore/CarrierCallsBuilderExtensions.cs`, `CarrierRoutes.cs`, `CarrierFrontEnd.cs` |
 | Twilio conformance fixtures | `RM/contracts/conformance/carriers/twilio.json` |
-| SIP media: negotiator, media binding, options | `RM/src/HPD-Audio.Sip/` (`SipSdpNegotiator.cs`, `SipRtpMedia.cs`, `SipMediaOptions.cs`, `SipMediaTypes.cs`, `SipMediaEnums.cs`, `README.md`) |
-| SIP calls: the call, the endpoint, trunks | `RM/src/HPD-Audio.Sip/Calls/`, `RM/src/HPD-Audio.Sip/Endpoint/`, `RM/src/HPD-Audio.Sip/Trunks/` (including `SipTrunkPresets.cs`), `RM/src/HPD-RealtimeMedia.Hosting/SipAudioCallsBuilderExtensions.cs` |
-| SIP calls proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Sip.Tests/` (`Calls/`, `Endpoint/`, `Trunks/`), `.../HPD.RealtimeMedia.Hosting.Tests/` |
+| SIP media: negotiator, media binding, options | `RM/src/HPD-Calls.Sip/` (`SipSdpNegotiator.cs`, `SipRtpMedia.cs`, `SipMediaOptions.cs`, `SipMediaTypes.cs`, `SipMediaEnums.cs`, `README.md`) |
+| SIP calls: the call, the endpoint, trunks | `RM/src/HPD-Calls.Sip/Calls/`, `RM/src/HPD-Calls.Sip/Endpoint/`, `RM/src/HPD-Calls.Sip/Trunks/` (including `SipTrunkPresets.cs`), `RM/src/HPD-RealtimeMedia.Hosting/SipCallsBuilderExtensions.cs` |
+| SIP calls proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Calls.Sip.Tests/` (`Calls/`, `Endpoint/`, `Trunks/`), `.../HPD.RealtimeMedia.Hosting.Tests/` |
 | SIP signaling: stack, sessions, registration, DNS, digest | `RM/src/HPD-Media.Sip/` (`Ua/`, `Sessions/`, `Dns/`, `Auth/`, `Transport/`, `Diagnostics/`, `README.md`); SIP telemetry in `RM/src/HPD-Media.Diagnostics/SipTelemetry.cs` |
 | STUN codec | `RM/src/HPD-Media.Stun/` (`StunMessage.cs`, `StunBindingMessage.cs`, `StunSaslPrep.cs`, `README.md`) |
 | SIP signaling proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Sip.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.AotSmoke.App/SipSignalingSmoke.cs` |
-| SDES | `RM/src/HPD-Media.Sdes/` (`SdesCrypto.cs`, `SdesCryptoSuites.cs`), `RM/src/HPD-Audio.Rtp/RtpKeying.Sdes.cs` |
-| Session options for SIP media, DTMF, latching | `RM/src/HPD-Audio.Rtp/RtpAudioSessionOptions.cs`, `RtpSessionTypes.cs`, `RtpAudioMediaMap.cs` |
-| DTMF tones and dedup | `RM/src/HPD-Audio.Calls/DtmfToneGenerator.cs`, `DtmfToneDetector.cs`, `DtmfDeduplicator.cs` |
-| PBX interop results | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Sip.Tests/Interop/README.md` |
-| Carrier and bridge behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Carriers.Tests/`, `.../HPD.Audio.Carriers.Twilio.Tests/`, `.../HPD.Audio.Bridging.Tests/`, `.../HPD.RealtimeMedia.AspNetCore.Tests/CarrierCallHttpTests.cs` |
+| SDES | `RM/src/HPD-Media.Sdes/` (`SdesCrypto.cs`, `SdesCryptoSuites.cs`), `RM/src/HPD-Media.RtpTransport/RtpKeying.cs` |
+| Options for SIP media, DTMF, latching | `RM/src/HPD-Audio.Rtp/AudioPipelineOptions.cs`, `RM/src/HPD-Media.RtpTransport/RtpTransportOptions.cs`, `RtpLatchingTypes.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioMediaMap.cs` |
+| DTMF tones and dedup | `RM/src/HPD-Calls/DtmfToneGenerator.cs`, `DtmfToneDetector.cs`, `DtmfDeduplicator.cs` |
+| PBX interop results | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Calls.Sip.Tests/Interop/README.md` |
+| Carrier and bridge behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Calls.Carriers.Tests/`, `.../HPD.Calls.Carriers.Twilio.Tests/`, `.../HPD.Audio.Bridging.Tests/`, `.../HPD.RealtimeMedia.AspNetCore.Tests/CarrierCallHttpTests.cs` |
 | Carrier design and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - telephony/T-S3-carrier-calls-design.md` |
 | Signaling examples (bodies, refusals) | `RM/contracts/conformance/signaling.json` |
 | Audio frames and formats | `RM/src/HPD-Audio.Primitives/` (grep `AudioFrame`, `AudioFormat`, `IAudioSource`, `IAudioSink`, `AudioReadResult`) |
@@ -602,10 +608,11 @@ Paths below are absolute. `FW` is
 | L16, decoder capabilities, loss concealment | `RM/src/HPD-Audio.Codecs/L16Codec.cs`, `RM/src/HPD-Audio.Codecs/PcmLossConcealer.cs`, `RM/src/HPD-Audio.Codecs/AudioCodecs.cs` |
 | Resampling | `RM/src/HPD-Audio.Resampling/` |
 | The jitter buffer core | `RM/src/HPD-Media.Rtp/RtpJitterBuffer.cs` |
-| Pacing, the jitter buffer in a session | `RM/src/HPD-Audio.Rtp/RtpAudioSession.cs` (`RtpPacingOptions`, `OutboundAudioSink`, `PlayOutLocked`), `RM/src/HPD-Audio.Rtp/RtpAudioInboundPump.cs` (`Conceal`, `PlayGap`) |
-| DTMF and `ClearOutboundAudioAsync` | `RM/src/HPD-Audio.Calls/Dtmf.cs`, `RM/src/HPD-Audio.Calls/AudioCall.cs` |
+| Send scheduling, the jitter buffer in a pipeline | `RM/src/HPD-Audio.Rtp/AudioPipelineOptions.cs` (`AudioSendScheduling`), `AudioPipeline.Outbound.cs`, `RM/src/HPD-Audio.Rtp/RtpAudioInboundPump.cs` (`Conceal`, `PlayGap`) |
+| The pacer | `RM/src/HPD-Media.RtpTransport/RtpPacer.cs` |
+| DTMF and `Audio.ClearAsync` | `RM/src/HPD-Calls/Dtmf.cs`, `RM/src/HPD-Calls/CallDtmf.cs`, `RM/src/HPD-Calls/CallAudio.cs` |
 | ICE, STUN, TURN options | `RM/src/HPD-Media.WebRTC/WebRtcContracts.cs` (large; grep `IceServerOptions`, `IceGatheringPolicy`, `IceDatagramPathOptions`) |
-| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcAudioCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcAudioCallHttpTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Audio.Calls.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/RtpAudioSessionTests.cs`, `.../RtpAudioSessionPacingTests.cs`, `.../RtpAudioSessionJitterBufferTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Rtp.Tests.Vectors/RtpJitterBufferTests.cs` |
+| Behavior proven by tests | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/WebRtcCallTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.RealtimeMedia.AspNetCore.Tests/WebRtcCallHttpTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Calls.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.RtpTransport.Tests/`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Dtls.BouncyCastle.Tests/MediaSessionTests.cs`, `.../MediaSessionSchedulingTests.cs`, `.../MediaSessionJitterBufferTests.cs`, `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.Rtp.Tests.Vectors/RtpJitterBufferTests.cs` |
 | A complete server and page used against Chrome | `FW/dotnet/shared/test/HPD-RealtimeMedia/HPD.Media.WebRTC.BrowserHarness/Program.cs` and `index.html` |
 | The TypeScript client | `FW/typescript/hpd-realtime-media-client/src/call.ts`, `src/http.ts`, `src/generated/models.ts`, `src/generated/services.ts`, `README.md`, `test/call.test.mjs` |
 | Design reasons and known limits (internal; do not quote section or slice names) | `/Users/localdmluser/Desktop/HPD-Agent-InternalDocs/HPD-AI-Framework/HPD.Audio/investigation - webrtc/L4-remaining-implementation-proposal.md` |

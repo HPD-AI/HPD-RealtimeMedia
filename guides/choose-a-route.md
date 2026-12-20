@@ -4,7 +4,7 @@ This guide compares the three ways a phone call reaches your server: a carrier's
 
 ## When To Use This
 
-Read it before you sign up with a provider. Whatever the route, your code is the same: one handler for every call, the same `AudioCall`, and one [`IAudioCallDialer`](/getting-started/place-a-phone-call) to place calls. What differs is what you configure, where your server must be reachable, and which telephony features the route carries.
+Read it before you sign up with a provider. Whatever the route, your code is the same: one handler for every call, the same `Call`, and one [`ICallDialer`](/getting-started/place-a-phone-call) to place calls. What differs is what you configure, where your server must be reachable, and which telephony features the route carries.
 
 ## The Three Routes
 

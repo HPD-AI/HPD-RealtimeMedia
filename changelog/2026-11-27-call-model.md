@@ -158,7 +158,7 @@ Then rename the remaining types with the tables above. A handler that read the e
 
 ## Next
 
-- [AudioCall](/reference/audio-call): the call model in full.
-- [AudioCallHost](/reference/audio-call-host): handlers, limits, and handler failures.
-- [RTP Audio Session](/guides/rtp-audio-session): the session and its keying.
+- [AudioCall](/reference/call): the call model in full.
+- [AudioCallHost](/reference/call-host): handlers, limits, and handler failures.
+- [RTP Audio Session](/guides/audio-pipeline): the session and its keying.
 - [Call Options](/guides/call-options): the three option levels.

@@ -12,19 +12,19 @@ npm install @hpd/realtime-media-client
 ```
 
 The package is ES modules only. Its entry point exports the hand-written runtime
-(`RealtimeAudioCall`, `RealtimeMediaError`, `sendSignaling`, `errorFromResponse`) and the code
+(`RealtimeCall`, `RealtimeMediaError`, `sendSignaling`, `errorFromResponse`) and the code
 generated from the signaling contract (`sendOffer`, `sendCandidates`, `signalingPath`, and the
 models). Every export is listed in the [TypeScript Client API](/reference/typescript-client-api).
 
 ## Connect
 
-`RealtimeAudioCall.connect` opens the microphone, creates the peer connection, sends the offer,
+`RealtimeCall.connect` opens the microphone, creates the peer connection, sends the offer,
 and applies the answer:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   iceServers: [{ urls: 'stun:stun.example.com' }],
   reconnect: { attempts: 5, delayMs: 250 },
@@ -39,7 +39,7 @@ microphone it opened) and rejects with a `RealtimeMediaError`.
 
 ## Options
 
-`RealtimeAudioCallOptions` extends `SignalingOptions`. Every option is optional.
+`RealtimeCallOptions` extends `SignalingOptions`. Every option is optional.
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -67,13 +67,13 @@ Pass a function when the value changes, such as a token that expires. It is awai
 `POST`, `PATCH`, and `DELETE`:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
 async function currentToken(): Promise<string> {
   return 'token-from-your-auth-code';
 }
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   headers: async () => ({ Authorization: `Bearer ${await currentToken()}` }),
 });
@@ -95,12 +95,12 @@ If no microphone API exists, or opening the microphone fails (for example, the u
 permission), `connect` rejects with reason `media_unavailable`.
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
 const microphone = await navigator.mediaDevices.getUserMedia({
   audio: { echoCancellation: true, noiseSuppression: true },
 });
-const call = await RealtimeAudioCall.connect({ microphone });
+const call = await RealtimeCall.connect({ microphone });
 // The call never stops this stream; stop it yourself after close().
 await call.close();
 microphone.getTracks().forEach(track => track.stop());
@@ -119,8 +119,8 @@ keep an element playing if you route the stream through an `AudioContext`.
 
 ## The Call Lifecycle
 
-`call.state` is a `RealtimeAudioCallState`, with the same names as the server's
-`AudioCallState`: `new`, `connecting`, `connected`, `disconnected`, `failed`, and `closed`.
+`call.state` is a `RealtimeCallState`, with the same names as the server's
+`CallState`: `new`, `connecting`, `connected`, `disconnected`, `failed`, and `closed`.
 The `state` event fires once per change; setting the same state twice fires nothing.
 
 With the default reconnect policy:
@@ -169,14 +169,14 @@ handler is caught and ignored, so it cannot break the call.
 
 | Event | Value | Fires when |
 | --- | --- | --- |
-| `state` | `RealtimeAudioCallState` | The state changes. Never twice in a row with the same value. |
+| `state` | `RealtimeCallState` | The state changes. Never twice in a row with the same value. |
 | `track` | `MediaStream` | A remote track arrives, after playback is attached. The stream is also in `call.remoteAudio`. A replacement peer connection fires it again. |
 | `error` | `RealtimeMediaError` | A `PATCH` with trickled candidates fails, an automatic recovery attempt fails, or the server refuses the hang-up with a reason other than `unknown_call`. Not for errors that `connect` or `restart` throw. |
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({ playback: false });
+const call = await RealtimeCall.connect({ playback: false });
 const stopWatching = call.on('track', stream => {
   const element = document.querySelector<HTMLAudioElement>('#remote')!;
   element.srcObject = stream;
@@ -215,9 +215,9 @@ queue.
 It resolves once the answer is applied:
 
 ```ts
-import { RealtimeAudioCall, RealtimeMediaError } from '@hpd/realtime-media-client';
+import { RealtimeCall, RealtimeMediaError } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect();
+const call = await RealtimeCall.connect();
 window.addEventListener('online', async () => {
   try {
     await call.restart();
@@ -265,7 +265,7 @@ candidate does not trigger it; it arrives on the `error` event. See
 
 ## Stats
 
-`stats()` reads the peer connection's `getStats()` and returns a `RealtimeAudioCallStats`. It skips
+`stats()` reads the peer connection's `getStats()` and returns a `RealtimeCallStats`. It skips
 reports whose `kind` is not `audio`.
 
 | Field | From report type | Browser field |
@@ -281,9 +281,9 @@ Values are passed through as the browser reports them. A field the browser does 
 left out.
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect();
+const call = await RealtimeCall.connect();
 const timer = setInterval(async () => {
   const { roundTripTime, packetsLost, jitter, codec } = await call.stats();
   console.log({ roundTripTime, packetsLost, jitter, codec });
@@ -299,12 +299,12 @@ See [Call Quality](/guides/call-quality) for the server's view of the same call.
 
 `sendDtmf(tones, durationMs = 100, gapMs = 70)` plays keypad digits through the audio sender's
 `RTCDTMFSender` as RFC 4733 telephone events. The server offers telephone-event beside each codec,
-so this works whenever the call sends audio, and the server reads the digits with `ReadDtmfAsync`:
+so this works whenever the call sends audio, and the server reads the digits with `Dtmf.ReadAsync`:
 
 ```ts
-import { RealtimeAudioCall, RealtimeMediaError } from '@hpd/realtime-media-client';
+import { RealtimeCall, RealtimeMediaError } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({ endpoint: '/offer' });
+const call = await RealtimeCall.connect({ endpoint: '/offer' });
 try {
   await call.sendDtmf('1234#'); // resolves after the browser played the last tone
 } catch (error) {
@@ -320,7 +320,7 @@ export {};
 40 to 6000 and `gapMs` at least 30, or the call throws `RangeError`. It throws `RealtimeMediaError`
 with reason `dtmf_unavailable` when the call is closed, only receives, or negotiated no
 telephone-event. In Chrome, a 100 ms tone reaches the server as a 120 ms digit, because Chrome
-rounds tones up to whole 20 ms packets. Digits the server sends with `SendDtmfAsync` are played
+rounds tones up to whole 20 ms packets. Digits the server sends with `Dtmf.SendAsync` are played
 by the browser into the remote audio. See [DTMF](/guides/dtmf).
 
 ## Hang Up
@@ -329,7 +329,7 @@ by the browser into the remote audio. See [DTMF](/guides/dtmf).
 
 1. It tells the server. When the call has a `pc_id`, it sends `DELETE` to the endpoint with
    `{ "pc_id": ... }`, with `keepalive` set so the request outlives the page, as when `close()`
-   runs while the tab unloads. The server ends its call with `AudioCallEnd.RemoteHungUp`, and the
+   runs while the tab unloads. The server ends its call with `CallEnd.RemoteHungUp`, and the
    handler's token is canceled.
 2. It closes locally: it cancels a pending grace timer, closes the peer connection, stops a
    microphone the call opened, removes an audio element it created, clears `srcObject` on its
@@ -349,7 +349,7 @@ then ends when ICE consent expires, about 16 seconds later, as `Failed` with `ic
 ## Errors
 
 Every error the client raises is a `RealtimeMediaError` with `reason`, `status`, `problem`, and
-`message`. `reason` is typed `AudioCallFailure | RealtimeMediaClientReason`: the server's
+`message`. `reason` is typed `CallFailure | RealtimeMediaClientReason`: the server's
 [failure reason](/reference/failure-reasons) from the problem body, or one of the client's own: `network`, `unexpected_response`, `media_unavailable`, or `dtmf_unavailable`. That
 page lists what each reason means and when the client raises it.
 
@@ -365,7 +365,7 @@ page lists what each reason means and when the client raises it.
 ## Low-Level Signaling Functions
 
 The generated functions send one request each and throw `RealtimeMediaError` on a refusal. Use
-them with your own `RTCPeerConnection` when `RealtimeAudioCall` does not fit.
+them with your own `RTCPeerConnection` when `RealtimeCall` does not fit.
 
 | Function | Request | Success |
 | --- | --- | --- |
@@ -437,7 +437,7 @@ async function hangUpCall(): Promise<void> {
 `errorFromResponse(status, contentType, body)` is the function the client uses to turn a refusal
 into a `RealtimeMediaError`. It is pure, so you can use it with your own transport. It parses the
 body as JSON when the content type starts with `application/problem+json` or `application/json`.
-A `reason` outside the nineteen known names, or a body that is not a problem, gives
+A `reason` outside the twenty known names, or a body that is not a problem, gives
 `unexpected_response`:
 
 ```ts
@@ -459,14 +459,14 @@ load `dist/index.js` directly. Serve the folder from your server and import from
 
 ## Test Your Own Code
 
-The options `fetch`, `createPeerConnection`, and `getUserMedia` let you run `RealtimeAudioCall`
+The options `fetch`, `createPeerConnection`, and `getUserMedia` let you run `RealtimeCall`
 without a browser, against a scripted peer connection and server. The package's own tests do this
 in Node. Their fake, `test/fake-webrtc.mjs` in the client's source folder
 `typescript/hpd-realtime-media-client`, is an example to copy: `FakePeerConnection`, `FakeStream`,
 `fakeServer`, and `answeringServer`. The `test` folder is not part of the npm package.
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 import type { FetchLike } from '@hpd/realtime-media-client';
 
 // Your own scripted peer connection, such as a copy of the repository's FakePeerConnection.
@@ -485,7 +485,7 @@ const fetch: FetchLike = async (_url, init) => {
     : new Response(null, { status: 204 });
 };
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   fetch,
   microphone: false,
   gatheringTimeoutMs: 50,

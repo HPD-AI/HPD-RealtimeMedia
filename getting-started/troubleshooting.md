@@ -2,7 +2,7 @@
 
 Find your symptom below for its likely causes and fixes. This page is for anyone whose first call from a browser or a phone does not work.
 
-On the server, `AudioCall.State` and `AudioCall.Failure` say where a call is and why it failed. In Chrome, open `chrome://webrtc-internals` in another tab before you call: it shows the offer and answer, the ICE candidate pairs, the codec, and packet counts. [Debugging A Call](/guides/debugging-a-call) covers both.
+On the server, `Call.State` and `Call.Failure` say where a call is and why it failed. In Chrome, open `chrome://webrtc-internals` in another tab before you call: it shows the offer and answer, the ICE candidate pairs, the codec, and packet counts. [Debugging A Call](/guides/debugging-a-call) covers both.
 
 ## The Browser Asks For The Microphone And Nothing Else Happens
 
@@ -26,12 +26,12 @@ The server refused the request. The body is a problem whose `reason` says why:
 | `no_common_codec` | 400 | The offer has no audio section with a codec the server accepts. Check that the page added an audio track, and that `Codecs` in your options lists a codec the browser offers. |
 | `renegotiation_rejected` | 400 | A later offer asked for something a running call cannot change, such as the sending codec. |
 | `unknown_call` | 404 | `pc_id` names a call the server does not have, for example after a server restart. Send `pc_id: null` for a new call, or `restart_pc: true` to replace a lost one under the same id. |
-| `busy` | 409 | The `AudioCallHost` takes one call at a time (`AudioCallHostOptions.MaxCalls = 1`) and one is running. |
+| `busy` | 409 | The `CallHost` takes one call at a time (`CallHostOptions.MaxCalls = 1`) and one is running. |
 | `invalid_state` | 409 | The request does not fit the call's current state, for example a renegotiation before the call connected. |
 | `ice_failed` | 500 | The server gathered no local ICE candidate. With `IceGatheringPolicy.RelayOnly`, check the TURN server. |
 | `dtls_failed` | 500 | The DTLS-SRTP handshake or the certificate fingerprint check failed. |
 
-`ice_failed` and `dtls_failed` usually happen after the answer is sent. Then `POST /offer` returns 200, the call fails before it connects, and your handler never runs. The host logs the end with that failure (event 1003) and passes the call to `AudioCallHostOptions.CallEnded`, where `call.Failure` holds it. [Failure Reasons](/reference/failure-reasons) has more causes and fixes.
+`ice_failed` and `dtls_failed` usually happen after the answer is sent. Then `POST /offer` returns 200, the call fails before it connects, and your handler never runs. The host logs the end with that failure (event 1003) and passes the call to `CallHostOptions.CallEnded`, where `call.Failure` holds it. [Failure Reasons](/reference/failure-reasons) has more causes and fixes.
 
 ## The Call Never Connects
 
@@ -56,8 +56,8 @@ Chrome hides its own host candidates behind mDNS names. The server learns the br
 Chrome shows `connected` and the server's call is `Connected`, but you hear nothing.
 
 - **The page does not play the remote audio.** Chrome plays remote WebRTC audio only through a media element. Attach the remote stream to an `<audio autoplay>` element in `ontrack`. Start the call from a click, so Chrome allows playback.
-- **Nothing reaches the server.** Check `Statistics.ReceivedPackets` on the server's call, and `outbound-rtp` `packetsSent` in `chrome://webrtc-internals`. A muted or wrong input device sends silence. Pick the device in Chrome's site settings.
-- **Nothing comes back.** Check `inbound-rtp` `packetsReceived` in `chrome://webrtc-internals`. Frames written to `OutboundAudio` before the call connects are dropped, not queued; the handler starts once the call connects, so this matters only with `HandlerStart` set to `Admitted`. When the negotiated direction does not send, `CanSendAudio` is false and writes are dropped.
+- **Nothing reaches the server.** Check `Audio.Statistics.ReceivedPackets` on the server's call, and `outbound-rtp` `packetsSent` in `chrome://webrtc-internals`. A muted or wrong input device sends silence. Pick the device in Chrome's site settings.
+- **Nothing comes back.** Check `inbound-rtp` `packetsReceived` in `chrome://webrtc-internals`. Frames written to `Audio.Outbound` before the call connects are dropped, not queued; the handler starts once the call connects, so this matters only with `HandlerStart` set to `Admitted`. When the negotiated direction does not send, `Audio.CanSend` is false and writes are dropped.
 
 ## Opus Is Not Offered
 
@@ -69,12 +69,12 @@ To use another libopus build, load it with `LibOpusOptions.LibraryPath` and offe
 
 ```csharp
 using HPD.Audio.Codecs.Opus;
-using HPD.Audio.Rtp;
-using HPD.Audio.WebRTC;
+using HPD.Calls.Rtp;
+using HPD.Calls.WebRTC;
 using HPD.RealtimeMedia;
 
 LibOpusCodecProviderFactory.TryCreate(new LibOpusOptions { LibraryPath = "/path/to/libopus" }, out LibOpusCodecProviderFactory? opus, out string? error);
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Codecs = opus is null ? [RtpAudioCodec.Pcmu()] : [RtpAudioCodec.Opus(new OpusCodecFactory(opus)), RtpAudioCodec.Pcmu()]
 };
@@ -103,13 +103,13 @@ The carrier's webhook reaches the server and gets 403 with an empty body. The si
 - **Forwarded headers instead of `PublicBaseUrl`.** Without `PublicBaseUrl`, the URL is rebuilt from the request. A proxy's `X-Forwarded-Proto` and `X-Forwarded-Host` count only with `app.UseForwardedHeaders()` configured for them, and only from proxies it trusts.
 - **The wrong secret.** Check `AuthToken`. If the account signs webhooks with a SharedKey, set `WebhookSharedKeySecret`.
 
-Each refusal is logged at Warning with its reason (event 4010), under `HPD.Audio.Carriers.CarrierCallEndpoint`. See [Carrier Security](/guides/carrier-security#empty-403s).
+Each refusal is logged at Warning with its reason (event 4010), under `HPD.Calls.Carriers.CarrierCallEndpoint`. See [Carrier Security](/guides/carrier-security#empty-403s).
 
 ## The Phone Call Drops Right After It Connects
 
 The webhook succeeds, then the call ends within a second or two, and the handler never runs or the carrier reports a stream error.
 
-- **No WebSocket middleware.** Call `app.UseWebSockets()` before `MapAudioCalls`. Without it, the media request gets a 400 problem naming `UseWebSockets`, logged once at Error (event 6100).
+- **No WebSocket middleware.** Call `app.UseWebSockets()` before `MapCalls`. Without it, the media request gets a 400 problem naming `UseWebSockets`, logged once at Error (event 6100).
 - **The token was refused.** More than `TokenLifetime` (60 s) passed, or the media socket reached another instance, which signs with its own random key. Set the same `TokenKey` on every instance.
 - **The upgrade's signature was refused.** If the refusal log reports `InvalidMediaSignature` while webhooks pass, set `MediaSocketSignature = CarrierSignatureMode.IfPresent`.
 - **The proxy drops WebSocket upgrades.** The tunnel or proxy must forward the upgrade on the same address.

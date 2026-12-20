@@ -9,7 +9,7 @@ ICE normally checks UDP paths. Some networks block outgoing UDP but allow outgoi
 | Peer | ICE-TCP | Why |
 | --- | --- | --- |
 | A LiveKit server | On for every room the LiveKit route joins | The server offers `tcp passive` candidates on its `rtc.tcp_port`, and a self-hosted server has TURN off by default |
-| A browser (`WebRtcAudioCall`) | Off by default | Browsers offer no passive TCP candidate to connect to |
+| A browser (`WebRtcCall`) | Off by default | Browsers offer no passive TCP candidate to connect to |
 | Your own peer on `WebRtcPeerConnection` | Off by default | Turn it on when the peer listens for ICE over TCP |
 
 HPD-RealtimeMedia implements the active side of RFC 6544 only: it opens TCP connections and never listens for them.
@@ -38,14 +38,14 @@ Relay-only (`IceGatheringPolicy.RelayOnly`) excludes ICE-TCP: no TCP candidate i
 
 ## Browser Calls
 
-`WebRtcAudioCallOptions.IceTcp` is `IceTcpPolicy.Disabled` by default. Turn it on only for a peer that offers `tcp passive` candidates:
+`WebRtcCallOptions.IceTcp` is `IceTcpPolicy.Disabled` by default. Turn it on only for a peer that offers `tcp passive` candidates:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
 
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceTcp = IceTcpPolicy.Enabled
 };
@@ -67,7 +67,7 @@ With ICE-TCP off, a remote `tcp` candidate is ignored: in a description it count
 
 A LiveKit server accepts ICE over TCP on its `rtc.tcp_port` (7881 in LiveKit's default configuration) and offers `tcp passive` candidates for it. On a self-hosted server, LiveKit's built-in TURN is off by default, so when outgoing UDP is blocked, ICE-TCP is the only path to the server.
 
-Every room the LiveKit route joins offers ICE-TCP by default; UDP pairs still win wherever UDP works. `LiveKitAudioCallOptions.IceTcp` turns it off for a route, and so does the setting `LiveKit:Network:IceTcp`:
+Every room the LiveKit route joins offers ICE-TCP by default; UDP pairs still win wherever UDP works. `LiveKitCallOptions.IceTcp` turns it off for a route, and so does the setting `LiveKit:Network:IceTcp`:
 
 ```json
 {
@@ -84,12 +84,12 @@ With the room client on its own, `LiveKitRoomOptions.IceTcp` sets it (`IceTcpPol
 `WebRtcPeerConnection.SelectedPairTransport` says how media travels once ICE connects: `Udp`, `Tcp`, `RelayUdp`, `RelayTcp`, or `RelayTls` (`IceCandidatePairTransport`), or null before. It changes when an ICE restart selects another pair. `IceTcpDroppedPackets` counts the outbound packets dropped because a TCP connection did not drain. A browser call exposes its connection as `PeerConnection`:
 
 ```csharp
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.WebRTC;
 
 public static class PathReport
 {
-    public static string Describe(WebRtcAudioCall call)
+    public static string Describe(WebRtcCall call)
     {
         WebRtcPeerConnection connection = call.PeerConnection;
         return connection.SelectedPairTransport switch
@@ -121,9 +121,9 @@ The counter `hpd.webrtc.ice_tcp.pairs` (`{pair}`) counts TCP pairs by `outcome`:
 
 | Option | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `WebRtcAudioCallOptions.IceTcp` | `IceTcpPolicy` | `Disabled` | ICE-TCP for browser calls; setting `WebRtc:IceTcp`. |
+| `WebRtcCallOptions.IceTcp` | `IceTcpPolicy` | `Disabled` | ICE-TCP for browser calls; setting `WebRtc:IceTcp`. |
 | `WebRtcPeerConnectionOptions.IceTcp` | `IceTcpPolicy` | `Disabled` | ICE-TCP for a peer connection of your own. |
-| `LiveKitAudioCallOptions.IceTcp` | `IceTcpPolicy` | `Enabled` | ICE-TCP for the rooms a LiveKit route joins; setting `LiveKit:Network:IceTcp`. |
+| `LiveKitCallOptions.IceTcp` | `IceTcpPolicy` | `Enabled` | ICE-TCP for the rooms a LiveKit route joins; setting `LiveKit:Network:IceTcp`. |
 | `LiveKitRoomOptions.IceTcp` | `IceTcpPolicy` | `Enabled` | ICE-TCP for a LiveKit room connection you drive yourself. |
 | `IceDatagramPathOptions.TcpPolicy` | `IceTcpPolicy` | `Disabled` | ICE-TCP for an ICE factory you drive yourself; see [ICE Agent](/guides/ice-agent#ice-over-tcp). |
 
@@ -142,7 +142,7 @@ With `IcePolicy = IceGatheringPolicy.RelayOnly`, or a LiveKit server that sets `
 TCP delivers in order, so one lost segment holds back the packets behind it. When the connection stops draining, audio is dropped (events 5745 and 5746, `IceTcpDroppedPackets`) rather than delayed. ICE-TCP is a fallback path; prefer UDP wherever the network allows it.
 
 ::: info
-ICE-TCP is verified against LiveKit server 1.13.11 in Docker with its UDP ports unreachable and TURN off: two HPD clients connected over ICE-TCP to the server's `rtc.tcp_port`, and audio crossed at 30 dB SNR or better both ways. It is not verified against a browser.
+ICE-TCP is verified against LiveKit server 1.13.11 in Docker ([LiveKit Verification](/reference/compatibility#livekit-verification)) with its UDP ports unreachable and TURN off: two HPD clients connected over ICE-TCP to the server's `rtc.tcp_port`, and audio crossed at 30 dB SNR or better both ways. It is not verified against a browser.
 :::
 
 ## Next

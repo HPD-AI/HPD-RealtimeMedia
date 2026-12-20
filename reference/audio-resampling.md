@@ -10,7 +10,7 @@ Every public type and member of `HPD-Audio.Resampling`: the streaming resampler 
 | `ResamplingAudioSink` | sealed class | An `IClearableAudioSink` that resamples frames to its target's preferred rate. |
 | `ResamplingFrameViewSink` | sealed class | An `IAudioFrameViewSink` that resamples frame views and passes them to another view sink. |
 
-Everything is in the namespace `HPD.Audio.Resampling`. The package depends only on `HPD-Audio.Primitives`, sets the Native AOT and trim analyzers, and targets `net10.0` and `net11.0`. `HPD-Audio.Bridging` and `HPD-Audio.Carriers` reference it, so `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring it. A project with neither adds it:
+Everything is in the namespace `HPD.Audio.Resampling`. The package depends only on `HPD-Audio.Primitives`, sets the Native AOT and trim analyzers, and targets `net10.0` and `net11.0`. `HPD-Audio.Bridging` and `HPD-Calls.Carriers` reference it, so `HPD-RealtimeMedia` and `HPD-RealtimeMedia.AspNetCore` bring it. A project with neither adds it:
 
 ```bash
 dotnet add package HPD-Audio.Resampling
@@ -134,7 +134,7 @@ Resamples frames in `inputFormat` to the rate of `target.PreferredFormat` and wr
 | `inputFormat` | The format of every frame written to this sink: PCM16 at a supported rate. |
 | `quality` | The filter quality. |
 | `outputFrameDuration` | Regroups output into frames of this duration; the remainder waits for the next write, and `CompleteAsync` pads the last frame with silence. Null gives one output frame per input frame. A duration shorter than one output sample throws `ArgumentOutOfRangeException`. |
-| `reuseOutputBuffer` | Output frames share one buffer that the next write overwrites, so the steady state does not allocate. Use it only with a target that copies a frame before `TryWrite` or `WriteAsync` returns: a call's or an `RtpAudioSession`'s `OutboundAudio` does; a `BoundedAudioFramePipe` keeps the frame and does not. |
+| `reuseOutputBuffer` | Output frames share one buffer that the next write overwrites, so the steady state does not allocate. Use it only with a target that copies a frame before `TryWrite` or `WriteAsync` returns: a call's or an `AudioPipeline`'s `Audio.Outbound` does; a `BoundedAudioFramePipe` keeps the frame and does not. |
 
 | Member | Description |
 | --- | --- |
@@ -165,7 +165,7 @@ public sealed class ResamplingFrameViewSink : IAudioFrameViewSink
 }
 ```
 
-Resamples decoded frame views to `outputSampleRate` and passes them to `target`. An unsupported output rate throws `ArgumentOutOfRangeException`. Use it as a call's `InboundAudioSink` to resample without a copy.
+Resamples decoded frame views to `outputSampleRate` and passes them to `target`. An unsupported output rate throws `ArgumentOutOfRangeException`. Use it as a call's `Audio.InboundAudioSink` to resample without a copy.
 
 - The first frame fixes the input rate and channel count. A first frame at an unsupported rate, or a later frame in another format, is refused: `TryWrite` returns false.
 - Frames already at the output rate pass through unchanged.
@@ -179,4 +179,4 @@ Resamples decoded frame views to `outputSampleRate` and passes them to `target`.
 - [Resample Audio](/guides/resample-audio): a voice agent that resamples both directions, and barge-in.
 - [Audio Frames](/concepts/audio-frames): the formats calls produce and accept.
 - [Packages](/reference/): where `HPD-Audio.Resampling` sits.
-- [AudioCall](/reference/audio-call): `OutboundAudio`, pacing, and `ClearOutboundAudioAsync`.
+- [Call](/reference/call): `Audio.Outbound`, pacing, and `Audio.ClearAsync`.

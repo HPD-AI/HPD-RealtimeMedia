@@ -6,7 +6,7 @@ authors.
 
 ## When To Use This
 
-- You changed the signaling surface (the WebRTC routes `MapAudioCalls` maps, the JSON types, or
+- You changed the signaling surface (the WebRTC routes `MapCalls` maps, the JSON types, or
   the failure reasons) and need the contract and the TypeScript client to match.
 - You want a client in a language other than TypeScript.
 
@@ -16,10 +16,10 @@ To call the endpoint from a browser, you do not need any of this: install
 ## The Pipeline
 
 ```text:no-line-numbers
-MapAudioCalls (the server)
+MapCalls (the server)
    |  served OpenAPI document == committed file   (contract test)
    v
-contracts/hpd-realtime-media-v2.json              (OpenAPI 3.1, committed)
+contracts/hpd-realtime-media-v3.json              (OpenAPI 3.1, committed)
    |  OpenApiContractReader + RealtimeMediaSdkIrValidator
    v
 IR: sdk-ir.json                                   (language-neutral)
@@ -41,14 +41,14 @@ Paths are relative to the repository root. The tools live in
 ### The Contract
 
 A WebRTC route added with `AddWebRtc(options => options with { OpenApi = true })` makes the server
-describe its three signaling operations as an OpenAPI 3.1 document named `hpd-realtime-media-v2`, served at `/openapi/hpd-realtime-media-v2.json`. The
-committed copy is `contracts/hpd-realtime-media-v2.json`, contract version `2.3.0`. Its operations
+describe its three signaling operations as an OpenAPI 3.1 document named `hpd-realtime-media-v3`, served at `/openapi/hpd-realtime-media-v3.json`. The
+committed copy is `contracts/hpd-realtime-media-v3.json`, contract version `3.0.0`. Its operations
 are listed in the [Signaling API](/reference/signaling-api).
 
 The test `OpenApiDocument_MatchesTheCommittedContract` in
 `HPD.RealtimeMedia.AspNetCore.Tests` keeps the two equal. It serves the document, checks that it
-has the one path `/offer` with `SendOffer`, `SendCandidates`, and `HangUp`, checks that its `AudioCallFailure`
-schema matches the `AudioCallFailure` enum, and compares it with the committed file. The test project runs
+has the one path `/offer` with `SendOffer`, `SendCandidates`, and `HangUp`, checks that its `CallFailure`
+schema matches the `CallFailure` enum, and compares it with the committed file. The test project runs
 on `net11.0` and `net10.0`, which write OpenAPI `3.1.2` and `3.1.1` for the same document. The
 committed contract comes from `net11.0`, and the patch number is the only difference allowed.
 
@@ -88,11 +88,11 @@ and `dist` alone. It prints the manifest as JSON.
 | Test | Checks |
 | --- | --- |
 | `TypeScriptClient_IsUpToDateWithTheContract` | Every file the generator would write equals the committed one; otherwise it lists the stale files. |
-| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer`, `SendCandidates`, and `HangUp`, the problem media type `application/problem+json`, as many reasons as `AudioCallFailure` has values, and the same JSON on every read. |
+| `Ir_CarriesTheOperationsAndEveryReason` | The IR has `SendOffer`, `SendCandidates`, and `HangUp`, the problem media type `application/problem+json`, as many reasons as `CallFailure` has values, and the same JSON on every read. |
 | `Reader_RejectsAContractClientsCouldNotRelyOn` | Eleven broken contracts are refused with the expected message. |
 | `ConformanceRefusals_MatchTheServerProblems` | Each refusal fixture equals the problem body the server builds for that reason. |
 | `ConformanceRequests_RoundTripThroughTheServerTypes` | Each request fixture reads into the server's JSON types, and each answer serializes back to the expected result. |
-| `ConformanceRequestRefusals_AreWhatTheEndpointSends` | The request fixture that expects a refusal, a hang-up of an unknown call, gets that refusal from a real `WebRtcAudioCallEndpoint`; and the file holds 19 fixtures. |
+| `ConformanceRequestRefusals_AreWhatTheEndpointSends` | The request fixture that expects a refusal, a hang-up of an unknown call, gets that refusal from a real `WebRtcCallEndpoint`; and the file holds 19 fixtures. |
 
 ## Regenerate After A Change
 
@@ -108,7 +108,7 @@ Run these from the repository root, in order.
 2. Regenerate the TypeScript client from the contract:
 
    ```bash
-   dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v2.json --output typescript/hpd-realtime-media-client
+   dotnet run --project dotnet/shared/src/HPD-RealtimeMedia/tools/HPD-RealtimeMedia.SDK.Generator -- --target typescript --input dotnet/shared/src/HPD-RealtimeMedia/contracts/hpd-realtime-media-v3.json --output typescript/hpd-realtime-media-client
    ```
 
 3. Build and test the client. `npm test` builds it, runs its tests, then runs the conformance
@@ -168,17 +168,17 @@ The validator then requires the signaling rules, and reports every rule broken a
 
 ## The Conformance Fixtures
 
-`contracts/conformance/signaling.json` holds 27 fixtures for contract version `2.3.0`. Every
-client runs them, and the server's tests check them against `WebRtcAudioCallEndpoint`'s JSON types,
-the endpoint itself, and `AudioCallProblem`.
+`contracts/conformance/signaling.json` holds 28 fixtures for contract version `3.0.0`. Every
+client runs them, and the server's tests check them against `WebRtcCallEndpoint`'s JSON types,
+the endpoint itself, and `CallProblem`.
 
 | Kind | Count | Members | A client checks |
 | --- | --- | --- | --- |
 | `request` | 6 | `operation`, `endpoint`, `input`, `expectedMethod`, `expectedBody`, `responseStatus`, `responseBody`, `expectedResult`; for a refused request, `responseContentType` and `expectedReason` | Calling the operation with `input` sends `expectedMethod` and `expectedBody` to `endpoint`, and returns `expectedResult` from the canned response, or throws an error with reason `expectedReason` and status `responseStatus`. |
-| `refusal` | 21 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
+| `refusal` | 22 | `status`, `contentType`, `body`, `expectedReason` | The response becomes an error with reason `expectedReason` and the same status. |
 
 The request fixtures cover a new call, a renegotiation at `/calls/offer`, a `restart_pc` offer,
-trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the nineteen reasons, plus two that must give
+trickled candidates, a hang-up, and a hang-up of an unknown call (404 `unknown_call`). The refusal fixtures cover the twenty reasons, plus two that must give
 `unexpected_response` (an unknown reason and an HTML error page), which the server's test skips.
 
 In TypeScript, `conformance.mjs` runs them against the built package: `errorFromResponse` for the
@@ -206,8 +206,8 @@ A new client needs four pieces:
   next generation replaces them. Change the server, then regenerate.
 - **Updating the contract on `net10.0`.** The committed contract comes from `net11.0`; pass
   `-f net11.0` when you rewrite it.
-- **A changed reason list.** Adding an `AudioCallFailure` value changes the contract, the
-  generated `AudioCallFailure` type, and the refusal fixtures. The server's refusal test
+- **A changed reason list.** Adding a `CallFailure` value changes the contract, the
+  generated `CallFailure` type, and the refusal fixtures. The server's refusal test
   expects one fixture per reason.
 
 ## Next

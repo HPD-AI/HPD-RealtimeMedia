@@ -5,11 +5,11 @@ TypeScript sources.
 
 | Export | Kind | Source | Summary |
 | --- | --- | --- | --- |
-| `RealtimeAudioCall` | class | hand-written | One audio call to a `WebRtcAudioCallEndpoint`. |
-| `RealtimeAudioCallOptions` | interface | hand-written | Options for `RealtimeAudioCall.connect`. |
+| `RealtimeCall` | class | hand-written | One audio call to a `WebRtcCallEndpoint`. |
+| `RealtimeCallOptions` | interface | hand-written | Options for `RealtimeCall.connect`. |
 | `ReconnectPolicy` | interface | hand-written | When and how often to restart ICE after a drop. |
-| `RealtimeAudioCallStats` | interface | hand-written | Call quality from `getStats()`. |
-| `RealtimeAudioCallState` | type | hand-written | The call's state. |
+| `RealtimeCallStats` | interface | hand-written | Call quality from `getStats()`. |
+| `RealtimeCallState` | type | hand-written | The call's state. |
 | `defaultEndpoint` | constant | hand-written | The endpoint path the server maps by default. |
 | `RealtimeMediaError` | class | hand-written | A refused or failed signaling request, or a client-side failure. |
 | `RealtimeMediaClientReason` | type | hand-written | The client's own failure reasons. |
@@ -26,26 +26,26 @@ TypeScript sources.
 | `WebRtcCandidateRequest` | interface | generated | The `PATCH` body. |
 | `WebRtcHangUpRequest` | interface | generated | The `DELETE` body. |
 | `WebRtcCandidate` | interface | generated | One trickled candidate. |
-| `AudioCallProblem` | interface | generated | The `application/problem+json` refusal body. |
-| `AudioCallFailure` | type | generated | The server's failure reasons. |
-| `AudioCallFailureValues` | constant | generated | Every `AudioCallFailure` value, in contract order. |
+| `CallProblem` | interface | generated | The `application/problem+json` refusal body. |
+| `CallFailure` | type | generated | The server's failure reasons. |
+| `CallFailureValues` | constant | generated | Every `CallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `2.3.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.0.0`.
 See [Generate A Client](/clients/generate-a-client).
 
-## RealtimeAudioCall
+## RealtimeCall
 
 ```ts
-export class RealtimeAudioCall {
-  static async connect(options: RealtimeAudioCallOptions = {}): Promise<RealtimeAudioCall>;
+export class RealtimeCall {
+  static async connect(options: RealtimeCallOptions = {}): Promise<RealtimeCall>;
   get pcId(): string | null;
-  get state(): RealtimeAudioCallState;
+  get state(): RealtimeCallState;
   get remoteAudio(): MediaStream | null;
   get peerConnection(): RTCPeerConnection;
   on<K extends keyof Events>(event: K, handler: (value: Events[K]) => void): () => void;
   async restart(): Promise<void>;
-  async stats(): Promise<RealtimeAudioCallStats>;
+  async stats(): Promise<RealtimeCallStats>;
   sendDtmf(tones: string, durationMs?: number, gapMs?: number): Promise<void>;
   close(): Promise<void>;
 }
@@ -57,13 +57,13 @@ The constructor is private; create a call with `connect`.
 | --- | --- |
 | `connect(options)` | Opens the microphone (unless `microphone` is `false`), sends the offer, and applies the answer. Resolves with the call, usually in state `connecting`. On failure, closes the call and rejects with the error. |
 | `pcId` | The call id from the server, sent with every later request. `null` only before the first answer, which `connect` waits for. |
-| `state` | The current `RealtimeAudioCallState`. |
+| `state` | The current `RealtimeCallState`. |
 | `remoteAudio` | The remote audio stream, once it arrives; otherwise `null`. |
 | `peerConnection` | The underlying `RTCPeerConnection`. After the server lost the call and the client replaced it, this is the new one. |
 | `on(event, handler)` | Subscribes to an event and returns the unsubscribe function. Exceptions from `handler` are caught and ignored. |
 | `restart()` | Restarts ICE at once and renegotiates the same call. Throws `RealtimeMediaError` with reason `invalid_state` if the call is closed. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
 | `stats()` | Reads round-trip time, loss, jitter, packet counts, and the codec from `getStats()`. |
-| `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender's `RTCDTMFSender` (`insertDTMF`) as RFC 4733 telephone events, which the server reads with `ReadDtmfAsync`. Resolves when the browser has played the last tone (or after the expected time plus 2 s). `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30. Throws `RangeError` for anything else, and `RealtimeMediaError` with reason `dtmf_unavailable` when the call is closed, has no audio sender with DTMF, or cannot insert DTMF because telephone-event was not negotiated or the call is not sending. These errors are thrown when called, before a promise is returned. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
+| `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender's `RTCDTMFSender` (`insertDTMF`) as RFC 4733 telephone events, which the server reads with `Dtmf.ReadAsync`. Resolves when the browser has played the last tone (or after the expected time plus 2 s). `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30. Throws `RangeError` for anything else, and `RealtimeMediaError` with reason `dtmf_unavailable` when the call is closed, has no audio sender with DTMF, or cannot insert DTMF because telephone-event was not negotiated or the call is not sending. These errors are thrown when called, before a promise is returned. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
 | `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. |
 
 ### Events
@@ -72,7 +72,7 @@ The constructor is private; create a call with `connect`.
 
 ```ts
 type Events = {
-  state: RealtimeAudioCallState;
+  state: RealtimeCallState;
   track: MediaStream;
   error: RealtimeMediaError;
 };
@@ -80,17 +80,17 @@ type Events = {
 
 | Event | Value | Fires when |
 | --- | --- | --- |
-| `state` | `RealtimeAudioCallState` | The state changes. |
+| `state` | `RealtimeCallState` | The state changes. |
 | `track` | `MediaStream` | A remote track arrives. |
 | `error` | `RealtimeMediaError` | A trickled-candidate request or an automatic recovery attempt fails. |
 
 Every transition is described in
 [The Call Lifecycle](/clients/typescript/#the-call-lifecycle).
 
-## RealtimeAudioCallOptions
+## RealtimeCallOptions
 
 ```ts
-export interface RealtimeAudioCallOptions extends SignalingOptions {
+export interface RealtimeCallOptions extends SignalingOptions {
   microphone?: boolean | MediaTrackConstraints | MediaStream;
   iceServers?: RTCIceServer[];
   playback?: boolean | HTMLAudioElement;
@@ -131,10 +131,10 @@ export interface ReconnectPolicy {
 
 Members you leave out keep their defaults.
 
-## RealtimeAudioCallStats
+## RealtimeCallStats
 
 ```ts
-export interface RealtimeAudioCallStats {
+export interface RealtimeCallStats {
   roundTripTime?: number;
   packetsLost?: number;
   jitter?: number;
@@ -156,13 +156,13 @@ export interface RealtimeAudioCallStats {
 Reports whose `kind` is not `audio` are skipped. A member is absent when the browser does not
 report it.
 
-## RealtimeAudioCallState
+## RealtimeCallState
 
 ```ts
-export type RealtimeAudioCallState = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed';
+export type RealtimeCallState = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed' | 'closed';
 ```
 
-The same names as the server's `AudioCallState`.
+The same names as the server's `CallState`.
 
 | Value | Meaning |
 | --- | --- |
@@ -185,11 +185,11 @@ The endpoint path the server maps by default: `'/offer'`.
 
 ```ts
 export class RealtimeMediaError extends Error {
-  readonly reason: AudioCallFailure | RealtimeMediaClientReason;
+  readonly reason: CallFailure | RealtimeMediaClientReason;
   readonly status: number | undefined;
   readonly problem: unknown;
 
-  constructor(reason: AudioCallFailure | RealtimeMediaClientReason, message: string, status?: number, problem?: unknown);
+  constructor(reason: CallFailure | RealtimeMediaClientReason, message: string, status?: number, problem?: unknown);
 }
 ```
 
@@ -233,7 +233,7 @@ export interface SignalingOptions {
 | `endpoint` | the operation's path, `'/offer'` | The endpoint URL that takes `POST` offers, `PATCH` candidates, and `DELETE` hang-ups. |
 | `headers` | none | Headers for every request, such as authorization; a function is called per request. |
 | `fetch` | the global `fetch` | The fetch implementation. |
-| `keepalive` | none | When true, passed to `fetch` as `keepalive`, so the request outlives the page. `RealtimeAudioCall.close()` sets it for the hang-up. |
+| `keepalive` | none | When true, passed to `fetch` as `keepalive`, so the request outlives the page. `RealtimeCall.close()` sets it for the hang-up. |
 
 ## FetchLike
 
@@ -311,7 +311,7 @@ it.
 
 - When `contentType` starts with `application/problem+json` or `application/json` (ignoring
   case), it parses `body` as JSON; if parsing fails, `problem` is the raw text.
-- `reason` is the body's `reason` when it is one of `AudioCallFailureValues`; otherwise
+- `reason` is the body's `reason` when it is one of `CallFailureValues`; otherwise
   `unexpected_response`.
 - `message` is the body's `detail`, else its `title`, else
   `The signaling request failed with HTTP <status>.`
@@ -402,15 +402,15 @@ One trickled candidate, as `RTCIceCandidate.toJSON()` gives it in snake case.
 | `sdp_mid` | The media id. |
 | `sdp_mline_index` | The m-line index. |
 
-## AudioCallProblem
+## CallProblem
 
 ```ts
-export interface AudioCallProblem {
+export interface CallProblem {
   type: string;
   title: string;
   status: number;
   detail?: string | null;
-  reason: AudioCallFailure;
+  reason: CallFailure;
 }
 ```
 
@@ -418,10 +418,10 @@ The `application/problem+json` body (RFC 9457) for a refused signaling request. 
 `reason`; the other members are for people. Each member's value is described in
 [The Problem Body](/reference/failure-reasons#the-problem-body).
 
-## AudioCallFailure
+## CallFailure
 
 ```ts
-export type AudioCallFailure =
+export type CallFailure =
   | 'offer_rejected'
   | 'answer_rejected'
   | 'no_common_codec'
@@ -443,12 +443,12 @@ export type AudioCallFailure =
   | 'connection_lost';
 ```
 
-Why a call operation failed: the nineteen reasons of contract version `2.3.0`. `connection_lost` is a server-side outcome of calls that run through a media service, such as LiveKit rooms; the WebRTC routes never refuse a request with it. Each value is described in [Failure Reasons](/reference/failure-reasons).
+Why a call operation failed: the twenty reasons of contract version `3.0.0`. `connection_lost` is a server-side outcome of calls that run through a media service, such as LiveKit rooms, and `media_not_supported` of a dial request for a kind of media a route does not carry; the WebRTC routes never refuse a request with either. Each value is described in [Failure Reasons](/reference/failure-reasons).
 
-## AudioCallFailureValues
+## CallFailureValues
 
 ```ts
-export const AudioCallFailureValues = [
+export const CallFailureValues = [
   'offer_rejected',
   'answer_rejected',
   'no_common_codec',
@@ -471,7 +471,7 @@ export const AudioCallFailureValues = [
 ] as const;
 ```
 
-Every `AudioCallFailure` value, in contract order. `errorFromResponse` uses it to decide
+Every `CallFailure` value, in contract order. `errorFromResponse` uses it to decide
 whether a problem's `reason` is known.
 
 ## Related

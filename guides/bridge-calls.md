@@ -4,7 +4,7 @@ This guide connects two calls so each party hears the other, with `AudioBridge`:
 
 ## When To Use This
 
-Use `AudioBridge` when two calls on your server should talk to each other: a phone caller and an agent in a browser, two browser callers, or two phone calls. The bridge reads each call's `InboundAudio` and writes it to the other call's `OutboundAudio`, converting the sample rate and channel count on the way; [Bridge Audio And Latency](/guides/bridge-audio-and-latency) explains the conversion, the latency guard, and the options. To process the audio in between, such as for a voice agent, read and write the calls yourself instead, as [Resample Audio](/guides/resample-audio) shows.
+Use `AudioBridge` when two calls on your server should talk to each other: a phone caller and an agent in a browser, two browser callers, or two phone calls. The bridge reads each call's `Audio.Inbound` and writes it to the other call's `Audio.Outbound`, converting the sample rate and channel count on the way; [Bridge Audio And Latency](/guides/bridge-audio-and-latency) explains the conversion, the latency guard, and the options. To process the audio in between, such as for a voice agent, read and write the calls yourself instead, as [Resample Audio](/guides/resample-audio) shows.
 
 `AudioBridge` is in the `HPD-Audio.Bridging` package, namespace `HPD.Audio.Bridging`. `HPD-RealtimeMedia` references it.
 
@@ -17,19 +17,19 @@ dotnet new web -o PhoneDesk
 cd PhoneDesk
 dotnet add package HPD-RealtimeMedia
 dotnet add package HPD-RealtimeMedia.AspNetCore
-dotnet add package HPD-Audio.Carriers.Twilio
+dotnet add package HPD-Calls.Carriers.Twilio
 ```
 
 Replace `Program.cs`:
 
 ```csharp
 using HPD.Audio.Bridging;
-using HPD.Audio.Calls;
-using HPD.Audio.WebRTC;
+using HPD.Calls;
+using HPD.Calls.WebRTC;
 using HPD.Media.Rtp;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls<Desk>()
+builder.Services.AddCalls<Desk>()
     // Agents' browser calls play through a jitter buffer, which smooths audio the bridge relays.
     .AddWebRtc(options => options with { Calls = options.Calls with { JitterBuffer = new RtpJitterBufferOptions() } })
     .AddTwilio(builder.Configuration.GetSection("Twilio"));
@@ -38,14 +38,14 @@ var app = builder.Build();
 app.UseWebSockets();
 app.UseDefaultFiles();
 app.UseStaticFiles();
-app.MapAudioCalls(); // agents call POST, PATCH, and DELETE /offer; Twilio uses /phone/twilio
+app.MapCalls(); // agents call POST, PATCH, and DELETE /offer; Twilio uses /phone/twilio
 app.Run();
 
-sealed class Desk(IAudioCallDialer dialer, IConfiguration configuration) : IAudioCallHandler
+sealed class Desk(ICallDialer dialer, IConfiguration configuration) : ICallHandler
 {
-    public async Task HandleAsync(AudioCall call, CancellationToken ct)
+    public async Task HandleAsync(Call call, CancellationToken ct)
     {
-        if (call.Route != WebRtcAudioCall.RouteName)
+        if (call.Route != WebRtcCall.RouteName)
         {
             // The phone leg this desk dialed: keep it until the bridge ends it.
             await call.WaitForEndAsync(ct);
@@ -53,7 +53,7 @@ sealed class Desk(IAudioCallDialer dialer, IConfiguration configuration) : IAudi
         }
 
         // An agent called in from the browser: dial the customer and connect the two.
-        AudioCall phone = await dialer.DialAsync(new AudioCallDialRequest { To = configuration["Desk:CustomerNumber"]! }, ct);
+        Call phone = await dialer.DialAsync(new CallDialRequest { To = configuration["Desk:CustomerNumber"]! }, ct);
         var options = new AudioBridgeOptions
         {
             DtmfReceived = (from, key) => Console.WriteLine($"{from.Id} pressed {DtmfDigits.ToChar(key.Digit)}")
@@ -82,7 +82,7 @@ Open the page in Chrome with headphones and click **Call**. The customer's phone
 2. clears both legs' outbound queues, so neither hears audio written before the bridge;
 3. forwards audio and DTMF in both directions.
 
-The bridge stops when either leg ends, or fails to connect. It sets `EndedBy` to that leg and, with `HangUpTogether` (the default), hangs up the other leg with `AudioCallEnd.HungUp`. For a phone leg, hanging up ends the call through the carrier's REST API. `Completion` then completes.
+The bridge stops when either leg ends, or fails to connect. It sets `EndedBy` to that leg and, with `HangUpTogether` (the default), hangs up the other leg with `CallEnd.HungUp`. For a phone leg, hanging up ends the call through the carrier's REST API. `Completion` then completes.
 
 `AudioBridge.RunAsync(first, second, options, cancellationToken)` starts a bridge and waits for `Completion`. Canceling its token stops the bridge as `StopAsync` does and throws `OperationCanceledException`, unless a leg had already ended.
 
@@ -92,12 +92,12 @@ The bridge stops when either leg ends, or fails to connect. It sets `EndedBy` to
 
 ```csharp
 using HPD.Audio.Bridging;
-using HPD.Audio.Calls;
+using HPD.Calls;
 
 static class Transfer
 {
     // Bridges the caller to the first agent for up to five minutes, then hands the caller back.
-    public static async Task<bool> TalkThenTakeBackAsync(AudioCall caller, AudioCall agent, CancellationToken ct)
+    public static async Task<bool> TalkThenTakeBackAsync(Call caller, Call agent, CancellationToken ct)
     {
         AudioBridge bridge = AudioBridge.Start(caller, agent);
         await Task.WhenAny(bridge.Completion, Task.Delay(TimeSpan.FromMinutes(5), ct));
@@ -117,18 +117,18 @@ The bridge never completes or disposes a leg's audio endpoints. After `StopAsync
 
 | Value | Effect |
 | --- | --- |
-| `ForwardWhenSupported` (default) | Sends each digit to the other leg with `SendDtmfAsync` when that leg's `CanSendDtmf` is true. Otherwise, or when sending fails because the other leg is not connected, `DtmfReceived` gets it. |
+| `ForwardWhenSupported` (default) | Sends each digit to the other leg with `Dtmf.SendAsync` when that leg's `Dtmf.CanSend` is true. Otherwise, or when sending fails because the other leg is not connected, `DtmfReceived` gets it. |
 | `Drop` | Never sends digits to the other leg. `DtmfReceived` still gets each one. |
 
-Every call kind in these packages can send digits with its default options, so digits cross the bridge: a caller's key reaches a browser as an RFC 4733 event, and a browser's key reaches a caller as tones in the audio. A digit keeps its received duration, clamped to 40 ms to 5 s; a carrier digit, which has none, is sent as a 100 ms tone. A leg whose `CanSendDtmf` is false, such as an Opus browser call that negotiated no telephone-event, leaves its digits to `DtmfReceived`. A carrier leg with `DetectInBandDtmf` can deliver a key twice to the far side, as audio and as a forwarded digit; see [DTMF](/guides/dtmf#digits-through-a-bridge). `DtmfReceived` runs on the bridge's DTMF loop with the leg that received the digit. An exception it throws stops the bridge and faults `Completion`, so keep it short and catch your own errors.
+Every call kind in these packages can send digits with its default options, so digits cross the bridge: a caller's key reaches a browser as an RFC 4733 event, and a browser's key reaches a caller as tones in the audio. A digit keeps its received duration, clamped to 40 ms to 5 s; a carrier digit, which has none, is sent as a 100 ms tone. A leg whose `Dtmf.CanSend` is false, such as an Opus browser call that negotiated no telephone-event, leaves its digits to `DtmfReceived`. A carrier leg with `Audio.DetectInBandDtmf` can deliver a key twice to the far side, as audio and as a forwarded digit; see [DTMF](/guides/dtmf#digits-through-a-bridge). `DtmfReceived` runs on the bridge's DTMF loop with the leg that received the digit. An exception it throws stops the bridge and faults `Completion`, so keep it short and catch your own errors.
 
 ## Pitfalls
 
-- **A leg with `InboundAudioSink`.** The bridge reads `InboundAudio`, which a call whose options set `InboundAudioSink` does not deliver. `Start` throws `ArgumentException` for such a leg, and for the same call passed twice.
-- **Reading a bridged leg yourself.** The bridge is the reader of both legs' `InboundAudio`. Another reader takes frames from the bridge. To record or analyze a bridged call, stop the bridge first.
+- **A leg with `Audio.InboundAudioSink`.** The bridge reads `Audio.Inbound`, which a call whose options set `Audio.InboundAudioSink` does not deliver. `Start` throws `ArgumentException` for such a leg, and for the same call passed twice.
+- **Reading a bridged leg yourself.** The bridge is the reader of both legs' `Audio.Inbound`. Another reader takes frames from the bridge. To record or analyze a bridged call, stop the bridge first.
 - **Returning from the handler too early.** A handler that starts a bridge and returns hangs up its own leg; await `Completion` or `RunAsync`, or wait for the call to end, as the phone leg's handler does.
 - **Dialing fails.** `DialAsync` throws when the call cannot be placed, such as a refused number or a full host. The agent's handler then fails, and its call ends with `HandlerFaulted`. Catch the exception to tell the agent instead.
-- **Interrupting a person.** The bridge has no barge-in: two people talk over each other as on any phone call. `ClearOutboundAudioAsync` is for a voice agent that should stop speaking.
+- **Interrupting a person.** The bridge has no barge-in: two people talk over each other as on any phone call. `Audio.ClearAsync` is for a voice agent that should stop speaking.
 
 ## Next
 

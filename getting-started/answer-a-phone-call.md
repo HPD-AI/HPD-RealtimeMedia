@@ -21,7 +21,7 @@ The flow on this page runs in the test suite against a fake Twilio that speaks T
 dotnet new web -o PhoneEcho
 cd PhoneEcho
 dotnet add package HPD-RealtimeMedia.AspNetCore
-dotnet add package HPD-Audio.Carriers.Twilio
+dotnet add package HPD-Calls.Carriers.Twilio
 ```
 
 ## Write The Server
@@ -29,27 +29,27 @@ dotnet add package HPD-Audio.Carriers.Twilio
 Replace `Program.cs` with this:
 
 ```csharp
-using HPD.Audio.Calls;
+using HPD.Calls;
 using HPD.Audio.Primitives;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddAudioCalls(async (AudioCall call, CancellationToken ct) =>
+builder.Services.AddCalls(async (Call call, CancellationToken ct) =>
 {
     // The call is connected here. Say who called, echo them, hang up on #.
     Console.WriteLine($"Call from {call.From?.Number} to {call.To?.Number}");
     _ = Task.Run(async () =>
     {
-        await foreach (DtmfEvent key in call.ReadDtmfAsync(ct))
+        await foreach (DtmfEvent key in call.Dtmf.ReadAsync(ct))
             if (key.Digit == DtmfDigit.Pound) await call.HangUpAsync();
     }, ct);
-    await foreach (AudioFrame frame in call.ReadAudioAsync(ct))
-        call.OutboundAudio.TryWrite(frame);
+    await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
+        call.Audio.Outbound.TryWrite(frame);
 })
 .AddTwilio(builder.Configuration.GetSection("Twilio"));
 
 var app = builder.Build();
 app.UseWebSockets(); // the carrier's media stream is a WebSocket
-app.MapAudioCalls(); // POST /phone/twilio, its media socket, /phone/twilio/status
+app.MapCalls(); // POST /phone/twilio, its media socket, /phone/twilio/status
 app.Run();
 ```
 
@@ -100,15 +100,15 @@ At startup the log also shows a `CarrierNoTokenKey` warning. It matters only whe
 
 ## What Happens
 
-**The packages.** `HPD-RealtimeMedia.AspNetCore` brings the hosting extensions and the call model. `HPD-Audio.Carriers.Twilio` adds Twilio.
+**The packages.** `HPD-RealtimeMedia.AspNetCore` brings the hosting extensions and the call model. `HPD-Calls.Carriers.Twilio` adds Twilio.
 
-**`AddAudioCalls`** registers one handler for every call, whatever route it arrives on. The handler starts once the call is connected, and the call ends when the handler returns. It returns a builder that routes are added to.
+**`AddCalls`** registers one handler for every call, whatever route it arrives on. The handler starts once the call is connected, and the call ends when the handler returns. It returns a builder that routes are added to.
 
 **`AddTwilio`** binds the `Twilio` section: the Account SID, the Auth Token that checks Twilio's signatures and authenticates REST requests, and the public base URL. Invalid configuration stops the app at startup with a message that names the key. [Configuration](/guides/configuration) lists every key.
 
 **`UseWebSockets`** turns on ASP.NET Core's WebSocket middleware. Without it, each media socket is refused with a 400 problem that names `UseWebSockets`, and the first refusal is logged as an error.
 
-**`MapAudioCalls`** maps the carrier routes under `/phone`:
+**`MapCalls`** maps the carrier routes under `/phone`:
 
 | Route | What it does |
 | --- | --- |
@@ -120,9 +120,9 @@ At startup the log also shows a `CarrierNoTokenKey` warning. It matters only whe
 
 **`From` and `To`** hold the parties in E.164 form; [Call Identity](/guides/call-identity) explains them per route.
 
-**`ReadAudioAsync`** yields the caller's audio as 16-bit PCM at 8000 Hz, mono. Writing a frame to `OutboundAudio` sends it back. The loop ends when the call ends.
+**`Audio.ReadAsync`** yields the caller's audio as 16-bit PCM at 8000 Hz, mono. Writing a frame to `Audio.Outbound` sends it back. The loop ends when the call ends.
 
-**`ReadDtmfAsync`** yields each key the caller presses. `HangUpAsync` ends the call through Twilio's REST API and closes the socket.
+**`Dtmf.ReadAsync`** yields each key the caller presses. `HangUpAsync` ends the call through Twilio's REST API and closes the socket.
 
 ## Troubleshooting
 

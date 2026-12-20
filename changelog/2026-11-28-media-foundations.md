@@ -76,6 +76,6 @@ WebRtcAudioCallOptions unpaced = RealtimeMediaDefaults.WebRtc with { Pacing = nu
 ## Next
 
 - [Resample Audio](/guides/resample-audio): a voice agent that resamples both directions, with barge-in.
-- [Call Options](/guides/call-options#pacing): pacing, its queue, and how to turn it off.
+- [Call Options](/guides/call-options#scheduling): pacing, its queue, and how to turn it off.
 - [Call Quality](/guides/call-quality#smooth-playout): the jitter buffer and how each codec conceals loss.
-- [AudioCall](/reference/audio-call): `ClearOutboundAudioAsync` and the DTMF members.
+- [AudioCall](/reference/call): `ClearOutboundAudioAsync` and the DTMF members.

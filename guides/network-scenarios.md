@@ -19,14 +19,14 @@ Read this before you deploy, or when a call that works on your machine fails els
 | Server joining LiveKit rooms | Outbound access to the LiveKit server; see [LiveKit Rooms](#livekit-rooms) | Not applicable |
 
 ::: info What each `IceServers` entry gives the server
-`WebRtcAudioCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` or `turns:` entry adds a relay candidate, at most one per transport to the TURN server: UDP, TCP, or TLS. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
+`WebRtcCall` always gathers a host candidate. Each `stun:` entry adds a server-reflexive candidate: the public address and port a NAT maps the call's socket to, learned from that socket itself. A `turn:` or `turns:` entry adds a relay candidate, at most one per transport to the TURN server: UDP, TCP, or TLS. Server-reflexive candidates are gathered only with the default `IcePolicy`, `IceGatheringPolicy.All`.
 :::
 
 All the samples below use these namespaces:
 
 ```csharp
 using System.Net;
-using HPD.Audio.WebRTC;
+using HPD.Calls.WebRTC;
 using HPD.Media.Transport;
 using HPD.Media.WebRTC;
 using HPD.RealtimeMedia;
@@ -45,7 +45,7 @@ The browser's side is learned without configuration in most cases. Chrome signal
 The defaults work. The host candidate is `127.0.0.1`, and the browser reaches it directly.
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc;
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc;
 ```
 
 The browser needs no `iceServers`.
@@ -55,7 +55,7 @@ The browser needs no `iceServers`.
 Advertise the server's LAN address. The browser on another machine sends its checks there, and HPD learns the browser's address from them.
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("192.168.1.20")
 };
@@ -68,7 +68,7 @@ Setting `BindAddress = IPAddress.Parse("192.168.1.20")` instead binds the socket
 When the public address is on the machine's own interface, advertise it, or bind to it.
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("203.0.113.7")
 };
@@ -83,7 +83,7 @@ Your firewall must let inbound UDP reach the call's port. See [Which Ports Does 
 The machine's interface has only the private address, so you cannot bind to the public one. Keep `BindAddress` as `IPAddress.Any` and advertise the public address:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     AdvertisedAddress = IPAddress.Parse("203.0.113.7")
 };
@@ -98,7 +98,7 @@ A router has the public address and translates the server's. There are three way
 **Ask a STUN server.** With a `stun:` entry, each call learns the public address and port the router maps its socket to, and signals it as a `typ srflx` candidate:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -112,7 +112,7 @@ This works when the router keeps one mapping for the socket whatever the destina
 **Forward a port range.** Set `Ports` to a range, forward that range on the router to the server, and advertise the public address:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     Ports = new UdpPortRange(50000, 50099),
     AdvertisedAddress = IPAddress.Parse("203.0.113.7")
@@ -124,7 +124,7 @@ The router must forward each port to the same port number on the server, because
 **Relay through TURN.** Use a TURN server that both sides can reach:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -136,9 +136,9 @@ WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
 With STUN or TURN, give the browser a STUN or TURN server too:
 
 ```ts
-import { RealtimeAudioCall } from '@hpd/realtime-media-client';
+import { RealtimeCall } from '@hpd/realtime-media-client';
 
-const call = await RealtimeAudioCall.connect({
+const call = await RealtimeCall.connect({
   endpoint: '/offer',
   iceServers: [{ urls: 'stun:stun.example.com:3478' }],
 });
@@ -151,7 +151,7 @@ Chrome's mDNS host candidate is ignored, so the server's own checks need a serve
 When neither side can reach the other directly, the call goes through TURN. To force it, and to keep the server's host address out of the SDP, add `IcePolicy = IceGatheringPolicy.RelayOnly`:
 
 ```csharp
-WebRtcAudioCallOptions options = RealtimeMediaDefaults.WebRtc with
+WebRtcCallOptions options = RealtimeMediaDefaults.WebRtc with
 {
     IceServers = new[]
     {
@@ -179,7 +179,7 @@ Give the browser a STUN server so it signals a usable address, and a TURN server
 
 ## LiveKit Rooms
 
-A server that joins LiveKit rooms is a client of the LiveKit server: it opens every connection itself, and nothing has to reach it from outside. The LiveKit server sends its own ICE servers with each join; `LiveKitAudioCallOptions` (`IceServers`, `IcePolicy`, `IceTcp`, `Ports`, `BindAddress`, `AdvertisedAddress`) adds to them and configures the one peer connection each room runs on. Paths are tried in this order of preference:
+A server that joins LiveKit rooms is a client of the LiveKit server: it opens every connection itself, and nothing has to reach it from outside. The LiveKit server sends its own ICE servers with each join; `LiveKitCallOptions` (`IceServers`, `IcePolicy`, `IceTcp`, `Ports`, `BindAddress`, `AdvertisedAddress`) adds to them and configures the one peer connection each room runs on. Paths are tried in this order of preference:
 
 | Path | Needs | When it is used |
 | --- | --- | --- |
