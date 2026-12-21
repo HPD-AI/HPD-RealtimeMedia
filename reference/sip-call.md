@@ -56,6 +56,7 @@ A SIP call maps onto `CallState` without states of its own:
 | Incoming: early media started | `Connecting` | `EarlyMedia` |
 | 200 OK and ACK | `Connected` | `None` |
 | Media timeout | `Failed` (`media_timeout`) | `None` |
+| Circuit breaker stop | `Failed` (`media_congested`) | `None` |
 | BYE, CANCEL, or a final failure | `Closed` or `Failed` | `None` |
 
 ### Audio
@@ -222,7 +223,7 @@ Ends the call with a chosen `Reason` (RFC 3326), such as `new SipReason("Q.850",
 | Outbound, not yet answered | CANCEL |
 | Incoming, not yet answered | 603 Decline; 503 with `Retry-After` when the end is `HostStopped`; 486 when it is `Rejected` |
 
-The call also ends itself: a media timeout sends BYE with `Reason: Q.850;cause=102` and fails with `media_timeout`; a peer that removes the audio stream (port 0) gets BYE with `Reason: SIP;cause=488` and the call fails with `not_acceptable`; `MaxCallDuration` sends BYE with `Reason: Q.850;cause=16;text="max duration"` and ends `HungUp`. An expired SDES key renews the keys with a re-INVITE; a refused rekey fails the call with `renegotiation_rejected`.
+The call also ends itself: a media timeout sends BYE with `Reason: Q.850;cause=102` and fails with `media_timeout`; the RFC 8083 circuit breaker's stop sends BYE with `Reason: Q.850;cause=42` (switching equipment congestion) and fails with `media_congested`, also while either side holds the call (a hold suppresses only the media timeout, since it silences RTP, not RTCP); a peer that removes the audio stream (port 0) gets BYE with `Reason: SIP;cause=488` and the call fails with `not_acceptable`; `MaxCallDuration` sends BYE with `Reason: Q.850;cause=16;text="max duration"` and ends `HungUp`. An expired SDES key renews the keys with a re-INVITE; a refused rekey fails the call with `renegotiation_rejected`.
 
 ### How A SIP Call Ends
 

@@ -106,11 +106,34 @@ A `LiveKitCall` is a `Call` (see [Call](/reference/call)) whose `Route` is the r
 | `Dtmf.CanSend` | True when the participant is a phone participant (a SIP participant, or a dialed call's phone leg) and the room carries data. |
 | `CanTransfer` | The participant is a SIP participant, or the call was placed through LiveKit SIP, and the route has the server API. |
 | `TransferAsync(target, ct)` | Transfers the phone leg (blind, through LiveKit SIP) and returns once the call ended `Transferred`. Throws `ArgumentException` for a target that is not a number or a `tel:`, `sip:`, or `sips:` URI, `InvalidOperationException` without the server API, and `CallException` when the call cannot be transferred (`InvalidState`) or the transfer failed. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#transfer-a-call). |
-| `Statistics` | The round-trip time from the RTCP of the call's own track. The packets received, dropped, and lost from the participant's track across track changes are `Audio.Statistics`. |
+| `Statistics` | The round-trip time from the RTCP of the call's own track. The packets received, dropped, and lost from the participant's track across track changes, and the room's two bitrates, are `Audio.Statistics`. See [Bandwidth](#bandwidth). |
 
 DTMF with a phone participant travels as LiveKit SIP `sip_dtmf` packets on the reliable data channel: `Dtmf.ReadAsync` yields each with `DtmfSource.DataChannel` and no duration, and `Dtmf.SendAsync` sends one packet per digit, waiting the tone duration plus 50 ms after each. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#dtmf).
 
 Inbound and outbound frames are 16-bit PCM at 48000 Hz, mono. `Audio.Playback.Accuracy` is `Sent`. `Audio.Inbound` and `Audio.Outbound` exist for the call's whole life; while the room recovers a lost session the call is `Disconnected`, outbound frames are dropped and reported as not played, and the call is `Connected` again once the room recovers; after a full rejoin, once it sends on its republished track.
+
+When the RFC 8083 circuit breaker stops the room's peer connection, the room always rejoins on a new peer connection and never resumes, no sooner than the trip's `TriggeringInterval`. The call is `Disconnected` meanwhile, as in any recovery. A repeated stop for the same peer starts nothing, a stop during a resume fails it so that the next attempt rejoins, and when `ReconnectTimeout` passes first the room ends as `ReconnectFailed` and its calls fail with `connection_lost`.
+
+## Bandwidth
+
+A LiveKit room runs on one peer connection, and every call in the room shares it. The bandwidth estimate belongs to that connection, not to a call, so every call in a room reports the same value.
+
+`LiveKitRoomConnection.Bandwidth` (in `HPD.Media.LiveKit`) is the room connection's read of it:
+
+```csharp
+public RtpBandwidthEstimate? Bandwidth { get; }
+```
+
+It returns the `RtpTransport.Bandwidth` of the room's current peer connection, or null while the room has no usable peer: the peer connection is connecting, failed, or closed. It is null before the room connects and between the two peers of a full rejoin, and it is not null while the peer is connected or disconnected (recovering by ICE restart). `RtpBandwidthEstimate` is described in [RtpTransport](/reference/rtp-transport#the-estimate).
+
+A `LiveKitCall` fills two members of `Audio.Statistics` from it:
+
+| `AudioStatistics` member | Value |
+| --- | --- |
+| `TargetBitrate` | The estimate's `TargetBitrate`, or null while `Bandwidth` is null. |
+| `AvailableBitrate` | The estimate's `TargetBitrate` only when its `State` is not `NoFeedback`, otherwise null. |
+
+LiveKit negotiates transport-wide congestion control for video only (livekit-server v1.14.1), so on a room that carries audio alone no congestion feedback arrives from the server: `State` stays `NoFeedback`, `TargetBitrate` is only the start rate bounded by the senders' allocations (see [The Estimate](/reference/rtp-transport#the-estimate)), and `AvailableBitrate` is null. What the server sends instead is NACKs for the audio the call publishes, which the transport answers with resends.
 
 ## LiveKitParticipant
 

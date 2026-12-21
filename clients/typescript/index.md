@@ -14,7 +14,7 @@ npm install @hpd/realtime-media-client
 The package is ES modules only. Its entry point exports the hand-written runtime
 (`RealtimeCall`, `RealtimeMediaError`, `sendSignaling`, `errorFromResponse`) and the code
 generated from the signaling contract (`sendOffer`, `sendCandidates`, `signalingPath`, and the
-models). Every export is listed in the [TypeScript Client API](/reference/typescript-client-api).
+models). Every export is listed in the [TypeScript Client API](/reference/typescript-client-api). This page describes version 0.2.1, which speaks signaling contract 3.1.0 and knows its twenty-one failure reasons, `media_congested` among them.
 
 ## Connect
 
@@ -437,7 +437,7 @@ async function hangUpCall(): Promise<void> {
 `errorFromResponse(status, contentType, body)` is the function the client uses to turn a refusal
 into a `RealtimeMediaError`. It is pure, so you can use it with your own transport. It parses the
 body as JSON when the content type starts with `application/problem+json` or `application/json`.
-A `reason` outside the twenty known names, or a body that is not a problem, gives
+A `reason` outside the twenty-one known names, or a body that is not a problem, gives
 `unexpected_response`:
 
 ```ts

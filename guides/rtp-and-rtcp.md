@@ -31,22 +31,23 @@ dotnet add package HPD-Media.Rtp.Repair
 
 ## The Transport
 
-An `RtpTransport` runs the packet packages for you on one media path. It writes the RTP header around each payload a sender gives it, protects it, and sends it; it unprotects what arrives and routes it to a receiver; and it sends and reads RTCP. [RtpTransport](/reference/rtp-transport) lists its members. Three things happen below the audio that these packages do not show.
+An `RtpTransport` runs the packet packages for you on one media path. It writes the RTP header around each payload a sender gives it, protects it, and sends it; it unprotects what arrives and routes it to a receiver; and it sends and reads RTCP. [RtpTransport](/reference/rtp-transport) lists its members. Four things happen below the audio that these packages do not show.
 
 ### The Pacer
 
-Every packet goes through the transport's pacer, which has four priority queues: audio, retransmissions, video, and padding. An audio packet is released at once, ahead of everything else, so the timing the audio pipeline sets is the timing on the wire. The other classes share a leaky bucket with a budget of 2 Mbit/s and a burst of 40 ms by default (`RtpPacerOptions`); in this release only retransmissions use it. Each queue is bounded by bytes, and the oldest packet is dropped and counted when one is full. The pacer is network pacing; the audio pipeline's `Scheduling` is media timing, which sets the RTP timestamps.
+Every packet goes through the transport's pacer, which has four priority queues: audio, retransmissions, video, and padding. An audio packet is released at once, ahead of everything else, so the timing the audio pipeline sets is the timing on the wire; its bytes still count against the pacer's budget. The other classes share a leaky bucket whose rate is the transport's bandwidth estimate (see [Congestion Control](#congestion-control)) with a burst of 40 ms by default (`RtpPacerOptions`), and an audio-only transport sends no padding or probes. Each queue is bounded by bytes, and the oldest packet is dropped and counted when one is full. The pacer is network pacing; the audio pipeline's `Scheduling` is media timing, which sets the RTP timestamps.
 
 ### RTCP Per Transport
 
-One RTCP compound covers every sender and receiver of the transport, with one CNAME,. The interval is randomized between 0.5 and 1.5 times `Rtcp.Interval`, and the first report comes after half of it (RFC 3550 section 6.3). A sender that stops sending falls back to receiver reports after two report intervals (RFC 3550 section 6.3.8), and the closing BYE for every SSRC is skipped when more than 50 members are known or when nothing was ever sent (RFC 3550 section 6.3.7). Sender reports take their RTP timestamp from the audio pipeline's send schedule, so the NTP and RTP timestamps of a report name the same instant.
+One RTCP compound covers every sender and receiver of the transport, with one CNAME. The interval is randomized between 0.5 and 1.5 times `Rtcp.Interval`, and the first report comes after half of it (RFC 3550 section 6.3). A sender that stops sending falls back to receiver reports after two report intervals (RFC 3550 section 6.3.8), and the closing BYE for every SSRC is skipped when more than 50 members are known or when nothing was ever sent (RFC 3550 section 6.3.7). Sender reports take their RTP timestamp from the audio pipeline's send schedule, so the NTP and RTP timestamps of a report name the same instant.
 
 ### Retransmission
 
-A sender keeps the plaintext of the packets it sent, 10 seconds and up to 512 packets for audio. A generic NACK resends a packet through the pacer at retransmission priority, written and protected again: the same SSRC, sequence number, and payload, with a newly computed SRTP tag from the same key and index. A packet is resent at most once per 100 ms.
+A sender keeps the plaintext of the packets it sent, 10 seconds and up to 512 packets for audio. A generic NACK resends a packet through the pacer at retransmission priority, written and protected again: the same SSRC, sequence number, and payload, byte for byte as the original, with a newly computed SRTP tag from the same key and index. A packet is resent at most once per round trip. When the peer negotiated RTX (RFC 4588), the resend is an RTX packet on its own SSRC instead. A receiver whose codec negotiated `nack` asks for what it misses: as soon as a gap shows, and again every `max(round trip, 40 ms)` until its repair horizon.
 
-Every reader and writer returns a status instead of throwing and works on spans and memory you own.
-The span-based RTP and RTCP readers and writers do not allocate; their tests check this.
+### Congestion Control
+
+The transport estimates the bandwidth of the path from the congestion feedback its peer sends (transport-wide congestion control, or RFC 8888), follows the estimate with the pacer, and stops sending when RFC 8083's circuit breaker says the path cannot carry what is sent. [Feedback And Congestion Control](/guides/feedback-and-congestion-control) explains it, and [RtpTransport](/reference/rtp-transport#congestion-control) lists the members.
 
 ## Read And Write RTP
 
@@ -484,12 +485,17 @@ first TWCC delta is measured from the reference time, which is in 64 ms units.
 | REMB | `TryWriteReceiverEstimatedMaximumBitrate`, `TryParseReceiverEstimatedMaximumBitrate` | `HPD-Media.Rtcp.Feedback` |
 | Any transport or payload feedback | `RtcpFeedbackPacketWriter.TryWrite`, `RtcpFeedbackPacketReader.TryParse` | `HPD-Media.Rtcp.Feedback` |
 | Transport-wide congestion control feedback | `RtcpTwccPacketWriter`, `RtcpTwccPacketReader`, `RtcpTwccFeedbackBuilder` | `HPD-Media.Rtcp.Twcc` |
+| RTP congestion control feedback (RFC 8888) | `RtcpCongestionControlFeedbackWriter`, `RtcpCongestionControlFeedbackReader` | `HPD-Media.Rtcp.Feedback` |
+| Extended reports (RFC 3611): receiver reference time and DLRR | `RtcpExtendedReportWriter`, `RtcpExtendedReportReader` | `HPD-Media.Rtcp` |
 | RTX packets (RFC 4588) | `RtpRtxPacketizer.TryPacketize`, `RtpRtxRepairer.TryRepair`, `RtpRtxPayload` | `HPD-Media.Rtp.Repair` |
 | NACK to and from repair requests | `RtpRepairRequestWriter`, `RtpRepairRequestReader` | `HPD-Media.Rtp.Repair` |
 
 The TWCC package does not read transport-wide sequence numbers from RTP header extensions; you
-pass them in. A call's descriptions declare generic NACK (`a=rtcp-fb ... nack`) and nothing else, so the
-transport uses the feedback and repair packages for NACKs only; nothing in a call uses TWCC.
+pass them in. `RtpTransport` is the consumer of these packages: it writes the transport sequence number
+into every RTP packet, builds and sends TWCC (or RFC 8888) feedback from its arrival record, parses the
+feedback it receives for its congestion controller, sends NACKs and resends, and sends and answers the
+extended reports a receive-only leg needs. A call's descriptions declare generic NACK
+(`a=rtcp-fb ... nack`) and, on Opus, `transport-cc`; a SIP call declares neither.
 
 ## What Is Verified
 
@@ -498,7 +504,9 @@ transport uses the feedback and repair packages for NACKs only; nothing in a cal
   RTP writer and reader, the SR and RR writers and readers, and `RtcpReceptionReporter`.
 - The Native AOT smoke test round-trips RTP, RTCP, and feedback packets in a published binary.
 - The feedback, TWCC, and repair packages are tested with hand-built packets and round trips. They
-  were not part of the Chrome runs.
+  were not part of the Chrome runs. Transport-wide feedback between two HPD peers, and the estimate
+  it drives, run in the test suite against a simulated network. Feedback to and from Chrome, and
+  NACKs to and from LiveKit, are not verified by these docs.
 
 ## Pitfalls
 

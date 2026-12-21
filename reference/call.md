@@ -330,7 +330,7 @@ Whether the call receives and sends audio, as negotiated. A one-way negotiation,
 public AudioStatistics Statistics { get; }
 ```
 
-A snapshot of the audio counters, as an `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, and `LostPackets`. See [AudioStatistics](#audiostatistics).
+A snapshot of the audio counters, as an `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, `LostPackets`, and the two bitrates, `AvailableBitrate` and `TargetBitrate`. See [AudioStatistics](#audiostatistics).
 
 ### Playback
 
@@ -702,7 +702,8 @@ public enum CallFailure
     AuthenticationFailed,
     NotAcceptable,
     ConnectionLost,
-    MediaNotSupported
+    MediaNotSupported,
+    MediaCongested
 }
 ```
 
@@ -730,6 +731,7 @@ Each member serializes to a snake_case wire name through `JsonStringEnumMemberNa
 | `NotAcceptable` | `not_acceptable` | The two sides share no media they both accept, including the media encryption. |
 | `ConnectionLost` | `connection_lost` | The connection to the service that carries the call was lost and could not be recovered, such as a LiveKit room membership that ended. The far end may still be there. |
 | `MediaNotSupported` | `media_not_supported` | The route does not carry a kind of media the call asked for, such as a dial request for video on a route that carries audio only. |
+| `MediaCongested` | `media_congested` | The RFC 8083 circuit breaker stopped the call's media: the peer's RTCP stopped, the peer received nothing, or the reported loss said the send rate was far beyond what a TCP flow would get. |
 
 Causes, HTTP statuses, and fixes for each reason are in [Failure Reasons](/reference/failure-reasons).
 
@@ -798,7 +800,8 @@ For an RTP call the round-trip time comes from the peer's RTCP reports about its
 ## AudioStatistics
 
 ```csharp
-public readonly record struct AudioStatistics(long ReceivedPackets, long DroppedPackets, long LostPackets);
+public readonly record struct AudioStatistics(
+    long ReceivedPackets, long DroppedPackets, long LostPackets, long? AvailableBitrate, long? TargetBitrate);
 ```
 
 | Field | Type | Meaning |
@@ -806,6 +809,19 @@ public readonly record struct AudioStatistics(long ReceivedPackets, long Dropped
 | `ReceivedPackets` | `long` | Packets received and decoded. |
 | `DroppedPackets` | `long` | Packets dropped: protection, format, or backpressure; with a jitter buffer also duplicates and late packets. For an RTP call it includes the packets the transport refused before a receiver had them: failed authentication, an address latching does not take media from, and a payload type or SSRC nothing negotiated. |
 | `LostPackets` | `long` | Packets the network lost, as the receiver's sequence numbers show. Zero on routes that carry audio over a reliable connection, such as a carrier's WebSocket. |
+| `AvailableBitrate` | `long?` | The bit rate the path can carry, in bit/s over the RTP header, payload, and SRTP tag (W3C `availableOutgoingBitrate`), or null while it is not measured. |
+| `TargetBitrate` | `long?` | The target bit rate of the call's RTP transport, in bit/s, or null on a route with no RTP transport of the call's own. |
+
+The two bitrates by route:
+
+| Route | `AvailableBitrate` | `TargetBitrate` |
+| --- | --- | --- |
+| WebRTC | The target, once the first congestion feedback has arrived; null before. | The transport's target. Before feedback it is only the start rate bounded by the sender's allocation, which measures nothing. |
+| SIP | Null: a SIP call negotiates no congestion feedback, so the estimate never leaves `NoFeedback`. | The transport's target, which measures nothing without congestion feedback. |
+| LiveKit | Null on an audio-only room, which negotiates congestion feedback for video only; the target once feedback has arrived otherwise. | The target of the room's one peer connection, null while the room has no connected peer. Every call in the room reports the same value. |
+| Carrier (Twilio) | Null: a carrier's media stream has no RTP transport. | Null. |
+
+A LiveKit room has one peer connection for all its calls, so a LiveKit call's bitrates are the room's, not the call's own. See [LiveKit Rooms And Calls](/reference/livekit#bandwidth).
 
 `call.Audio.Statistics` returns it. The host adds each call's `LostPackets` to the `hpd.call.audio.packets.lost` counter when the call ends. See [Call Quality](/guides/call-quality).
 

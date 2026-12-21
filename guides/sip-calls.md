@@ -100,7 +100,7 @@ To refuse, redirect, or ring a call before it is answered, set `IncomingCall` in
 
 Both audio endpoints exist from the moment the call is created, in the decoding format of the first configured codec: 8000 Hz mono for G.711. They stay the same through hold, renegotiation, and a codec at another rate, which is resampled at the call's edge.
 
-The media timeout is on for SIP calls: with no RTP for 30 s at the start or 15 s later, the call ends with BYE `Reason: Q.850;cause=102` and fails with `media_timeout`. It is suspended while either side holds the call.
+The media timeout is on for SIP calls: with no RTP for 30 s at the start or 15 s later, the call ends with BYE `Reason: Q.850;cause=102` and fails with `media_timeout`. It is suspended while either side holds the call. The circuit breaker (RFC 8083) is on too, and arms on the first RTCP report about the call's audio, because many SIP endpoints send no RTCP: when it stops the media, the call ends with BYE `Reason: Q.850;cause=42` and fails with `media_congested`. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control#the-circuit-breaker).
 
 ## Options
 

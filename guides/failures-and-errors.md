@@ -13,7 +13,7 @@ Read this before a deployment, so calls that fail leave a trace and callers see 
 | A `WebRtcCall`, `WebRtcCallEndpoint`, or `CallHost` method | `CallException`, with `Reason` and `Message` | Depends on the method; see the table in [Failure Reasons](/reference/failure-reasons#where-each-reason-appears). |
 | A call that fails before it connects | The handler never runs; the host logs the end (event 1003) and passes the call to `CallHostOptions.CallEnded` with `End` and `Failure` set | `ice_failed` or `dtls_failed`; on a placed call, the call outcomes such as `remote_busy` and `no_answer`. |
 | `WaitForConnectedAsync`, where your code waits for a call itself | `CallException` | As above; `invalid_state` when the call was hung up first. |
-| The inbound read loop on a connected call | `ReadAsync` returns a result with `HasFrame` false; then `call.End` and `call.Failure` | `End` is `Failed` and `Failure` is `IceFailed` when ICE consent expired, `MediaTimeout` on a call kind that sets a media timeout, or `ConnectionLost` on a LiveKit call whose room membership ended; `Failure` is null when the call ended any other way. |
+| The inbound read loop on a connected call | `ReadAsync` returns a result with `HasFrame` false; then `call.End` and `call.Failure` | `End` is `Failed` and `Failure` is `IceFailed` when ICE consent expired, `MediaTimeout` on a call kind that sets a media timeout, `MediaCongested` on a SIP call whose media the circuit breaker stopped, or `ConnectionLost` on a LiveKit call whose room membership ended; `Failure` is null when the call ended any other way. |
 | Your handler throws | `CallHostOptions.HandlerFailed` receives the call and the exception; without it, the host logs it at Error (event 1004) | The call ends with `HandlerFaulted`. |
 | An HTTP response from a WebRTC route `MapCalls` maps | An `application/problem+json` body, a `CallProblem`, with `reason` | Every reason except `answer_rejected`, `dtls_failed`, `media_timeout`, and `connection_lost`. |
 | `@hpd/realtime-media-client` | A `RealtimeMediaError` thrown from `connect()` or `restart()`, or sent to the `error` event | The server's reasons, plus `network`, `unexpected_response`, and `media_unavailable`; `sendDtmf()` throws `dtmf_unavailable`. |
@@ -27,7 +27,7 @@ Once a call has ended, `call.End` says why. It is a `CallEnd`, and it stays null
 | `CallEnd` | Meaning |
 | --- | --- |
 | `HungUp` | This side hung up: the handler returned, or the call was hung up with `HangUpAsync` or disposed. |
-| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, or a `restart_pc` offer replaced the call. |
+| `RemoteHungUp` | The peer hung up: the client sent `DELETE /offer`, a `restart_pc` offer replaced the call, or the peer closed its DTLS association with `close_notify` or a fatal alert. |
 | `Failed` | The call failed. `call.Failure` says why, such as `IceFailed`. |
 | `HandlerFaulted` | The handler threw before the call ended. |
 | `HostStopped` | The `CallHost` or the `WebRtcCallEndpoint` was disposed. |
@@ -204,7 +204,7 @@ A body of `{not json` returns 400 with `"reason":"invalid_request"`, and so does
 
 ### Hang-Ups That Log ice_failed
 
-The browser client's `close()` sends `DELETE /offer`, so an ordinary hang-up ends the server's call at once with `End` set to `RemoteHungUp`. A client that never sends it ends differently: a crashed or killed tab, a page with its own `RTCPeerConnection` code that sends no hang-up, a pipecat client, or a hang-up a proxy dropped. The server's call then shows `Disconnected` about 8 seconds later and fails with `ice_failed` about 16 seconds later: `End` is `Failed`, and its inbound audio completes. Expect some `ice_failed` after ordinary use, and do not alert on it alone.
+The browser client's `close()` sends `DELETE /offer`, so an ordinary hang-up ends the server's call at once with `End` set to `RemoteHungUp`. A client that never sends it and does not close its DTLS association ends differently: a crashed or killed tab, a page with its own `RTCPeerConnection` code that sends no hang-up, a pipecat client, or a hang-up a proxy dropped. The server's call then shows `Disconnected` about 8 seconds later and fails with `ice_failed` about 16 seconds later: `End` is `Failed`, and its inbound audio completes. Expect some `ice_failed` after ordinary use, and do not alert on it alone.
 
 ### invalid_state From WaitForConnectedAsync After A Hang-Up
 

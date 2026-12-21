@@ -120,7 +120,7 @@ A carrier media request without the WebSocket middleware gets a 400 problem nami
 | Constant | Value |
 | --- | --- |
 | `OpenApiDocumentName` | `"hpd-realtime-media-v3"` |
-| `ContractVersion` | `"3.0.0"` |
+| `ContractVersion` | `"3.1.0"` |
 | `WebRtcTag` | `"WebRtcCalls"` |
 | `CarrierTag` | `"CarrierCalls"` |
 | `MaxWebhookBodyBytes` | 65536 |

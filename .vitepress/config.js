@@ -71,6 +71,7 @@ const plan = [
   ['Media', [
     ['Codecs', 'guides/codecs'],
     ['Call Quality', 'guides/call-quality'],
+    ['Feedback And Congestion Control', 'guides/feedback-and-congestion-control'],
     ['Resample Audio', 'guides/resample-audio'],
     ['Allocation-Free Audio', 'guides/allocation-free-audio']
   ]],
@@ -136,6 +137,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Feedback And Congestion Control', 'changelog/2026-12-20-feedback-and-congestion-control'],
     ['Realtime Media 3.0', 'changelog/2026-12-20-realtime-media-3'],
     ['LiveKit Rooms', 'changelog/2026-12-04-livekit-rooms'],
     ['ICE-TCP And TURN Over TCP/TLS', 'changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls'],

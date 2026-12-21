@@ -27,7 +27,7 @@ app.Run();
 
 - is OpenAPI 3.1;
 - includes only operations tagged `WebRtcCalls` (`CallRoutes.WebRtcTag`), so your other routes and the carrier routes stay out of it;
-- has the title `HPD Realtime Media signaling` and the version `3.0.0` (`CallRoutes.ContractVersion`);
+- has the title `HPD Realtime Media signaling` and the version `3.1.0` (`CallRoutes.ContractVersion`);
 - lists no servers, because each deployment serves it at its own address;
 - types integers as JSON numbers only, without the numeric-string form ASP.NET Core's web JSON defaults allow.
 

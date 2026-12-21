@@ -344,7 +344,7 @@ The served document matches the committed contract in `contracts/hpd-realtime-me
 public static class CallRoutes
 {
     public const string OpenApiDocumentName = "hpd-realtime-media-v3";
-    public const string ContractVersion = "3.0.0";
+    public const string ContractVersion = "3.1.0";
     public const string WebRtcTag = "WebRtcCalls";
     public const string CarrierTag = "CarrierCalls";
     public const int MaxWebhookBodyBytes = 64 * 1024;

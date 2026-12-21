@@ -16,7 +16,8 @@ Every message has a stable event id and a category named after the type that wri
 | `HPD.Calls.Sip.SipEndpoint`, `HPD.Calls.Sip.SipCall` | Endpoint start (with a configuration summary) and stop, startup warnings, trunk registration, refusals, transfers. |
 | `HPD.Media.Sip.*` | The SIP stack: transports, transactions, dialogs, sessions, registration, and at Trace every SIP message, redacted. |
 | `HPD.Calls.Carriers.CarrierCallEndpoint`, `HPD.Calls.Carriers.CarrierCall`, `HPD.Calls.Carriers.Twilio.TwilioCarrier` | Carrier webhooks, refusals, startup warnings, dialing, and REST hang-ups. |
-| `HPD.Calls.WebRTC.*`, `HPD.Media.WebRTC.WebRtcPeerConnection`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.AudioPipeline`, `HPD.Media.RtpTransport.RtpTransport`, `HPD.Media.RtpTransport.RtpDemultiplexer` | Offers, answers, renegotiations, transceivers, candidate gathering, TURN relays over TCP and TLS and relays that are removed, ICE-TCP connections, ICE and DTLS outcomes, ICE restarts, unknown SSRCs, the RTP transport's keys, paths, and pacer drops, and audio pipeline events. |
+| `HPD.Calls.WebRTC.*`, `HPD.Media.WebRTC.WebRtcPeerConnection`, `HPD.Media.WebRTC.FullIceDatagramPathFactory`, `HPD.Audio.Rtp.AudioPipeline`, `HPD.Media.RtpTransport.RtpTransport`, `HPD.Media.RtpTransport.RtpDemultiplexer` | Offers, answers, renegotiations, transceivers, candidate gathering, TURN relays over TCP and TLS and relays that are removed, ICE-TCP connections, ICE and DTLS outcomes (the peer's DTLS close included), ICE restarts, the congestion feedback negotiated, unknown SSRCs, the RTP transport's keys, paths, pacer drops, RTX, and circuit breaker, and audio pipeline events. |
+| `HPD.Media.Congestion.CongestionController`, `HPD.Media.Congestion.BitrateAllocator`, `HPD.Media.Congestion.RtcpCircuitBreaker` | The bandwidth controller's state and route changes, a loss and return of congestion feedback, senders the allocator pauses, and the circuit breaker arming, tripping, and recovering. Each once per change. |
 | `HPD.Calls.LiveKit.LiveKitRoom` | LiveKit rooms joined, left, and retried, participants selected and refused, calls bound to participants, recovery, DTMF and data on calls, SIP leg removal, transfers, dialing, and startup warnings. |
 | `HPD.Media.LiveKit.LiveKitSignalClient`, `HPD.Media.LiveKit.LiveKitRoomConnection`, `HPD.Media.LiveKit.LiveKitServerClient` | The LiveKit signal connection and join failures, negotiation, tracks, permissions, data channels and their replay, participants, resume and rejoin, and server API calls. |
 | `HPD.Media.Sctp.SctpAssociation` | Data channel associations up and down, aborts, channels opened and closed, and summaries of retransmissions and drops. |
@@ -69,8 +70,15 @@ Every instrument lives on one meter, `HPD.RealtimeMedia` (`CallDiagnostics.Meter
 | `hpd.sip.trunk.registered` | ObservableGauge | 1 while a registration trunk is registered. |
 | `hpd.sip.authentication.refused` | Counter | INVITEs refused for their credentials. |
 | `hpd.carrier.webhooks.rejected` | Counter | Carrier webhooks and media sockets refused, by `reason`. |
-| `hpd.webrtc.unknown_ssrc.dropped` | Counter | RTP packets an RTP transport dropped because nothing named their SSRC in time. |
+| `hpd.rtp.unknown_ssrc.dropped` | Counter | RTP packets an RTP transport dropped because nothing named their SSRC in time. |
 | `hpd.rtp.pacer.queue_bytes`, `hpd.rtp.pacer.dropped`, `hpd.rtp.retransmitted` | UpDownCounter, Counter, Counter | The pacer's queued bytes, the packets it dropped, and the packets resent for NACKs, by `hpd.rtp.priority` where it applies. |
+| `hpd.rtp.bandwidth.target`, `hpd.rtp.bandwidth.pacing` | Histogram, `bit/s` | The bandwidth estimate's target and the pacer's rate, each time the estimate changes enough to matter. |
+| `hpd.rtp.rtt` | Histogram, `ms` | The transport's round trip time, by `hpd.rtp.rtt.source`: `sr_rr`, `ice`, `xr`, or `default`. |
+| `hpd.rtp.nack.sent`, `hpd.rtp.nack.received` | Counter | Generic NACK packets a transport sent for its receivers' losses, and received for its senders'. |
+| `hpd.rtp.rtx.sent`, `hpd.rtp.rtx.received` | Counter | Packets sent and received on an RTX stream. |
+| `hpd.rtp.padding.bytes`, `hpd.rtp.probe.clusters` | Counter | Bytes of padding and probe packets sent, and probe clusters started. Zero on an audio-only transport. |
+| `hpd.rtp.feedback.sent` | Counter | Congestion feedback packets sent, by `hpd.rtp.feedback`: `transport_cc`, `transport_cc_v2`, or `ccfb`. |
+| `hpd.rtp.circuit_breaker.tripped` | Counter | Times the circuit breaker cut the send rate or stopped a transport, by `hpd.rtp.circuit_breaker.reason`: `rtcp_timeout`, `media_timeout`, or `congestion`. |
 | `hpd.webrtc.ice_tcp.pairs` | Counter | ICE-TCP candidate pairs, by `outcome`. |
 | `hpd.livekit.rooms` | UpDownCounter | LiveKit room memberships, by `state`. |
 | `hpd.livekit.reconnects` | Counter | Attempts to recover a lost LiveKit session, by `kind` and `outcome`. |
@@ -83,6 +91,51 @@ Every instrument lives on one meter, `HPD.RealtimeMedia` (`CallDiagnostics.Meter
 | `hpd.sctp.data.dropped` | Counter | Data channel messages dropped, by `reason`. |
 
 Tags hold only bounded values: route names (`webrtc`, `twilio`, `sip:` and a trunk name, `livekit`), directions, and the names of end and failure reasons. Call ids, numbers, and addresses never appear in tags. For a dashboard, chart `hpd.calls.active` by `route`, the rate of `hpd.calls.ended` by `failure`, the 95th percentile of `hpd.call.setup.duration`, and `hpd.sip.trunk.registered`. For LiveKit rooms, add `hpd.livekit.rooms` by `state` and the rate of `hpd.livekit.reconnects` by `outcome`.
+
+### Watch The Network
+
+The `hpd.rtp.*` instruments describe what the RTP transports under your calls measure of their paths. They have no observable gauge, so a listener sees a value only when it changes: the bandwidth histograms record when the estimate's state, limit, or feedback mechanism changed or its target moved by 5%, and `hpd.rtp.rtt` when the round trip time or its source changed. Chart these:
+
+- **`hpd.rtp.bandwidth.target`** by time: a path that cannot carry what is sent shows the target falling. On a transport that has no congestion feedback, such as a SIP call, the target stays at its start value, bounded by the senders' allocations, and measures nothing.
+- **`hpd.rtp.rtt`** by `hpd.rtp.rtt.source`: `default` is the 100 ms stand-in used before any measurement, so a share of `default` samples says RTCP or ICE never gave a round trip.
+- **The rate of `hpd.rtp.nack.sent` against `hpd.rtp.nack.received`**: NACKs sent are your receivers' losses, NACKs received your senders'. Chrome negotiates no NACK for Opus, so a Chrome call contributes to neither.
+- **`hpd.rtp.circuit_breaker.tripped`** by `hpd.rtp.circuit_breaker.reason`: any count is a call or a transport that stopped, or was cut, because of its path.
+
+This listener, which a test or a small service can use without OpenTelemetry, prints the congestion instruments:
+
+```csharp
+using System.Diagnostics.Metrics;
+
+using var listener = new MeterListener();
+listener.InstrumentPublished = (instrument, meterListener) =>
+{
+    if (instrument.Meter.Name == "HPD.RealtimeMedia" && instrument.Name.StartsWith("hpd.rtp.", StringComparison.Ordinal))
+    {
+        meterListener.EnableMeasurementEvents(instrument);
+    }
+};
+listener.SetMeasurementEventCallback<long>((instrument, value, tags, state) =>
+{
+    string source = string.Join(", ", tags.ToArray().Select(tag => $"{tag.Key}={tag.Value}"));
+    Console.WriteLine($"{instrument.Name} {value} {instrument.Unit} {source}");
+});
+listener.SetMeasurementEventCallback<double>((instrument, value, tags, state) =>
+{
+    string source = string.Join(", ", tags.ToArray().Select(tag => $"{tag.Key}={tag.Value}"));
+    Console.WriteLine($"{instrument.Name} {value:F1} {instrument.Unit} {source}");
+});
+listener.Start();
+
+await Task.Delay(Timeout.Infinite);
+```
+
+A transport with one default audio sender and no feedback prints lines like these once it starts sending, with the start values and the 100 ms stand-in round trip:
+
+```text:no-line-numbers
+hpd.rtp.rtt 100.0 ms hpd.rtp.rtt.source=default
+hpd.rtp.bandwidth.target 128000 bit/s
+hpd.rtp.bandwidth.pacing 320000 bit/s
+```
 
 ## Traces
 
@@ -163,5 +216,6 @@ The OTLP exporter sends to the collector named by `OTEL_EXPORTER_OTLP_ENDPOINT`,
 
 - [Metrics And Events](/reference/metrics-and-events): every instrument, tag, event id, and health check.
 - [Deploy A Phone Service](/guides/deploy-a-phone-service): the startup warnings and their fixes.
+- [Feedback And Congestion Control](/guides/feedback-and-congestion-control): what the `hpd.rtp.*` numbers mean.
 - [Debugging A Call](/guides/debugging-a-call): reading one call's state and statistics.
 - [LiveKit Rooms](/guides/livekit-rooms#reconnection): what the recovery logs and metrics describe.

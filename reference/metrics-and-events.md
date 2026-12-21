@@ -14,10 +14,21 @@ Every metric instrument, span, log event, and health check the library reports. 
 | `hpd.sip.trunk.registered` | ObservableGauge | `1` | `endpoint`, `trunk` | Observed: 1 while a registration trunk of a running endpoint is registered, else 0. |
 | `hpd.sip.authentication.refused` | Counter | `{request}` | `endpoint`, `limited` | When an INVITE is refused for failed credentials or a rate-limited source. |
 | `hpd.carrier.webhooks.rejected` | Counter | `{request}` | `carrier`, `reason` | When the carrier endpoint refuses a webhook or media socket. |
-| `hpd.webrtc.unknown_ssrc.dropped` | Counter | `{packet}` | none | When an `RtpTransport` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
+| `hpd.rtp.unknown_ssrc.dropped` | Counter | `{packet}` | none | When an `RtpTransport` drops authenticated RTP packets because no description, mapping, MID extension, or payload type named their SSRC within `UnknownSsrc.HoldTime`. |
 | `hpd.rtp.pacer.queue_bytes` | UpDownCounter | `By` | `hpd.rtp.priority` | The bytes waiting in the pacer's retransmission, video, and padding queues of an `RtpTransport`; audio is never queued. |
 | `hpd.rtp.pacer.dropped` | Counter | `{packet}` | `hpd.rtp.priority` | When the pacer drops packets because a class's queue is full, the oldest first. |
-| `hpd.rtp.retransmitted` | Counter | `{packet}` | none | When an `RtpTransport` resends a packet for a generic NACK. |
+| `hpd.rtp.retransmitted` | Counter | `{packet}` | none | When an `RtpTransport` resends a packet for a generic NACK on the media SSRC. |
+| `hpd.rtp.bandwidth.target` | Histogram | `bit/s` | none | The target bitrate of an `RtpTransport`, each time `BandwidthChanged` is raised. |
+| `hpd.rtp.bandwidth.pacing` | Histogram | `bit/s` | none | The pacer's rate, each time `BandwidthChanged` is raised. |
+| `hpd.rtp.rtt` | Histogram | `ms` | `hpd.rtp.rtt.source` | The round trip time the transport uses, when its value or its source changes. |
+| `hpd.rtp.nack.sent` | Counter | `{packet}` | none | When an `RtpTransport` queues a generic NACK for its receivers' losses. |
+| `hpd.rtp.nack.received` | Counter | `{packet}` | none | When a generic NACK names one of the transport's senders. |
+| `hpd.rtp.rtx.sent` | Counter | `{packet}` | none | When an `RtpTransport` sends a packet on an RTX stream (RFC 4588). |
+| `hpd.rtp.rtx.received` | Counter | `{packet}` | none | When an authenticated packet arrives on an RTX stream, repairs and padding alike. |
+| `hpd.rtp.padding.bytes` | Counter | `By` | none | The bytes of padding and probe packets an `RtpTransport` sent. Zero on a transport with audio senders only. |
+| `hpd.rtp.probe.clusters` | Counter | `{cluster}` | none | When the first packet of a probe cluster is sent. |
+| `hpd.rtp.feedback.sent` | Counter | `{packet}` | `hpd.rtp.feedback` | When an `RtpTransport` sends a congestion feedback packet. |
+| `hpd.rtp.circuit_breaker.tripped` | Counter | `{trip}` | `hpd.rtp.circuit_breaker.reason` | When the RFC 8083 circuit breaker cuts the send rate or stops the transport. |
 | `hpd.webrtc.ice_tcp.pairs` | Counter | `{pair}` | `outcome` | When an ICE-TCP candidate pair settles: selected, failed to connect, failed its check, closed while checking, closed unused, or lost after selection. |
 | `hpd.livekit.rooms` | UpDownCounter | `{room}` | `state` | +1 when a LiveKit room membership enters a state, -1 when it leaves it. |
 | `hpd.livekit.reconnects` | Counter | `{attempt}` | `kind`, `outcome` | When an attempt to recover a lost LiveKit session ends. |
@@ -31,7 +42,18 @@ Every metric instrument, span, log event, and health check the library reports. 
 
 ## The Meter
 
-Every instrument is on the meter `HPD.RealtimeMedia` (`CallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `CallMetrics.Get(meterFactory)` returns the host's instruments, and `CallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. `hpd.webrtc.unknown_ssrc.dropped` and `hpd.webrtc.ice_tcp.pairs` come from `WebRtcPeerConnectionOptions.MeterFactory`, the LiveKit instruments from `LiveKitOptions.MeterFactory` (or `LiveKitRoomOptions.MeterFactory` and `LiveKitServerOptions.MeterFactory`), and the SCTP instruments from `SctpAssociationOptions.MeterFactory`; each uses the process-wide meter when its factory is null, so a listener on the meter name `HPD.RealtimeMedia` sees them either way.
+Every instrument is on the meter `HPD.RealtimeMedia` (`CallDiagnostics.MeterName`). With an `IMeterFactory` (hosting passes the app's), the meter comes from it; without one, a process-wide meter is used. `CallMetrics.Get(meterFactory)` returns the host's instruments, and `CallDiagnostics.GetMeter(meterFactory)` the meter, for code that adds its own. The `hpd.rtp.*` instruments come from `RtpTransportOptions.MeterFactory` (for a peer connection, `WebRtcPeerConnectionOptions.MeterFactory`), and `hpd.webrtc.ice_tcp.pairs` from `WebRtcPeerConnectionOptions.MeterFactory`, the LiveKit instruments from `LiveKitOptions.MeterFactory` (or `LiveKitRoomOptions.MeterFactory` and `LiveKitServerOptions.MeterFactory`), and the SCTP instruments from `SctpAssociationOptions.MeterFactory`; each uses the process-wide meter when its factory is null, so a listener on the meter name `HPD.RealtimeMedia` sees them either way.
+
+## The hpd.rtp Instruments
+
+The `hpd.rtp.*` instruments describe the RTP transport under every WebRTC, SIP, and LiveKit call. There is no observable gauge among them: a callback gauge on the shared meter would root every transport for the life of the process. Every value is recorded where it changes, and recording allocates nothing.
+
+- **The bandwidth histograms** record `RtpBandwidthEstimate.TargetBitrate` and `PacingBitrate` each time `RtpTransport.BandwidthChanged` is raised: when the state, the limit, or the feedback mechanism changed, or the target moved by 5% (at least 1 kbit/s). A transport records its start values first, before any feedback.
+- **`hpd.rtp.rtt`** records the transport's ranked round trip time in milliseconds: the sender report round trip, else the ICE round trip, else the RFC 3611 round trip, else the 100 ms default. A source counts for 10 s after its last sample.
+- **The repair counters** count messages and packets, not bytes. `hpd.rtp.nack.sent` counts the NACK messages a transport queued, and `hpd.rtp.retransmitted` and `hpd.rtp.rtx.sent` its two kinds of resend.
+- **`hpd.rtp.padding.bytes` and `hpd.rtp.probe.clusters`** stay at zero on a transport that carries audio only, which never pads or probes.
+- **`hpd.rtp.feedback.sent`** counts congestion feedback packets by the mechanism in use.
+- **`hpd.rtp.circuit_breaker.tripped`** counts a cut and a stop each, with the breaker that tripped.
 
 The histograms advise these bucket boundaries:
 
@@ -58,6 +80,9 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 | `limited` | `true` when the source was over its authentication limit, `false` for failed credentials. |
 | `carrier` | The carrier's name, such as `twilio`. |
 | `hpd.rtp.priority` | `audio`, `retransmission`, `video`, `padding`. |
+| `hpd.rtp.rtt.source` | `sr_rr` (sender and receiver reports), `ice` (the selected pair's connectivity checks), `xr` (RFC 3611 RRTR and DLRR), `default` (no sample: 100 ms). |
+| `hpd.rtp.feedback` | `transport_cc`, `transport_cc_v2`, `ccfb` (RFC 8888). |
+| `hpd.rtp.circuit_breaker.reason` | `rtcp_timeout`, `media_timeout`, `congestion`. |
 | `outcome` on `hpd.webrtc.ice_tcp.pairs` | `selected`, `connect_failed`, `check_failed`, `closed`, `unused`, `lost`. |
 | `state` on `hpd.livekit.rooms` | `connecting`, `connected`, `reconnecting`. |
 | `kind` on `hpd.livekit.reconnects` | `resume`, `rejoin`. |
@@ -121,11 +146,12 @@ Every span is on the activity source `HPD.RealtimeMedia`, kind `Client`.
 | 5500-5599 | `HPD-Calls.LiveKit` | `HPD.Calls.LiveKit.LiveKitRoom` |
 | 5600-5699 | `HPD-Media.Sctp` | `HPD.Media.Sctp.SctpAssociation` |
 | 5700-5709 | `HPD-Media.WebRTC` (TURN over TCP and TLS) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
-| 5710-5737, 5750-5799 | `HPD-Media.WebRTC` (peer connection) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
+| 5710-5737, 5750-5799 | `HPD-Media.WebRTC` (peer connection; 5753 and 5754 the DTLS association, 5760 congestion feedback, 5761 the circuit breaker's stop) | `HPD.Media.WebRTC.WebRtcPeerConnection` |
 | 5738-5749 | `HPD-Media.WebRTC` (ICE-TCP) | `HPD.Media.WebRTC.FullIceDatagramPathFactory` |
-| 5800-5899 | `HPD-Media.RtpTransport` | `HPD.Media.RtpTransport.RtpTransport`, `HPD.Media.RtpTransport.RtpDemultiplexer` |
+| 5800-5899 | `HPD-Media.RtpTransport` (5852-5899 repair, RTX, and the circuit breaker) | `HPD.Media.RtpTransport.RtpTransport`, `HPD.Media.RtpTransport.RtpDemultiplexer` |
 | 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.Calls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
+| 7000-7049 | `HPD-Media.Congestion` | `HPD.Media.Congestion.CongestionController`, `HPD.Media.Congestion.BitrateAllocator`, `HPD.Media.Congestion.RtcpCircuitBreaker` |
 
 Every id is unique across the packages. Phone numbers, URIs, and caller identities appear at Information only when `LogCallerIdentity` is set, and otherwise only at Debug and below. Passwords, digest responses, tokens, auth tokens, keys, signatures, the LiveKit API secret, TURN credentials, and data channel payloads never appear. LiveKit participant identities and track ids do appear: they are not secrets.
 
@@ -319,7 +345,7 @@ Ids 4200 to 4207, 8 events.
 
 ### HPD-Calls.WebRTC
 
-Ids 5000 to 5063, 24 events.
+Ids 5000 to 5064, 25 events.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -346,6 +372,7 @@ Ids 5000 to 5063, 24 events.
 | 5061 | `WebRtcIceRestartFailed` | Warning | WebRTC call {CallId}: the ICE restart found no working path; the call stays on its old path while consent holds. |
 | 5062 | `WebRtcRenegotiated` | Debug | WebRTC call {CallId}: renegotiated (receiving {CanReceive}, sending {CanSend}). |
 | 5063 | `WebRtcAnswerApplied` | Debug | WebRTC call {CallId}: negotiated audio (receiving {CanReceive}, sending {CanSend}); connecting. |
+| 5064 | `WebRtcCallCircuitBreakerStopped` | Warning | WebRTC call {CallId}: the circuit breaker stopped the media; the call fails. |
 
 ### HPD-Media.WebRTC
 
@@ -373,7 +400,7 @@ Ids 5150 to 5157 and 5700 to 5706, 15 events, all in the category `HPD.Media.Web
 
 ### HPD-Media.WebRTC Peer Connection
 
-Ids 5710 to 5726, 5730 to 5737, and 5750 to 5752, 28 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, rejected remote descriptions, and the data channel association. Nothing is logged per packet. The events about unknown SSRCs are the transport's (events 5820 to 5822, below): an unknown SSRC is logged once when its first packet is held and once per expiry sweep when its packets are dropped. ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
+Ids 5710 to 5726, 5730 to 5737, 5750 to 5754, 5760, and 5761, 32 events, all in the category `HPD.Media.WebRTC.WebRtcPeerConnection`: transceivers, offers and answers, glare and negotiation requests, ICE connection and restarts, DTLS, consent, ICE server changes, ignored remote candidates, rejected remote descriptions, the data channel association, the peer's close of the DTLS association, the congestion feedback negotiated for the bundle, and the circuit breaker's stop. Nothing is logged per packet. The events about unknown SSRCs are the transport's (events 5820 to 5822, below): an unknown SSRC is logged once when its first packet is held and once per expiry sweep when its packets are dropped. ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear; addresses appear only at Debug.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -405,6 +432,10 @@ Ids 5710 to 5726, 5730 to 5737, and 5750 to 5752, 28 events, all in the category
 | 5750 | `WebRtcSctpStarted` | Debug | Peer connection: the data channel section is negotiated; SCTP starts over DTLS (local port {LocalPort}, remote port {RemotePort}, the peer accepts messages up to {RemoteMaxMessageSize} bytes). |
 | 5751 | `WebRtcDataChannelsUnavailable` | Warning | Peer connection: data channels are unavailable: {Reason}. |
 | 5752 | `WebRtcDescriptionRejected` | Debug | Peer connection: a remote description is invalid and is not applied: {Reason} |
+| 5753 | `WebRtcDtlsRemoteClosed` | Information | Peer connection: the peer ended the DTLS association ({CloseKind}: {Reason}); the DTLS transport is closed. |
+| 5754 | `WebRtcDtlsDrainFaulted` | Debug | Peer connection: reading the DTLS association stopped on an error and the association is not watched further. |
+| 5760 | `WebRtcCongestionMechanismNegotiated` | Debug | WebRTC: congestion feedback negotiated for the bundle: {Mechanism}. |
+| 5761 | `WebRtcCircuitBreakerStopped` | Warning | Peer connection: the circuit breaker stopped the RTP transport ({Reason}, triggering interval {IntervalMilliseconds} ms); the connection carries no media any more. |
 
 `{Role}` in events 5721 and 5722 is the `DtlsRole`, `Client` or `Server`; in event 5720 it is the `IceRole`. `{Initiator}` in event 5724 is `local` for `CreateOfferAsync(iceRestart: true)` and `remote` for a peer's restart offer. Events 5722, 5723, and 5726 carry the exception. `{Reason}` in event 5735 says why one trickled candidate is ignored: it does not parse, it belongs to a retired ICE generation, it is a `tcp active` or `tcp so` candidate (this side only opens TCP connections), or it is a TCP candidate while ICE-TCP is disabled or the relay-only policy is on. Event 5737 counts the `a=candidate` lines of one applied remote description that were ignored for the same reasons. Event 5750 is written when the data channel section is negotiated and SCTP starts; event 5751 when data channels are on but cannot run, such as a DTLS provider that does not keep the association open for application data. Event 5752 is written when a remote description is invalid and is not applied (RFC 9429 sections 5.10 and 5.11, RFC 9143 sections 9.1.1 and 12); `{Reason}` names the rule it breaks.
 
@@ -422,7 +453,7 @@ Ids 5200, 5202, 5206, 5207, and 5300, 5 events, in the category `HPD.Audio.Rtp.A
 
 ### HPD-Media.RtpTransport
 
-Ids 5800 to 5851, 23 events, in the categories `HPD.Media.RtpTransport.RtpTransport` and `HPD.Media.RtpTransport.RtpDemultiplexer`: the transport's lifecycle, its path and remote address, keys, senders and receivers, the parameters applied to them, unknown SSRCs, BYE, omitted header extension elements, and pacer drops. Nothing is logged per packet.
+Ids 5800 to 5859, 31 events, in the categories `HPD.Media.RtpTransport.RtpTransport` and `HPD.Media.RtpTransport.RtpDemultiplexer`: the transport's lifecycle, its path and remote address, keys, senders and receivers, the parameters applied to them, unknown SSRCs, BYE, omitted header extension elements, pacer drops, the reduced-size RTCP fallback, a callback that threw, RTX association, drops, and collisions, and the circuit breaker's cut, stop, and resume. Nothing is logged per packet.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -449,6 +480,30 @@ Ids 5800 to 5851, 23 events, in the categories `HPD.Media.RtpTransport.RtpTransp
 | 5831 | `RtcpSourceLimit` | Debug | RTP transport: a remote source was not tracked; the limit of {Limit} sources is reached. |
 | 5850 | `RtpExtensionElementOmitted` | Debug | RTP transport: a header extension element needs the two-byte form, which extmap-allow-mixed did not negotiate; it is left out (RFC 8285 section 6). |
 | 5851 | `RtpPacerDropped` | Warning | RTP transport: the pacer's {Priority} queue was full; {Count} packets were dropped. |
+| 5852 | `RtcpReducedSizeFallback` | Warning | Reduced-size RTCP ended for this session: three NACK rounds got no retransmission while the peer showed it hears our RTCP (RFC 5506 section 4.2.1); early feedback goes out as compound packets. |
+| 5853 | `RtpCallbackFailed` | Warning | RTP transport: the {Callback} callback threw {ExceptionType}; the transport carries on. |
+| 5854 | `RtxPacketDropped` | Debug | RTP transport: an RTX packet was dropped (a payload of one byte, no RTX payload type, no original stream to associate it with, or a duplicate); counted in the statistics, logged once. |
+| 5855 | `RtxAssociated` | Debug | RTP transport: RTX SSRC {RtxSsrc} repairs media SSRC {MediaSsrc} (RFC 4588 section 5.3). |
+| 5856 | `RtxSsrcCollision` | Debug | RTP transport: a peer used our RTX SSRC {OldSsrc}; the RTX stream moved to {NewSsrc} and the media stream is unchanged (RFC 4588 section 4). |
+| 5857 | `RtpCircuitBreakerStopped` | Warning | RTP transport: the circuit breaker ({Reason}) stopped RTP (RFC 8083); a restart on the same 5-tuple waits at least {TriggeringInterval}. |
+| 5858 | `RtpCircuitBreakerCut` | Warning | RTP transport: the circuit breaker ({Reason}) cut the send rate to {ReducedBitrate} bit/s and paused the non-audio encodings (RFC 8083 section 4.3). |
+| 5859 | `RtpCircuitBreakerResumed` | Debug | RTP transport: the reduced rate resolved the congestion; the circuit breaker's cut is lifted. |
+
+### HPD-Media.Congestion
+
+Ids 7000 to 7022, 9 events, in the categories `HPD.Media.Congestion.CongestionController`, `HPD.Media.Congestion.BitrateAllocator`, and `HPD.Media.Congestion.RtcpCircuitBreaker`: the bandwidth controller's state changes and route changes, a loss and a return of congestion feedback, the allocator pausing and resuming senders, and the circuit breaker arming, tripping, and recovering. Each is written once per change, never per packet or per feedback. The transport that owns them gives them its logger factory (`RtpTransportOptions.LoggerFactory`).
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 7000 | `CongestionStateChanged` | Debug | Congestion controller: state {State}, limit {Limit}, target {TargetBitrate} bit/s. |
+| 7001 | `CongestionRouteChanged` | Debug | Congestion controller: the network route changed; the estimate restarts at {StartBitrate} bit/s. |
+| 7002 | `CongestionFeedbackLost` | Debug | Congestion controller: no congestion feedback for {Silence} while sending; the target is held at {TargetBitrate} bit/s. |
+| 7003 | `CongestionFeedbackHalved` | Debug | Congestion controller: no congestion feedback for {Silence}; the target halves to {TargetBitrate} bit/s. |
+| 7004 | `CongestionFeedbackResumed` | Debug | Congestion controller: congestion feedback resumed at target {TargetBitrate} bit/s. |
+| 7010 | `AllocatorPausedChanged` | Debug | Bitrate allocator: {Paused} of {Senders} senders are paused at target {TargetBitrate} bit/s. |
+| 7020 | `CircuitBreakerTripped` | Warning | RTP circuit breaker tripped ({Reason}): {Action}; a restart on the same path should wait {RestartDelay}. |
+| 7021 | `CircuitBreakerRecovered` | Debug | RTP circuit breaker: the reduced rate resolved the congestion; normal sending resumes. |
+| 7022 | `CircuitBreakerArmed` | Debug | RTP circuit breaker armed ({Arming}). |
 
 ### HPD-Media.WebRTC ICE-TCP
 
@@ -646,8 +701,8 @@ Ids 6000 to 6005, 6 events.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
-| 6000 | `Started` | Information | Audio calls started: {FrontEnds} route(s), call limit {MaxCalls}. |
-| 6001 | `Stopped` | Information | Audio calls stopped; {Remaining} call(s) ended by the host. |
+| 6000 | `Started` | Information | Calls started: {FrontEnds} route(s), call limit {MaxCalls}. |
+| 6001 | `Stopped` | Information | Calls stopped; {Remaining} call(s) ended by the host. |
 | 6002 | `FrontEndStarted` | Debug | Route {FrontEnd} started. |
 | 6003 | `FrontEndStopped` | Debug | Route {FrontEnd} stopped. |
 | 6004 | `FrontEndStartFailed` | Error | Route {FrontEnd} failed to start; the routes already started are stopped. |

@@ -4,6 +4,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 | Date | Change | Breaks |
 | --- | --- | --- |
+| 2026-12-20 | [Feedback And Congestion Control](/changelog/2026-12-20-feedback-and-congestion-control): transport-wide congestion control feedback, a bandwidth estimate with an allocator and pacer that follow it, NACK and RTX repair, RFC 8083's circuit breaker, key frame requests, `HPD-Media.Congestion`, `hpd.rtp.*` metrics, DTLS close as a remote hang-up, and the two bitrates on `AudioStatistics`. | WebRTC offers and RTP packets carry new lines and extensions, `RemoteSsrcs` became `RemoteSources`, `RtpPacerOptions.InitialRate` removed, `AudioStatistics` gained parameters, the metric `hpd.webrtc.unknown_ssrc.dropped` renamed, `CallFailure.MediaCongested`, signaling contract 3.1.0, TypeScript client 0.2.1 |
 | 2026-12-20 | [Realtime Media 3.0](/changelog/2026-12-20-realtime-media-3): one media-neutral call model (`Call` with `call.Audio` and `call.Dtmf`), the `HPD-Calls.*` route packages, `HPD-Media.RtpTransport` under every RTP route, `AudioPipeline` in place of `RtpAudioSession`, signaling contract 3.0.0, the TypeScript client 0.2.0, and LiveKit server v1.14.1 with LiveKit SIP v1.29.0. | Renamed types and packages, audio members moved onto `call.Audio` and `call.Dtmf`, the contract and its file name, the health check name, and the RTP and peer connection APIs |
 | 2026-12-04 | [LiveKit Rooms](/changelog/2026-12-04-livekit-rooms): LiveKit rooms as audio calls with `HPD-Media.LiveKit`, `HPD-Audio.LiveKit`, and `AddLiveKit`; data messages and DTMF over LiveKit's data channels; phone calls through LiveKit SIP; the server API with `LiveKitServerClient`; `RealtimeMediaDefaults.LiveKit`; logs, metrics, traces, and the `livekit` health check. | New `AudioCallFailure.ConnectionLost` (`connection_lost` in the contract) and `DtmfSource.DataChannel` |
 | 2026-12-04 | [ICE-TCP And TURN Over TCP/TLS](/changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls): RFC 7065 server URLs, TURN over TCP and TLS, strict relay-only, remote ICE-lite, and active ICE-TCP with `IceTcpPolicy` and `WebRtc:IceTcp`. | Unparsable server URLs refused, `UdpTurnRelayAllocation` renamed `TurnRelayAllocation`, `IIceDatagramPathFactory.SetRemoteIceLiteAsync` |
@@ -21,6 +22,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 ## Next
 
+- [Feedback And Congestion Control](/changelog/2026-12-20-feedback-and-congestion-control): transport-wide feedback, the bandwidth estimate, repair, and the circuit breaker, and how to move code across.
 - [Realtime Media 3.0](/changelog/2026-12-20-realtime-media-3): the call model, the RTP transport, and how to move code across.
 - [LiveKit Rooms](/changelog/2026-12-04-livekit-rooms): LiveKit rooms and the call model additions, and how to move code across.
 - [ICE-TCP And TURN Over TCP/TLS](/changelog/2026-12-04-ice-tcp-and-turn-over-tcp-tls): server URLs, TURN transports, and ICE-TCP.

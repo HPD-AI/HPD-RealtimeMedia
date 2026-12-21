@@ -11,7 +11,8 @@ Every public member of `WebRtcPeerConnection`, the bundled WebRTC peer connectio
 | `WebRtcTransceiverNegotiation` | class | The latest completed exchange for one transceiver. |
 | `RtpCodecCapabilities`, `RtpCodecCapability` | records | The codecs the connection offers and accepts, as W3C capabilities. |
 | `RtpHeaderExtensionCapability` | record | A header extension the connection registers, once for the whole connection. |
-| `WebRtcTransportOptions` | record | The options of the connection's [`RtpTransport`](/reference/rtp-transport): packet size, pacer, RTCP, and unknown-SSRC holding. |
+| `WebRtcTransportOptions`, `WebRtcFeedbackMechanism` | record, enum | The options of the connection's [`RtpTransport`](/reference/rtp-transport): packet size, pacer, congestion control, the feedback mechanism offered, RTCP, and unknown-SSRC holding. |
+| `WebRtcDtlsTransportState` | enum | The state of the DTLS transport: `New`, `Connecting`, `Connected`, `Closed`, `Failed`. |
 | `WebRtcLocalOffer` | record struct | A local offer with its `OfferId`. |
 | `WebRtcRemoteOfferResult` | record struct | What applying a remote offer did. |
 | `WebRtcPeerConnectionEvent`, `WebRtcPeerConnectionEventKind` | struct, enum | One event, read in order with `ReadEventAsync`. |
@@ -104,9 +105,9 @@ public static class PeerConnections
 | `Dtls` | `Func<DtlsRole, ISecureHandshake>` | required | Creates the DTLS-SRTP handshake for the role the first exchange decides (RFC 5763 section 5). `BouncyCastleDtlsSrtpHandshake.ForCalls()` is the library's. |
 | `Srtp` | `IWebRtcPacketProtectorFactoryProvider` | required | Turns the exported keys into packet protectors. |
 | `Codecs` | `RtpCodecCapabilities` | required | The codecs every transceiver offers and accepts, in preference order (`Audio`, a list of `RtpCodecCapability`). Payload types are numbered by the connection (a `PayloadType` you set is kept when free) and stay stable. At least one audio codec that is not telephone-event, comfort noise, RED, FEC, or RTX. Video entries are refused (see [Audio Only](#audio-only)). `WebRtcTransceiver.SetCodecPreferences` orders or narrows them per transceiver. |
-| `HeaderExtensions` | `IReadOnlyList<RtpHeaderExtensionCapability>` | `RtpHeaderExtensionCapability.Standard` | The header extensions the connection registers, once for the whole connection: `ssrc-audio-level` and `sdes:mid` by default. One identifier space, kept across renegotiations. See [Header Extensions](#header-extensions). |
-| `Transport` | `WebRtcTransportOptions` | `new()` | The options of the connection's [`RtpTransport`](/reference/rtp-transport): `MaxPacketSize`, `Pacer`, `Rtcp`, `UnknownSsrc`, and `ReceiveCapacity`. It has no `Inactivity`: see [Liveness](#liveness). |
-| `FormatRules` | `SdpFormatRules` | required | The per-format SDP rules the negotiation uses, keyed by encoding name. `AudioSdpFormatRules.Default` is the audio set. |
+| `HeaderExtensions` | `IReadOnlyList<RtpHeaderExtensionCapability>` | `RtpHeaderExtensionCapability.Standard` | The header extensions the connection registers, once for the whole connection: `Standard` offers `ssrc-audio-level`, `sdes:mid`, and the draft-01 transport sequence number, and answers (never offers) `transport-wide-cc-02` and `abs-send-time`. One identifier space, kept across renegotiations. See [Header Extensions](#header-extensions). |
+| `Transport` | `WebRtcTransportOptions` | `new()` | The options of the connection's [`RtpTransport`](/reference/rtp-transport): `MaxPacketSize`, `Pacer`, `Congestion`, `FeedbackMechanism`, `Rtcp`, `UnknownSsrc`, and `ReceiveCapacity`. It has no `Inactivity`: see [Liveness](#liveness). See [Transport Options](#transport-options). |
+| `FormatRules` | `SdpFormatRules` | required | The per-format SDP rules the negotiation uses, keyed by encoding name. `AudioSdpFormatRules.Default` is the audio set, and `AudioSdpFormatRules.WithRtx` adds the RTX rules. |
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate the connection owns and disposes. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles the handshake offers, in preference order. At least one. |
 | `BindAddress` | `IPAddress` | `IPAddress.Any` | The address the ICE socket binds. |
@@ -124,7 +125,23 @@ public static class PeerConnections
 | `CanonicalName` | `string?` | null | The RTCP CNAME written in `a=ssrc` lines and carried in the RTCP SDES of the connection's transport: 1 to 255 visible ASCII characters, or null for a random one per connection (RFC 7022). |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock behind held-packet expiry and retransmission limits. |
 | `LoggerFactory` | `ILoggerFactory?` | null | Logs under `HPD.Media.WebRTC.WebRtcPeerConnection` (events 5710-5799) and gathering under `HPD.Media.WebRTC.FullIceDatagramPathFactory`. Null logs nothing. |
-| `MeterFactory` | `IMeterFactory?` | null | The meter of `hpd.webrtc.unknown_ssrc.dropped`, `hpd.rtp.*`, `hpd.webrtc.ice_tcp.pairs`, and the SCTP counters; null uses the process-wide `HPD.RealtimeMedia` meter. |
+| `MeterFactory` | `IMeterFactory?` | null | The meter of `hpd.rtp.*`, `hpd.webrtc.ice_tcp.pairs`, and the SCTP counters; null uses the process-wide `HPD.RealtimeMedia` meter. |
+
+### Transport Options
+
+`WebRtcTransportOptions` is the part of `RtpTransportOptions` a peer connection does not own:
+
+| Option | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `MaxPacketSize` | `int` | 1200 | The largest RTP packet sent, SRTP protection included; 256 to 9000. |
+| `Pacer` | `RtpPacerOptions` | `new()` | The pacer's queue sizes, `MaxBurst`, and `MaxQueueTime`. Its rate follows the bandwidth estimate. |
+| `Congestion` | `RtpCongestionOptions` | `new()` | The start (300 kbit/s, capped at twice the sum of the senders' maximum allocations), minimum (5 kbit/s), and maximum bitrate of the target, and the circuit breaker. The breaker arms from the first media packet sent. See [Congestion Control](/reference/rtp-transport#congestion-control). |
+| `FeedbackMechanism` | `WebRtcFeedbackMechanism` | `TransportCc` | The congestion feedback the connection offers. `TransportCc` writes `a=rtcp-fb:<pt> transport-cc` on the codecs that list it and the draft-01 transport sequence number extension. `CongestionControlFeedback` offers RFC 8888 (`a=rtcp-fb:<pt> ack ccfb` on each codec) in its place, with no transport sequence number extension. |
+| `Rtcp` | `RtpRtcpOptions` | `new()` | The report interval and the session bandwidth. |
+| `UnknownSsrc` | `RtpUnknownSsrcOptions` | `new()` | How RTP of SSRCs nothing names yet is held and dropped. |
+| `ReceiveCapacity` | `int` | 256 | How many received packets each receiver buffers; 1 to 65,536. |
+
+`FeedbackMechanism` governs what an offer carries. An answer keeps the mechanism the peer offered, transport-wide feedback first when it offers both and the connection did not negotiate one before. The connection logs the choice for the bundle (event 5760).
 
 ## Members
 
@@ -148,6 +165,8 @@ public static class PeerConnections
 | `WaitForConnectedAsync(ct)` | method | Waits until ICE connected and DTLS keyed every stream. |
 | `DisposeAsync()` | method | Closes the connection. |
 | `State`, `Failure` | properties | `New`, `Connecting`, `Connected`, `Disconnected`, `Failed`, `Closed`; and why it failed. |
+| `DtlsTransportState` | property | The W3C DTLS transport state: `New`, `Connecting`, `Connected`, `Closed` (the peer sent `close_notify` or a fatal alert, or this connection closed), or `Failed`. `State` does not follow it. |
+| `AvailableOutgoingBitrate` | property | The bit rate the connection can send at, in bit/s (W3C `availableOutgoingBitrate`): the transport's target over RTP header, payload, and SRTP tag. Null before congestion feedback has arrived, and on a connection that negotiated no feedback. |
 | `Transport` | property | The connection's [`RtpTransport`](/reference/rtp-transport): every transceiver's `Sender` and `Receiver`, the statistics, and the pacer. |
 | `Handshake` | property | The completed DTLS handshake (`SecureHandshakeResult?`: `LocalRole`, `NegotiatedSrtpProfile`), null before DTLS completes. |
 | `LocalDtlsRole`, `LocalIceRole` | properties | The roles the first exchange set, null before it. |
@@ -178,11 +197,11 @@ A transceiver is one m-line, the W3C `RTCRtpTransceiver`. `AddTransceiver` gives
 
 On a `WebRtcTransceiver`, `Mid`, `Kind`, `Msid`, and the `Sender` and `Receiver` are fixed. `Direction` can be set: on a negotiated transceiver it raises `NegotiationNeeded`; on one a pending remote offer added, it decides how `CreateAnswerAsync` answers. `CurrentDirection` is the negotiated direction, null before an exchange covered the transceiver. `SetCodecPreferences(codecs)` orders or narrows the codecs of this transceiver's next descriptions, from the connection's `Codecs`. `Stop()` ends its sender and receiver and rejects its m-line (port 0) from the next description on; the m-section is then recycled. `IsStopping` and `IsStopped` say where it is; `IsStopped` is also true when the peer rejected it. `IsRemoteOffered` says a remote offer created it, and `CanAccept` whether the pending offer's m-line for it can be accepted (a usable DTLS setup and a codec in common with the connection's `Codecs`). `RejectionReason` is `NoCommonCodec` for an m-line this side answered with port 0 for lack of a codec.
 
-`Negotiation` holds the latest exchange: `LocalSection` and `RemoteSection` (the two m-lines), `LocalRole` (`Offerer` or `Answerer`), `Direction`, `Generation`, `Extensions` (the negotiated `RtpHeaderExtension` list), `Codec` (the codec the sender sends with), `RemoteSsrcs`, `CanReceive`, and `CanSend`. Build the audio media map from it, as [Audio Pipeline](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) shows.
+`Negotiation` holds the latest exchange: `LocalSection` and `RemoteSection` (the two m-lines), `LocalRole` (`Offerer` or `Answerer`), `Direction`, `Generation`, `Extensions` (the negotiated `RtpHeaderExtension` list), `Codec` (the codec the sender sends with), `RemoteSources` (the peer's `RtpRemoteSource` list: each SSRC with its RTX SSRC when `a=ssrc-group:FID` pairs them), `CanReceive`, and `CanSend`. Build the audio media map from it, as [Audio Pipeline](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) shows.
 
 ## Offers And Answers
 
-Descriptions are Unified Plan with `a=group:BUNDLE`, `a=rtcp-mux`, `a=ice-options:trickle`, session-level `a=extmap-allow-mixed` in an offer, one m-line per transceiver with its direction, `a=msid`, `a=ssrc` with the CNAME (and the msid) for each sending transceiver, the `a=extmap` lines of the registered header extensions, and `a=rtcp-fb ... nack` for the codecs that list it. Candidates gathered so far are written into the description; later ones are trickled.
+Descriptions are Unified Plan with `a=group:BUNDLE`, `a=rtcp-mux`, `a=ice-options:trickle`, session-level `a=extmap-allow-mixed` in an offer, one m-line per transceiver with its direction, `a=msid`, `a=ssrc` with the CNAME (and the msid) for each sending transceiver, the `a=extmap` lines of the registered header extensions, and `a=rtcp-fb` lines for the feedback each codec lists: `nack`, and `transport-cc` (or `ack ccfb` with `CongestionControlFeedback`). A section with a sending transceiver whose answer negotiated RTX also carries `a=ssrc-group:FID` for the media SSRC and its RTX SSRC. Candidates gathered so far are written into the description; later ones are trickled.
 
 ### Offer
 
@@ -292,6 +311,8 @@ A remote offer that arrives while this side's offer is pending collides with it.
 | `IceRestartCompleted` | The restart selected a new pair and media moved to it. | `LocalEndPoint`, `RemoteEndPoint` |
 | `IceRestartFailed` | The restart found no pair; media stays on the old one while its consent holds. | `Message` |
 | `Closed` | The connection closed. The last event. | |
+| `RemoteClosed` | The peer ended the DTLS association: it sent `close_notify` or a fatal alert. Not a failure: `State` does not change. Raised at most once, never for this side's own disposal. | `DtlsClose` (`CloseNotify` or `Alert`), `Message` |
+| `CircuitBreakerStopped` | The RFC 8083 circuit breaker stopped the connection's `Transport`: no RTP is sent any more, though ICE consent may keep `State` `Connected`. Raised at most once; a restart on the same 5-tuple waits at least the trip's triggering interval, so replace the connection. | `CircuitBreakerTrip` (`RtpCircuitBreakerTrip?`: reason, action, `TriggeringInterval`), `Message` |
 
 This loop trickles candidates and answers negotiation requests:
 
@@ -333,6 +354,8 @@ public static class ConnectionEvents
 }
 ```
 
+`RemoteClosed` is how the connection reports a peer that hung up: the DTLS transport reads for the peer's close from the moment the handshake completes, whether or not a data channel exists. A `WebRtcCall` ends as a remote hang-up on it, and a LiveKit room treats it as a media failure and recovers.
+
 `WaitForConnectedAsync` completes on `Connected` and throws `WebRtcPeerConnectionException` when the connection fails first; its `Failure` is `IceFailed` (no working candidate pair), `DtlsFailed` (the handshake failed, the peer's certificate did not match its `a=fingerprint`, or no SRTP keys could be derived), or `ConsentExpired` (RFC 7675). The DTLS fingerprint check always runs.
 
 ## Trickle ICE
@@ -359,7 +382,7 @@ An empty candidate, or `end-of-candidates`, ends the remote candidates, as `EndR
 
 ## Media Streams
 
-`transceiver.Sender` and `transceiver.Receiver` are the transceiver's `RtpSender` and `RtpReceiver`, on `connection.Transport`. The receiver delivers this transceiver's RTP in plaintext, already authenticated, as packet leases (`ReadAsync`); the sender takes encoded payloads (`SendAsync`) and writes the RTP header, the sequence number, and the negotiated header extensions around them. The transport reads the RTCP about each source and answers NACKs. One reader and one writer at a time, as an `AudioPipeline` uses them. [RtpTransport](/reference/rtp-transport) lists their members.
+`transceiver.Sender` and `transceiver.Receiver` are the transceiver's `RtpSender` and `RtpReceiver`, on `connection.Transport`. The receiver delivers this transceiver's RTP in plaintext, already authenticated, as packet leases (`ReadAsync`); the sender takes encoded payloads (`SendAsync`) and writes the RTP header, the sequence number, and the negotiated header extensions around them. The transport reads the RTCP about each source, answers NACKs, and sends NACKs and congestion feedback. One reader and one writer at a time, as an `AudioPipeline` uses them. [RtpTransport](/reference/rtp-transport) lists their members.
 
 Run an `AudioPipeline` on a transceiver with `Sender = transceiver.Sender` and `Receivers = [transceiver.Receiver]`; the transport owns the SSRC (`transceiver.Sender.Ssrc`, the one `a=ssrc` announces), the RTCP CNAME, and the keys; [Audio Pipeline](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) has the code. The transceiver survives ICE restarts: the connection moves the transport to the new pair.
 
@@ -367,7 +390,7 @@ Run an `AudioPipeline` on a transceiver with `Sender = transceiver.Sender` and `
 | --- | --- |
 | `connection.Transport.Statistics` | `ReceivedRtpPackets`, `ReceivedRtcpPackets`, `SentRtpPackets`, `SentRtcpPackets`, `RetransmittedPackets`, `DroppedRtpPackets`, `DroppedUnknownSsrcPackets`, `HeldUnknownSsrcPackets`, `RejectedSrtpPackets`, `SendDroppedPackets`, `PacerDroppedPackets`, and more. |
 | `transceiver.Sender.Statistics` | The sender's packets and octets, `NacksReceived`, `RetransmittedPackets`, `RoundTripTime`, and the peer's `RemoteReport`. |
-| `transceiver.Receiver.Statistics` | `PacketsReceived`, `BytesReceived`, `PacketsDropped`, `PacketsLost`, and `SenderReportsReceived`. |
+| `transceiver.Receiver.Statistics` | `PacketsReceived`, `BytesReceived`, `PacketsDropped`, `PacketsLost`, `SenderReportsReceived`, `NacksSent`, `RecoveredPackets`, and more. |
 
 Media that arrives before DTLS completes, up to `EarlyMediaCapacity` datagrams (64), is kept and replayed once keyed. The transport keeps an SRTP context for at most 256 remote SSRCs per direction, and only for SSRCs whose packets authenticated, so forged SSRCs never take a slot.
 
@@ -381,7 +404,7 @@ The transport routes RTP to a transceiver's receiver by, in order (RFC 9143 sect
 
 RTCP compounds are split per packet: a sender report goes to the receiver of its sender SSRC, report blocks and NACKs to the sender of the reported SSRC, and SDES and BYE by SSRC.
 
-RTP that none of these name is held, because RTP can arrive before the answer that names its SSRC. Once a description or `MapRemoteSsrc` names the SSRC, its held packets are replayed in order (event 5822). Packets not named within `HoldTime` are dropped, counted in `Transport.Statistics.DroppedUnknownSsrcPackets` and on `hpd.webrtc.unknown_ssrc.dropped`, and logged once per expiry sweep (event 5821).
+RTP that none of these name is held, because RTP can arrive before the answer that names its SSRC. Once a description or `MapRemoteSsrc` names the SSRC, its held packets are replayed in order (event 5822). Packets not named within `HoldTime` are dropped, counted in `Transport.Statistics.DroppedUnknownSsrcPackets` and on `hpd.rtp.unknown_ssrc.dropped`, and logged once per expiry sweep (event 5821).
 
 | `RtpUnknownSsrcOptions` member | Type | Default | Effect |
 | --- | --- | --- | --- |
@@ -422,14 +445,17 @@ public static class IceServerRefresh
 
 ## Header Extensions
 
-The connection registers its RTP header extensions (RFC 8285) once, in `WebRtcPeerConnectionOptions.HeaderExtensions`, with one identifier space for the whole bundle. The default, `RtpHeaderExtensionCapability.Standard`, is two extensions:
+The connection registers its RTP header extensions (RFC 8285) once, in `WebRtcPeerConnectionOptions.HeaderExtensions`, with one identifier space for the whole bundle. The default, `RtpHeaderExtensionCapability.Standard`, offers three extensions and answers two more:
 
 | URI | Use |
 | --- | --- |
 | `urn:ietf:params:rtp-hdrext:ssrc-audio-level` (`RtpHeaderExtension.AudioLevelUri`) | The level of sent audio (RFC 6464), for a media server's active-speaker detection. |
 | `urn:ietf:params:rtp-hdrext:sdes:mid` (`RtpHeaderExtension.MidUri`) | The m-line of a packet (RFC 9143 section 15): written on sent RTP, read for routing. |
+| `http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01` (`TransportSequenceNumberUri`) | The transport-wide sequence number every RTP packet carries, which transport-wide congestion control feedback is built from. Offered; with `FeedbackMechanism` set to `CongestionControlFeedback` it is not offered. |
+| `http://www.webrtc.org/experiments/rtp-hdrext/transport-wide-cc-02` (`TransportSequenceNumberV2Uri`) | The same number with a feedback request. `AnswerOnly`: answered when a peer offers it alone; draft-01 wins when a peer offers both. |
+| `http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time` (`AbsoluteSendTimeUri`) | `AnswerOnly`: answered when a peer offers it, and never offered. |
 
-Each `RtpHeaderExtensionCapability` names a `Uri`, the media `Kinds` it applies to, and a `Direction`. An identifier stays the same across renegotiations. An offer carries session-level `a=extmap-allow-mixed`, and sent RTP uses the one-byte form unless an element needs the two-byte form, which only a description that negotiated `extmap-allow-mixed` allows; an element the peer did not allow is left out and counted in `Transport.Statistics.ExtensionElementsOmitted` (RFC 8285 section 6). An answer follows RFC 8285 section 7: a direction qualifier on an offered extension is answered in reverse, identifiers 4096 to 4351 are renumbered into the valid range, and identifiers outside 1 to 255 and 4096 to 4351 are not answered. `transceiver.Negotiation.Extensions` lists what the exchange agreed, and `transceiver.Sender.SendsAudioLevel` says whether the sender writes the level.
+Each `RtpHeaderExtensionCapability` names a `Uri`, the media `Kinds` it applies to, a `Direction`, and `AnswerOnly` (accepted when a peer offers it, never offered by this side). An identifier stays the same across renegotiations. An offer carries session-level `a=extmap-allow-mixed`, and sent RTP uses the one-byte form unless an element needs the two-byte form, which only a description that negotiated `extmap-allow-mixed` allows; an element the peer did not allow is left out and counted in `Transport.Statistics.ExtensionElementsOmitted` (RFC 8285 section 6). An answer follows RFC 8285 section 7: the answer uses the identifier of the offer, a direction qualifier on an offered extension is answered in reverse, identifiers 4096 to 4351 are renumbered into the valid range, and identifiers outside 1 to 255 and 4096 to 4351 are not answered. `transceiver.Negotiation.Extensions` lists what the exchange agreed, and `transceiver.Sender.SendsAudioLevel` says whether the sender writes the level.
 
 An `AudioPipeline` on the transceiver measures the audio level of each frame before encoding it, with `RtpAudioLevelMeter`, and every packet of that frame carries it:
 
@@ -438,9 +464,14 @@ An `AudioPipeline` on the transceiver measures the audio level of each frame bef
 
 Telephone events carry no level. `RtpAudioLevel` is in `HPD.Media.RtpTransport`; `RtpAudioLevelMeter` is in `HPD.Audio.Rtp`.
 
-## NACK And Retransmission
+## NACK, Retransmission, And Feedback
 
-A codec capability that lists `RtpRtcpFeedback.Nack` is offered and accepted with `a=rtcp-fb:<pt> nack` (RFC 4585 generic NACK). When the exchange agrees to it, each sender keeps its recently sent packets in plaintext, up to 10 seconds and 512 packets for audio (`RtpTransportOptions.AudioRetransmission`). A generic NACK from the peer resends each listed packet it still holds: the packet is written and protected again, so it has the same SSRC, sequence number, and payload and a newly computed SRTP tag from the same key and index. One packet is resent at most once per 100 ms, so a burst of NACKs cannot multiply the stream's bandwidth. `Sender.Statistics.NacksReceived` and `RetransmittedPackets` count them, and `hpd.rtp.retransmitted` counts them across senders. The connection sends no NACKs for the audio it receives; a jitter buffer conceals losses instead.
+A codec capability that lists `RtpRtcpFeedback.Nack` is offered and accepted with `a=rtcp-fb:<pt> nack` (RFC 4585 generic NACK), and the connection's own Opus lists `transport-cc` as well. When the exchange agrees to `nack`, the connection works in both directions:
+
+- **Resending.** Each sender keeps its recently sent packets in plaintext, up to 10 seconds and 512 packets for audio (`RtpTransportOptions.AudioRetransmission`), and a generic NACK from the peer resends each listed packet it still holds, once per round trip. `Sender.Statistics.NacksReceived` and `RetransmittedPackets` count them, and `hpd.rtp.retransmitted` counts them across senders.
+- **Requesting.** Each receiver whose codec negotiated `nack` asks for the packets it misses, as soon as the gap shows and again every `max(round trip, 40 ms)` until its repair horizon. `Receiver.Statistics.NacksSent` and `RecoveredPackets` count them. A peer that does not negotiate `nack` gets none: Chrome offers no `nack` for Opus, so toward Chrome the repair of lost audio is Opus in-band forward error correction (when negotiated) and decoder concealment in the jitter buffer.
+- **RTX.** With `FormatRules` set to `AudioSdpFormatRules.WithRtx`, which `WebRtcCall` and LiveKit rooms use, an offered RTX format (RFC 4588) whose `apt` names a chosen codec is answered, and resends then go out on the RTX SSRC. The connection never offers RTX for audio. `AudioSdpFormatRules.Default`, which SIP also uses, has no RTX rules.
+- **Congestion feedback.** With `transport-cc` and the transport sequence number negotiated, both directions carry transport-wide feedback every 50 to 100 ms, and `AvailableOutgoingBitrate` becomes non-null once the first feedback arrives. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control).
 
 ## Audio Only
 
@@ -462,7 +493,9 @@ Video is not yet supported.
 
 ## Liveness
 
-A connection detects a gone peer by ICE consent freshness (RFC 7675), which its ICE agent runs: it reports `Disconnected` after 8 seconds without consent and fails with `IceFailed` after 16. RTP silence is a normal state here, because of a muted track, `replaceTrack(null)`, or DTX, so `WebRtcTransportOptions` has no `Inactivity` and the transport sets no media timeout. A peer that closes its DTLS association with `close_notify` and no data channel is noticed by consent expiry, 16 seconds later.
+A connection detects a gone peer by ICE consent freshness (RFC 7675), which its ICE agent runs: it reports `Disconnected` after 8 seconds without consent and fails with `IceFailed` after 16. RTP silence is a normal state here, because of a muted track, `replaceTrack(null)`, or DTX, so `WebRtcTransportOptions` has no `Inactivity` and the transport sets no media timeout. A peer that closes its DTLS association with `close_notify` or a fatal alert is noticed at once, as the `RemoteClosed` event, because the connection reads the DTLS association from the handshake on. A peer that stops without a close is still noticed by consent expiry, 16 seconds later.
+
+When the circuit breaker stops the transport's RTP, the connection raises `CircuitBreakerStopped` once (event 5761) and keeps its `State`: ICE consent continues, so the connection can stay `Connected` while it carries no media. The stop is final for the transport, so replace the connection. A `WebRtcCall` fails with `media_congested` on the event, and a LiveKit room rejoins. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control#the-circuit-breaker).
 
 ## Relay-Only And ICE-Lite Peers
 
@@ -484,7 +517,7 @@ Against a LiveKit server, whose SCTP is pion/sctp, the association behaves as fo
 
 ## Logs And Metrics
 
-The connection logs under `HPD.Media.WebRTC.WebRtcPeerConnection`, events 5710 to 5737, 5750, 5751, and 5752: transceivers, offers and answers, glare, negotiation requests, ICE and DTLS outcomes, consent, restarts, ICE server changes, ignored remote candidates, rejected remote descriptions, and the start of SCTP. Its transport logs under `HPD.Media.RtpTransport.RtpTransport` and `HPD.Media.RtpTransport.RtpDemultiplexer`, events 5800 to 5899: senders and receivers, keys, unknown SSRCs, BYE, and the pacer. ICE-TCP logs under `HPD.Media.WebRTC.FullIceDatagramPathFactory` (events 5738 to 5748), and the SCTP association under `HPD.Media.Sctp.SctpAssociation` (5600 to 5630). Nothing is logged per packet; ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear, and addresses appear only at Debug, except in event 5741, the selected ICE-TCP pair, at Information. It counts dropped unknown-SSRC packets on `hpd.webrtc.unknown_ssrc.dropped`, the pacer and retransmissions on `hpd.rtp.pacer.queue_bytes`, `hpd.rtp.pacer.dropped`, and `hpd.rtp.retransmitted`, ICE-TCP pairs by outcome on `hpd.webrtc.ice_tcp.pairs`, and SCTP retransmissions and dropped messages on `hpd.sctp.retransmissions` and `hpd.sctp.data.dropped`. [Metrics And Events](/reference/metrics-and-events#hpd-media-webrtc-peer-connection) lists every event.
+The connection logs under `HPD.Media.WebRTC.WebRtcPeerConnection`, events 5710 to 5737, 5750 to 5754, 5760, and 5761: transceivers, offers and answers, glare, negotiation requests, ICE and DTLS outcomes, consent, restarts, ICE server changes, ignored remote candidates, rejected remote descriptions, the start of SCTP, the peer's DTLS close (5753), the congestion mechanism negotiated for the bundle (5760), and the circuit breaker's stop (5761). Its transport logs under `HPD.Media.RtpTransport.RtpTransport` and `HPD.Media.RtpTransport.RtpDemultiplexer`, events 5800 to 5899: senders and receivers, keys, unknown SSRCs, BYE, the pacer, RTX, and the circuit breaker; its congestion controller, allocator, and breaker log under `HPD.Media.Congestion.*` (events 7000 to 7049). ICE-TCP logs under `HPD.Media.WebRTC.FullIceDatagramPathFactory` (events 5738 to 5748), and the SCTP association under `HPD.Media.Sctp.SctpAssociation` (5600 to 5630). Nothing is logged per packet; ICE passwords, TURN credentials, certificates, fingerprints, and keys never appear, and addresses appear only at Debug, except in event 5741, the selected ICE-TCP pair, at Information. It counts dropped unknown-SSRC packets on `hpd.rtp.unknown_ssrc.dropped`, the pacer, repair, and congestion control on the `hpd.rtp.*` instruments ([Metrics And Events](/reference/metrics-and-events#the-hpd-rtp-instruments)), ICE-TCP pairs by outcome on `hpd.webrtc.ice_tcp.pairs`, and SCTP retransmissions and dropped messages on `hpd.sctp.retransmissions` and `hpd.sctp.data.dropped`. [Metrics And Events](/reference/metrics-and-events#hpd-media-webrtc-peer-connection) lists every event.
 
 ::: info
 The peer connection is verified between two HPD peers in the test suite: several transceivers each way with their own SSRCs, the header extensions under SRTP, NACK retransmission, glare, offer ids, unknown-SSRC holding, ICE restarts, TURN relays, ICE-TCP, and data channels. Against LiveKit server 1.13.11 ([LiveKit Verification](/reference/compatibility#livekit-verification)), through the LiveKit room client, it carried audio over UDP, through the server's TURN, and over ICE-TCP, and LiveKit's `_reliable` and `_lossy` data channels, across a resume and a full rejoin. It is not verified against a browser on its own, and data channels are not verified against a browser.

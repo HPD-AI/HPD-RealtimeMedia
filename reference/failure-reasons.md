@@ -24,6 +24,7 @@ Every `CallFailure` value, with its wire name, the HTTP status a problem body gi
 | `NotAcceptable` | `not_acceptable` | 400 | The two sides share no media they both accept, including the media encryption (SIP 488, 606, 415, or 406, or a description this side cannot use). |
 | `ConnectionLost` | `connection_lost` | 400 | The connection to the service that carries the call was lost and could not be recovered, such as a LiveKit room membership that ended. The far end may still be there. |
 | `MediaNotSupported` | `media_not_supported` | 400 | The route does not carry a kind of media the call asked for, such as a dial request for video on a route that carries audio only. |
+| `MediaCongested` | `media_congested` | 400 | The RFC 8083 circuit breaker stopped the call's media: the peer's RTCP stopped, the peer received nothing, or the reported loss said the send rate was far beyond what a TCP flow would get. |
 
 The enum lives in `HPD.Calls`. The HTTP status comes from `CallProblem.StatusCodeFor`: `unknown_call` and `not_found` are 404, `busy`, `invalid_state`, and `remote_busy` are 409, `ice_failed` and `dtls_failed` are 500, `no_answer` is 408, `declined` is 403, `unreachable` is 502, `authentication_failed` is 401, and every other reason is 400.
 
@@ -59,8 +60,9 @@ A reason reaches you in one of three ways:
 | `not_acceptable` | Never | Yes, on an outgoing SIP call, or a SIP call whose renegotiation removes or cannot carry its audio |
 | `connection_lost` | Never | Yes, on a LiveKit call |
 | `media_not_supported` | Never | Yes, from a dialer or the host's dial, for a media kind the route does not carry |
+| `media_congested` | Never | Yes, on a `SipCall` and a `WebRtcCall` |
 
-`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all twenty the same way. The seven outcome reasons, `connection_lost`, and `media_not_supported` are never HTTP refusals from the WebRTC routes; the contract lists them so every client knows every reason.
+`answer_rejected` belongs to the offering side, which the endpoint never is. `dtls_failed` happens in the background after the answer is sent, so the `POST` that started the call has already returned 200. The OpenAPI contract still lists 500 for `POST` and the problem schema still accepts every reason, so a client can treat all twenty-one the same way. The seven outcome reasons, `connection_lost`, `media_not_supported`, and `media_congested` are never HTTP refusals from the WebRTC routes; the contract lists them so every client knows every reason.
 
 ## offer_rejected
 
@@ -287,6 +289,16 @@ The route does not carry a kind of media the call asked for. Every route of this
 
 **Fix.** Ask for `CallMediaKinds.Audio`, the default. Check `ICallDialer.Media` or `Call.Media` for what a route carries. See [Call Model](/concepts/call-model#media-kinds).
 
+## media_congested
+
+The RFC 8083 circuit breaker stopped the call's media.
+
+**Where it surfaces.** On a running call, as `call.Failure`, from a call kind derived from `RtpCall` whose transport passes `TransportAlertHandler` as `Alert` (a `SipCall`), where the base `OnTransportAlert` fails the call with this reason when the transport raises `RtpTransportAlert.CircuitBreaker`, and from a `WebRtcCall`, through its peer connection. A [`SipCall`](/reference/sip-call) ends with BYE `Reason: Q.850;cause=42` (switching equipment congestion), also while either side holds the call. A [`WebRtcCall`](/reference/webrtc-call) fails with it when its peer connection raises `CircuitBreakerStopped`, unless the call is already closing. A `LiveKitCall` does not fail with it: the room rejoins on a new peer connection instead. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control#the-circuit-breaker). Never an HTTP refusal.
+
+**Causes.** The breaker trips for one of three reasons (RFC 8083): no RTCP of any kind from the peer for three report intervals, consecutive reports showing the peer received nothing, or a send rate more than ten times what the reported loss and round trip time allow a TCP flow. A transport that cannot cut its rate tenfold (audio at its minimum) stops at once.
+
+**Fix.** Restart on another path, not on the same 5-tuple: a new call on it waits at least the breaker's triggering interval (`RtpCircuitBreakerTrip.TriggeringInterval`). If calls end with it on a healthy network, check that the peer's RTCP reaches this side, because a firewall that drops RTCP trips the first breaker.
+
 ## Handle Failures On The Server
 
 Under the default `CallHandlerStart.Connected`, the host's handler runs only for calls that connect. A call that fails before it connects, such as with `ice_failed` or `no_answer`, reaches `CallHostOptions.CallEnded` instead, with `End` and `Failure` set. A call that fails later ends its inbound audio, so the read loop finishes, `End` is `CallEnd.Failed`, and `Failure` holds the reason:
@@ -360,7 +372,7 @@ Outside ASP.NET Core, `CallProblem.From(exception)` builds the same body from a 
 | `problem` | `unknown` | The parsed problem body, or the raw response text. |
 | `message` | `string` | The problem's `detail`, else its `title`, else a sentence naming the HTTP status. |
 
-When the response is a problem body whose `reason` is one of the twenty wire names, `reason` is that name. Four reasons come from the client itself:
+When the response is a problem body whose `reason` is one of the twenty-one wire names, `reason` is that name. Four reasons come from the client itself:
 
 | Reason | When |
 | --- | --- |

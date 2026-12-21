@@ -87,7 +87,7 @@ A connected call keeps asking the peer for consent to send (RFC 7675). It sends 
 | Consent returns | Ready | `Connected` |
 | 16 seconds | Failed | `Failed`, with `Failure` set to `IceFailed` |
 
-Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser goes away without hanging up, such as a closed tab whose page sent no `DELETE /offer`: the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `CallEnd.Failed`. A client that hangs up through signaling ends the call at once with `CallEnd.RemoteHungUp` instead. [Failure Reasons](/reference/failure-reasons#ice-failed) lists the other causes.
+Failed is final: the call stops sending and its inbound audio completes. This is also how a call ends when the browser goes away without hanging up, such as a closed tab whose page sent no `DELETE /offer` and whose connection sent no DTLS close: the server's call ends as `Failed` with `ice_failed` once consent expires, and its `End` is `CallEnd.Failed`. A client that hangs up through signaling, or that closes its DTLS association with `close_notify` or a fatal alert, ends the call at once with `CallEnd.RemoteHungUp` instead. [Failure Reasons](/reference/failure-reasons#ice-failed) lists the other causes.
 
 ### ICE Restart
 

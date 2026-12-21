@@ -1,6 +1,6 @@
 # Signaling API
 
-The HTTP contract a client uses to start, renegotiate, trickle candidates into, and hang up a call, rendered from the committed OpenAPI 3.1 document `contracts/hpd-realtime-media-v3.json` (contract version `3.0.0`). This page is for client authors and for anyone calling the endpoint without the TypeScript client.
+The HTTP contract a client uses to start, renegotiate, trickle candidates into, and hang up a call, rendered from the committed OpenAPI 3.1 document `contracts/hpd-realtime-media-v3.json` (contract version `3.1.0`). This page is for client authors and for anyone calling the endpoint without the TypeScript client.
 
 | Method | Path | Operation | Body | Success | Refusals |
 | --- | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ Answers a new call, or renegotiates the call named by `pc_id`. The operation ID 
 | 409 | `busy`, `invalid_state` |
 | 500 | `ice_failed` |
 
-The contract types every refusal body as the `CallProblem` schema, whose `reason` is the `CallFailure` schema: any of the twenty reasons. The reasons above are the ones `POST` produces; the call outcomes such as `remote_busy` and `not_found` belong to outgoing phone calls, `connection_lost` to calls that run through a media service such as LiveKit, and `media_not_supported` to dial requests for a media kind a route does not carry; they never come back from this endpoint (see [Failure Reasons](/reference/failure-reasons)). `ice_failed` here means the server could not set up ICE for the call: every port in `Ports` is in use (the `detail` names the range), or it gathered no local ICE candidate, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
+The contract types every refusal body as the `CallProblem` schema, whose `reason` is the `CallFailure` schema: any of the twenty-one reasons. The reasons above are the ones `POST` produces; the call outcomes such as `remote_busy` and `not_found` belong to outgoing phone calls, `connection_lost` to calls that run through a media service such as LiveKit, `media_not_supported` to dial requests for a media kind a route does not carry, and `media_congested` to calls whose media the circuit breaker stopped; they never come back from this endpoint (see [Failure Reasons](/reference/failure-reasons)). `ice_failed` here means the server could not set up ICE for the call: every port in `Ports` is in use (the `detail` names the range), or it gathered no local ICE candidate, usually because a relay-only call cannot reach its TURN server. ICE and DTLS failures after the answer is sent never come back on the `POST`; they appear on the server's `call.Failure`.
 
 ### Example: A New Call
 
@@ -248,7 +248,7 @@ A refusal looks like this `unknown_call` fixture:
 
 ## The OpenAPI Document
 
-The committed contract is `contracts/hpd-realtime-media-v3.json`, an OpenAPI 3.1 document titled `HPD Realtime Media signaling`, version `3.0.0`. Its component schemas are `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, `WebRtcCandidate`, `WebRtcHangUpRequest`, `CallFailure`, and `CallProblem`. It names no server; each deployment serves it at its own address.
+The committed contract is `contracts/hpd-realtime-media-v3.json`, an OpenAPI 3.1 document titled `HPD Realtime Media signaling`, version `3.1.0`. Its component schemas are `WebRtcOfferRequest`, `WebRtcOfferResponse`, `WebRtcCandidateRequest`, `WebRtcCandidate`, `WebRtcHangUpRequest`, `CallFailure`, and `CallProblem`. It names no server; each deployment serves it at its own address.
 
 A server can serve the same document. Set `OpenApi` on the WebRTC route and map it with `MapOpenApi`:
 

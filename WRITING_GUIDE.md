@@ -148,10 +148,10 @@ One sentence on what is listed.
   carry `c=IN IP4 0.0.0.0` right after the `m=` line.
 - A sample that builds a description from `RtpAudioCodec`s filters with `codec.IsAvailable()`, as
   the call does.
-- The signaling contract version is `3.0.0`, with 28 conformance fixtures (6 requests and 22 refusals: one
-  for each of the twenty reasons, from `offer_rejected` through `media_timeout`, the seven call outcomes
+- The signaling contract version is `3.1.0`, with 29 conformance fixtures (6 requests and 23 refusals: one
+  for each of the twenty-one reasons, from `offer_rejected` through `media_timeout`, the seven call outcomes
   `remote_busy`, `no_answer`, `declined`, `not_found`, `unreachable`, `authentication_failed`, `not_acceptable`,
-  `connection_lost`, and `media_not_supported`, plus two unexpected responses). `busy` is "this host is full"; `remote_busy`
+  `connection_lost`, `media_not_supported`, and `media_congested`, plus two unexpected responses). The TypeScript client is `0.2.1`. `busy` is "this host is full"; `remote_busy`
   is "the party called is busy".
 - Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
   `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.
@@ -281,12 +281,12 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   1000-1199, Media.Sip 2000-2999, Audio.Sip 3000-3299, Carriers 4000-4199, Twilio 4200-4399, WebRTC 5000-5199, RTP
   5200-5399, `HPD-Media.WebRTC` 5700-5799 (TURN relays over TCP and TLS and relay removal 5700-5709 in
   `HPD.Media.WebRTC.FullIceDatagramPathFactory`, the peer connection 5710-5799 in `HPD.Media.WebRTC.WebRtcPeerConnection`),
-  Hosting 6000-6099, AspNetCore 6100-6199; categories are type names such as `HPD.Calls.CallHost`.
+  Hosting 6000-6099, AspNetCore 6100-6199, `HPD-Media.Congestion` 7000-7049; categories are type names such as `HPD.Calls.CallHost`.
   The host's call scope is `CallId`, `Route`, `Direction`. Numbers and URIs only at Debug unless `LogCallerIdentity`;
   secrets never. One meter and one activity source, both `HPD.RealtimeMedia`: `hpd.calls.active`, `.admitted`,
   `.refused`, `.ended`, `hpd.call.setup.duration`, `hpd.call.duration`, `hpd.call.audio.packets.lost`,
   `hpd.sip.trunk.registered`, `hpd.sip.authentication.refused`, `hpd.carrier.webhooks.rejected`,
-  `hpd.webrtc.unknown_ssrc.dropped` (Counter, `{packet}`, no tags); one span per call,
+  `hpd.rtp.unknown_ssrc.dropped` (Counter, `{packet}`, no tags), and the `hpd.rtp.*` instruments of the RTP transport (bandwidth, rtt, nack, rtx, padding, probes, feedback, circuit breaker; no observable gauges); one span per call,
   `call.setup`. Health checks `calls-host` and `sip-{name}`. Startup warnings: 3050-3054 (SIP) and 4001/4002
   (carriers). Hosting fills the logger and meter factories from DI; without hosting pass `LoggerFactory` on each options
   record. Never write that the library has no logs or metrics, or mention `Trace.TraceError` outside `changelog/`.
@@ -492,7 +492,7 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   (phone to browser with `AudioBridge`), `outbound-phone-calls` (`DialAsync` and the status callback),
   `carrier-security` (signatures, `PublicBaseUrl`, stream tokens, `TokenKey`),
   `network-scenarios`, `firewalls-and-ports`, `turn-and-relay`, `containers`, `native-aot`,
-  `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout),
+  `codecs` (including L16 and decoder loss recovery), `call-quality` (including smooth playout), `feedback-and-congestion-control` (what each route negotiates, the circuit breaker, the Opus rate),
   `resample-audio` (voice agent and barge-in), `allocation-free-audio`, `other-web-frameworks`,
   `debugging-a-call`, `audio-pipeline`, `ice-agent`, `sdp-negotiation`, `srtp`,
   `rtp-and-rtcp`, `dtmf`, `sip-media`, `srtp-sdes`, `migrating-to-3`.
@@ -508,7 +508,7 @@ Link to these and stay consistent with them. Read the ones your pages build on b
   `sip-registration`, `sip-dns`, `sip-digest`, `sip-call`, `sip-endpoint` (including `AddSip` and
   `RealtimeMediaDefaults.Sip`), `sip-trunks` (including the presets).
 - Development: `development/index`.
-- Changelog: `changelog/index`, `changelog/2026-12-20-realtime-media-3`, `changelog/2026-11-29-developer-experience`, `changelog/2026-11-29-sip-calls`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
+- Changelog: `changelog/index`, `changelog/2026-12-20-feedback-and-congestion-control`, `changelog/2026-12-20-realtime-media-3`, `changelog/2026-11-29-developer-experience`, `changelog/2026-11-29-sip-calls`, `changelog/2026-11-29-sip-signaling`, `changelog/2026-11-28-dtmf-sip-media-and-sdes`, `changelog/2026-11-28-carrier-calls`, `changelog/2026-11-28-media-foundations`,
   `changelog/2026-11-28-hang-up-and-network-fixes`, `changelog/2026-11-27-call-model`. Only these
   pages describe change.
 

@@ -31,7 +31,7 @@ TypeScript sources.
 | `CallFailureValues` | constant | generated | Every `CallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.0.0`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.1.0`. The package is version `0.2.1`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeCall
@@ -440,10 +440,12 @@ export type CallFailure =
   | 'unreachable'
   | 'authentication_failed'
   | 'not_acceptable'
-  | 'connection_lost';
+  | 'connection_lost'
+  | 'media_not_supported'
+  | 'media_congested';
 ```
 
-Why a call operation failed: the twenty reasons of contract version `3.0.0`. `connection_lost` is a server-side outcome of calls that run through a media service, such as LiveKit rooms, and `media_not_supported` of a dial request for a kind of media a route does not carry; the WebRTC routes never refuse a request with either. Each value is described in [Failure Reasons](/reference/failure-reasons).
+Why a call operation failed: the twenty-one reasons of contract version `3.1.0`. `connection_lost` is a server-side outcome of calls that run through a media service, such as LiveKit rooms, `media_not_supported` of a dial request for a kind of media a route does not carry, and `media_congested` of a call whose media the RFC 8083 circuit breaker stopped; the WebRTC routes never refuse a request with any of them. Each value is described in [Failure Reasons](/reference/failure-reasons).
 
 ## CallFailureValues
 
@@ -468,6 +470,8 @@ export const CallFailureValues = [
   'authentication_failed',
   'not_acceptable',
   'connection_lost',
+  'media_not_supported',
+  'media_congested',
 ] as const;
 ```
 

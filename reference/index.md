@@ -18,7 +18,8 @@ Every HPD-RealtimeMedia package, what it is for, and what it depends on. This pa
 | SDES `a=crypto` lines in SDP you negotiate yourself | `HPD-Media.Sdes` |
 | A browser page that calls the server | `@hpd/realtime-media-client` |
 | A call with your own DTLS implementation | `HPD-Calls.WebRTC` |
-| RTP and RTCP over a path of your own, with SRTP, NACK, and a pacer | `HPD-Media.RtpTransport` |
+| RTP and RTCP over a path of your own, with SRTP, NACK, congestion control, and a pacer | `HPD-Media.RtpTransport` |
+| A bandwidth estimate, a bitrate allocator, and an RFC 8083 circuit breaker over time-stamped events | `HPD-Media.Congestion`, which `HPD-Media.RtpTransport` brings |
 | Audio over RTP on a transport you create, with your own keying | `HPD-Audio.Rtp`, which `HPD-Calls.Rtp` brings |
 | A custom call kind on RTP | `HPD-Calls.Rtp` |
 | Code that runs or handles calls of any kind, such as a custom signaling front end | `HPD-Calls` |
@@ -132,12 +133,13 @@ Short names drop the `HPD-Media.`, `HPD-Audio.`, or `HPD-` prefix. `HPD-Calls` r
 | `HPD-Media.Sdes` | `HPD.Media.Sdes` | SDES (RFC 4568): `a=crypto` parse, format, key generation, and SRTP material. See [SDES](/reference/sdes). | `HPD-Media.Sdp`, `HPD-Media.Transport` |
 | `HPD-Media.Sdp` | `HPD.Media.Sdp` | SDP parsing (strict, or tolerant for SIP) and writing, `SdpMediaAttributes`, and `SdpMediaNegotiator`, the offer and answer of one RTP section of any media kind that every profile shares, with `SdpFormatRules` for the per-format rules. | None |
 | `HPD-Media.Rtp` | `HPD.Media.Rtp` | RTP packet parsing and writing, and `RtpJitterBuffer` with its options, statistics, playout steps, and `MarkSkipped` for non-audio packets of the stream. | `HPD-Buffers`, `HPD-Media.Diagnostics` |
-| `HPD-Media.RtpTransport` | `HPD.Media.RtpTransport` | The media-neutral RTP transport: `RtpTransport` with W3C-shaped `RtpSender` and `RtpReceiver`, header extensions, a priority pacer, retransmission, one RTCP compound per transport, demultiplexing, and SRTP keying and latching. See [RtpTransport](/reference/rtp-transport). | `HPD-Buffers`, `HPD-Media.Diagnostics`, `HPD-Media.Rtcp`, `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtp`, `HPD-Media.Rtp.Repair`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
+| `HPD-Media.RtpTransport` | `HPD.Media.RtpTransport` | The media-neutral RTP transport: `RtpTransport` with W3C-shaped `RtpSender` and `RtpReceiver`, a header extension registry, a priority pacer that follows the bandwidth estimate, NACK and RTX repair, transport-wide congestion control feedback, one RTCP compound per transport, demultiplexing, and SRTP keying and latching. See [RtpTransport](/reference/rtp-transport). | `HPD-Buffers`, `HPD-Media.Congestion`, `HPD-Media.Diagnostics`, `HPD-Media.Rtcp`, `HPD-Media.Rtcp.Feedback`, `HPD-Media.Rtcp.Twcc`, `HPD-Media.Rtp`, `HPD-Media.Rtp.Repair`, `HPD-Media.Srtp`, `HPD-Media.Transport` |
+| `HPD-Media.Congestion` | `HPD.Media.Congestion` | Congestion control as computation over time-stamped events: `CongestionController` (a delay and loss based send-side estimate with probing, fed by transport-wide or RFC 8888 feedback), `BitrateAllocator`, and `RtcpCircuitBreaker` (RFC 8083). It has no timers or threads. See [RtpTransport](/reference/rtp-transport#congestion-control). | `HPD-Media.Diagnostics` |
 | `HPD-Media.Rtp.Audio` | `HPD.Media.Rtp.Audio` | RTP audio packetization and depacketization; RFC 4733 telephone events (`RtpTelephoneEvent`, `RtpEventSet`, `RtpTelephoneEventSender`, `RtpTelephoneEventReceiver`) and RFC 3389 comfort noise (`RtpComfortNoisePayload`). | `HPD-Audio.Codecs`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtp.Audio.Sdp` | `HPD.Media.Rtp.Audio.Sdp` | Maps SDP payload descriptions to RTP audio formats. | `HPD-Audio.Codecs`, `HPD-Media.Rtp.Audio`, `HPD-Media.Sdp` |
-| `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | RTCP packet parsing and writing, including sender and receiver reports. | `HPD-Media.Diagnostics`, `HPD-Media.Rtp` |
-| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | RTCP feedback packets. `RtpTransport` reads generic NACKs (RFC 4585) with it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
-| `HPD-Media.Rtcp.Twcc` | `HPD.Media.Rtcp.Twcc` | RTCP transport-wide congestion control feedback. A call does not use it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
+| `HPD-Media.Rtcp` | `HPD.Media.Rtcp` | RTCP packet parsing and writing, including sender and receiver reports and RFC 3611 extended reports (the receiver reference time and DLRR blocks). | `HPD-Media.Diagnostics`, `HPD-Media.Rtp` |
+| `HPD-Media.Rtcp.Feedback` | `HPD.Media.Rtcp.Feedback` | RTCP feedback packets: generic NACK, PLI, FIR, REMB, and RTP congestion control feedback (RFC 8888). `RtpTransport` reads and writes them with it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
+| `HPD-Media.Rtcp.Twcc` | `HPD.Media.Rtcp.Twcc` | RTCP transport-wide congestion control feedback. `RtpTransport` builds and reads it. | `HPD-Media.Rtcp`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtp.Repair` | `HPD.Media.Rtp.Repair` | RTP repair and RTX packet handoff. `RtpTransport` turns NACK entries into resends with it. | `HPD-Media.Rtp`, `HPD-Media.Rtcp.Feedback` |
 
 ## Audio And Codecs

@@ -214,7 +214,8 @@ With `SecureHandshakeOptions.ApplicationData = true`, the association stays open
 channels (RFC 8261). `BouncyCastleDtlsSrtpHandshake` then keeps reading the path for DTLS records, which also answers a
 retransmitted final flight, until that transport is disposed, which sends `close_notify`. The peer's `close_notify` or a
 fatal alert ends it with that reason, and the cancellation token bounds only the handshake. A `WebRtcPeerConnection`
-sets it when data channels are on; see [Data Channels](/guides/data-channels).
+sets it on every connection, with or without data channels, and reports the peer's close as its `RemoteClosed` event;
+see [Data Channels](/guides/data-channels).
 
 `result.NegotiatedSrtpProfile` is the profile the DTLS server chose from the client's offer.
 `Derive` throws `NotSupportedException` for a profile it does not know and

@@ -80,7 +80,7 @@ Every term these docs use, defined once: what it means in WebRTC or telephony ge
 
 **RTP**: The Real-time Transport Protocol (RFC 3550), which carries encoded media in numbered, timestamped packets. A call sends and receives one audio stream as RTP, protected by SRTP. See [Realtime Networking](/concepts/realtime-networking).
 
-**RtpTransport**: One media path: a BUNDLE group, or one SIP media section. It owns the path, the keys, the SSRCs and sequence numbers, RTCP, retransmission, and the pacer for the senders and receivers on it, and it follows the W3C sender and receiver model. See [RtpTransport](/reference/rtp-transport).
+**RtpTransport**: One media path: a BUNDLE group, or one SIP media section. It owns the path, the keys, the SSRCs and sequence numbers, RTCP, retransmission, repair requests, congestion control, and the pacer for the senders and receivers on it, and it follows the W3C sender and receiver model. See [RtpTransport](/reference/rtp-transport).
 
 **Scheduling**: Sending audio one frame duration apart, at the rate it plays, whatever rate it is written at. Calls schedule by default (`RtpCallOptions.Scheduling`), with a queue of up to 2 s that `WriteAsync` waits on and `Audio.ClearAsync` drops. See [Call Options](/guides/call-options#scheduling).
 

@@ -8,7 +8,7 @@ Use it when a call connects but sounds choppy or delayed, or when you want quali
 
 ## Read Quality On The Server
 
-Every call has `Statistics`, a `CallStatistics` snapshot, and `Audio.Statistics`, an `AudioStatistics` snapshot of the packet counters. Read the properties again for fresh numbers; before the media pipeline runs, every field is zero or null. Each number describes one direction of the audio:
+Every call has `Statistics`, a `CallStatistics` snapshot, and `Audio.Statistics`, an `AudioStatistics` snapshot of the packet counters and the transport's bitrates. Read the properties again for fresh numbers; before the media pipeline runs, every field is zero or null. Each number describes one direction of the audio:
 
 | Member | Type | What it measures |
 | --- | --- | --- |
@@ -16,6 +16,8 @@ Every call has `Statistics`, a `CallStatistics` snapshot, and `Audio.Statistics`
 | `Audio.Statistics.ReceivedPackets` | `long` | RTP packets from the browser that were received and decoded (with a jitter buffer, accepted on arrival). |
 | `Audio.Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure; with a jitter buffer also duplicates, packets that arrived after their playout time, and stray packets out of the stream's range. |
 | `Audio.Statistics.LostPackets` | `long` | RTP packets from the browser that the network lost, as the sequence numbers of the received stream show. |
+| `Audio.Statistics.AvailableBitrate` | `long?` | The bit rate, in bit/s, the path to the browser can carry, from the congestion feedback the browser sends. Null until the first feedback arrives. |
+| `Audio.Statistics.TargetBitrate` | `long?` | The target bit rate of the call's transport, in bit/s. Before the first feedback it is only the start rate bounded by the sender's allocation, which measures nothing. |
 | `Pipeline?.RemoteReceptionReport` | `RtcpReceptionReportBlock?` | The browser's latest report about the audio the server sends. Null before the first one. |
 
 `Pipeline` is on `RtpCall`, the base of `WebRtcCall`. A handler receives a `Call`, so match it first: `if (call is RtpCall { Pipeline: { } pipeline })`.

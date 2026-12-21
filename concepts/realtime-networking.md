@@ -21,7 +21,7 @@ RTP carries the media and RTCP the reports, protected by SRTP and SRTCP.
 datagram and hands SRTP and SRTCP to the connection's [`RtpTransport`](/reference/rtp-transport), which
 unprotects them with the sender's context and routes the call's packets to its receiver. An
 [`AudioPipeline`](/guides/audio-pipeline) reads that receiver, and one egress loop per transport
-writes every packet. The transport's pacer releases audio at once and spaces everything else, and an optional
+writes every packet. The transport's pacer releases audio at once and spaces everything else at the rate of its bandwidth estimate, and an optional
 jitter buffer with its playout loop smooths inbound audio. RTP and RTCP share the path (`a=rtcp-mux`,
 RFC 5761); a received datagram whose payload type byte falls in 64 to 95 is RTCP, anything else is
 RTP.
@@ -67,8 +67,10 @@ Each RTP packet carries a header and one encoded frame. The header fields the ca
 | SSRC | Identifies the stream. The call picks a random SSRC for what it sends. |
 
 The payload map comes from the audio section of the answer, so it holds the payload type numbers
-both sides agreed on. The call's descriptions carry generic NACK feedback (`a=rtcp-fb ... nack`) and the
-audio-level and media-identifier header extensions (RFC 6464, RFC 9143).
+both sides agreed on. The call's descriptions carry generic NACK feedback (`a=rtcp-fb ... nack`), transport-wide congestion control feedback on Opus
+(`a=rtcp-fb ... transport-cc`), and the audio-level, media-identifier, and transport sequence number header extensions
+(RFC 6464, RFC 9143, draft-holmer-rmcat-transport-wide-cc-extensions-01). [Feedback And Congestion Control](/guides/feedback-and-congestion-control)
+says what each route negotiates.
 
 ### Packetization
 
@@ -228,10 +230,10 @@ On the send side, the Opus encoder adds in-band FEC data when the answer's `fmtp
 `LibOpusOptions.ExpectedPacketLossPercent` loss (default 10), and libopus adds FEC data only when
 that value is above zero. The peer's decoder can then rebuild a lost packet from the next one.
 
-::: info Not used by a call
-`HPD-Media.Rtcp.Twcc` is a separate package. `HPD-Media.RtpTransport` does not reference it, and nothing it
-provides runs in a call. The transport does use `HPD-Media.Rtcp.Feedback` and `HPD-Media.Rtp.Repair` to read
-generic NACKs and resend packets.
+::: info Feedback runs in the transport
+`HPD-Media.Rtcp.Twcc` and `HPD-Media.Rtcp.Feedback` are separate packages, and `HPD-Media.RtpTransport` references both.
+The transport builds and reads transport-wide congestion control feedback with the first, and reads and writes
+NACKs, PLI, FIR, and RFC 8888 feedback with the second. It uses `HPD-Media.Rtp.Repair` to resend and to build RTX packets.
 :::
 
 ## Where To Learn More

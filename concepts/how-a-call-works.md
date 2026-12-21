@@ -118,7 +118,7 @@ The states are `New`, `Connecting`, `Connected`, `Disconnected`, `Failed`, and `
 | `Disconnected` | `Connected` | Consent is refreshed. |
 | `Connected` or `Disconnected` | `Failed` | Consent expires after the failed timeout, 16 seconds (`IceFailed`). |
 | `Connected` | `Connecting`, then `Connected` | `RenegotiateAsync` receives new ICE credentials and restarts ICE. A failed restart leaves the call on the old path, still `Connected`. |
-| Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host, including when the client hangs up with `DELETE /offer`. |
+| Any | `Closed` | `HangUpAsync` or `DisposeAsync`, from your code or from the host, including when the client hangs up with `DELETE /offer` or the peer closes its DTLS association (`close_notify` or a fatal alert). |
 
 `Failed` moves only to `Closed`, and `Closed` is final. No `WebRtcCallOptions` member changes the consent timeouts. `WaitForConnectedAsync` completes on `Connected` and throws a `CallException` if the call fails or closes first.
 

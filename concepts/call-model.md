@@ -80,7 +80,7 @@ app.Run();
 | `PlayAsync(source)`, `PlayAsync(samples, format)` | Plays audio in real time, resampled to the call's format. |
 | `Playback` | What the listener has heard: `Played`, `Queued`, marks, and events. |
 | `ClearAsync`, `PauseAsync`, `Resume` | Drop queued audio and report where the cut fell; pause and resume playback. |
-| `Statistics` | `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, and `LostPackets`. |
+| `Statistics` | `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, `LostPackets`, and the nullable `AvailableBitrate` and `TargetBitrate`. |
 
 The call-wide options of the audio are on `CallOptions.Audio` (`CallAudioOptions`): `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`. [Call Options](/guides/call-options) lists them.
 
