@@ -14,7 +14,7 @@ npm install @hpd/realtime-media-client
 The package is ES modules only. Its entry point exports the hand-written runtime
 (`RealtimeCall`, `RealtimeMediaError`, `sendSignaling`, `errorFromResponse`) and the code
 generated from the signaling contract (`sendOffer`, `sendCandidates`, `signalingPath`, and the
-models). Every export is listed in the [TypeScript Client API](/reference/typescript-client-api). This page describes version 0.2.1, which speaks signaling contract 3.1.0 and knows its twenty-one failure reasons, `media_congested` among them.
+models). Every export is listed in the [TypeScript Client API](/reference/typescript-client-api). This page describes version 0.2.2, which speaks signaling contract 3.1.0 and knows its twenty-one failure reasons, `media_congested` among them.
 
 ## Connect
 

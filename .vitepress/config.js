@@ -137,6 +137,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['TypeScript Client Hangs Up On Page Hide', 'changelog/2026-12-21-typescript-client-page-hide'],
     ['Feedback And Congestion Control', 'changelog/2026-12-20-feedback-and-congestion-control'],
     ['Realtime Media 3.0', 'changelog/2026-12-20-realtime-media-3'],
     ['LiveKit Rooms', 'changelog/2026-12-04-livekit-rooms'],

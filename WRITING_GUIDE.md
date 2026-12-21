@@ -151,7 +151,7 @@ One sentence on what is listed.
 - The signaling contract version is `3.1.0`, with 29 conformance fixtures (6 requests and 23 refusals: one
   for each of the twenty-one reasons, from `offer_rejected` through `media_timeout`, the seven call outcomes
   `remote_busy`, `no_answer`, `declined`, `not_found`, `unreachable`, `authentication_failed`, `not_acceptable`,
-  `connection_lost`, `media_not_supported`, and `media_congested`, plus two unexpected responses). The TypeScript client is `0.2.1`. `busy` is "this host is full"; `remote_busy`
+  `connection_lost`, `media_not_supported`, and `media_congested`, plus two unexpected responses). The TypeScript client is `0.2.2`. `busy` is "this host is full"; `remote_busy`
   is "the party called is busy".
 - Never write `AudioEncoding.Pcm16` outside `changelog/`; the network-order encoding is
   `AudioEncoding.L16`, the little-endian one `AudioEncoding.L16LittleEndian`.

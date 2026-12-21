@@ -112,7 +112,7 @@ Use headphones. Without them the speakers feed the echo back into the microphone
 - The page shows a `pc_id` such as `pc_0123456789abcdef`, then `connection: connected`.
 - The server prints `Call connected`.
 
-When you close the tab, the server prints `Call ended: Failed IceFailed` about 16 seconds later: this page sends no hang-up, so the server's call ends when ICE consent expires. A client that sends `DELETE /offer` ends the call at once, as `RemoteHungUp`; the client in [Call From The Browser](/getting-started/call-from-the-browser) does.
+When you close the tab, the server prints `Call ended: Failed IceFailed` about 16 seconds later: this page sends no hang-up, so the server's call ends when ICE consent expires. A client that sends `DELETE /offer` ends the call at once, as `RemoteHungUp`; the client in [Call From The Browser](/getting-started/call-from-the-browser) does, also when its tab closes.
 
 ## What Happens
 

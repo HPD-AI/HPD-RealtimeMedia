@@ -31,7 +31,7 @@ TypeScript sources.
 | `CallFailureValues` | constant | generated | Every `CallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.1.0`. The package is version `0.2.1`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.1.0`. The package is version `0.2.2`.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeCall
@@ -64,7 +64,7 @@ The constructor is private; create a call with `connect`.
 | `restart()` | Restarts ICE at once and renegotiates the same call. Throws `RealtimeMediaError` with reason `invalid_state` if the call is closed. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
 | `stats()` | Reads round-trip time, loss, jitter, packet counts, and the codec from `getStats()`. |
 | `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender's `RTCDTMFSender` (`insertDTMF`) as RFC 4733 telephone events, which the server reads with `Dtmf.ReadAsync`. Resolves when the browser has played the last tone (or after the expected time plus 2 s). `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30. Throws `RangeError` for anything else, and `RealtimeMediaError` with reason `dtmf_unavailable` when the call is closed, has no audio sender with DTMF, or cannot insert DTMF because telephone-event was not negotiated or the call is not sending. These errors are thrown when called, before a promise is returned. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
-| `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. |
+| `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. Unless `closeOnPageHide` is `false`, the page going away closes the call the same way, without waiting for the reply. |
 
 ### Events
 
@@ -98,6 +98,7 @@ export interface RealtimeCallOptions extends SignalingOptions {
   reconnect?: ReconnectPolicy | false;
   createPeerConnection?: (configuration: RTCConfiguration) => RTCPeerConnection;
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+  closeOnPageHide?: boolean;
 }
 ```
 
@@ -108,6 +109,7 @@ export interface RealtimeCallOptions extends SignalingOptions {
 | `playback` | `true` | `true` plays the remote audio through a hidden audio element; or pass your own element; `false` leaves it to you. |
 | `gatheringTimeoutMs` | `1000` | How long to gather candidates into the offer before sending it; later ones trickle. |
 | `reconnect` | the `ReconnectPolicy` defaults | Automatic ICE restart after a drop; `false` turns it off. |
+| `closeOnPageHide` | `true` | Hangs up when the page goes away (`pagehide`: the tab closes, the page navigates or reloads), so the server ends the call at once as `RemoteHungUp` instead of when ICE consent lapses seconds later. The hang-up is sent with `keepalive` and the connection closes without waiting for the reply. `false` leaves the page lifecycle to you. |
 | `createPeerConnection` | `new RTCPeerConnection(configuration)` | Creates the peer connection; for tests and non-browser runtimes. |
 | `getUserMedia` | `navigator.mediaDevices.getUserMedia` | Opens the microphone; for tests and non-browser runtimes. |
 
@@ -171,7 +173,7 @@ The same names as the server's `CallState`.
 | `connected` | The browser's connection is connected. |
 | `disconnected` | The connection dropped; with a reconnect policy, the grace period is running. |
 | `failed` | The connection failed and no restart attempts are left, or it failed with `reconnect: false`. |
-| `closed` | `close()` was called. |
+| `closed` | `close()` was called, or the page went away (`closeOnPageHide`). |
 
 ## defaultEndpoint
 
