@@ -84,6 +84,10 @@ much of it is implemented, and the notable parts that are not.
 | [RFC 5621](https://www.rfc-editor.org/rfc/rfc5621) | Message Body Handling in SIP | `HPD-Media.Sip` | A session description is taken from the first matching part of a `multipart/mixed` body. |
 | [RFC 6086](https://www.rfc-editor.org/rfc/rfc6086) | SIP INFO Method and Package Framework | `HPD-Media.Sip` | INFO in a dialog is delivered to a handler; without one it gets 405. INFO packages and DTMF bodies are not interpreted. |
 | [RFC 3608](https://www.rfc-editor.org/rfc/rfc3608) | SIP Extension Header Field for Service Route Discovery | `HPD-Media.Sip` | `Service-Route` from a registration's 2xx, preloaded on requests made on its behalf. |
+| [RFC 6386](https://www.rfc-editor.org/rfc/rfc6386) | VP8 Data Format and Decoding Guide | `HPD-Video.Codecs.Vpx`, `HPD-Media.Rtp.Video` | Encoding and decoding through libvpx; the keyframe header is read for its size. |
+| [RFC 7741](https://www.rfc-editor.org/rfc/rfc7741) | RTP Payload Format for VP8 Video | `HPD-Media.Rtp.Video`, `HPD-Media.Rtp.Video.Sdp` | The payload descriptor with a 15-bit PictureID, and the `max-fr` and `max-fs` parameters. |
+| [RFC 6184](https://www.rfc-editor.org/rfc/rfc6184) | RTP Payload Format for H.264 Video | `HPD-Media.Rtp.Video`, `HPD-Media.Rtp.Video.Sdp` | Packetization modes 0 and 1 with STAP-A and FU-A, and the SDP offer/answer rules. The interleaved mode is not implemented. |
+| [ITU-T H.264](https://www.itu.int/rec/T-REC-H.264) | Advanced Video Coding | `HPD-Video.Codecs`, `HPD-Video.Codecs.OpenH264` | NAL unit, SPS, and PPS parsing, and the level limits of Annex A. |
 | [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) | Problem Details for HTTP APIs | `HPD-RealtimeMedia.AspNetCore` | `application/problem+json` bodies for refused signaling requests. |
 
 ## Verification Vectors
@@ -116,7 +120,7 @@ These are absent from the code, though a reader might expect them:
 | STUN over TLS or DTLS, `stuns:` URIs | Not implemented. A `stuns:` entry is skipped. |
 | mDNS resolution in `WebRtcCall` | The call has no mDNS resolver. It rejects `.local` candidates and reaches the browser through peer-reflexive candidates instead. Its own candidates carry IP addresses. |
 | Data channel establishment (DCEP, RFC 8832) | Not implemented: channels are negotiated out of band. Browser calls carry no data channels; `WebRtcCall` rejects `application` sections. |
-| Video | No video codecs or packetization. A call rejects `video` sections. |
+| Video in calls | Calls reject `video` sections. There is no frame assembly or video jitter buffer. |
 | Simulcast | No `rid` or simulcast support. |
 | RTCP APP | No reader or writer. |
 | SIP proxy, registrar, and B2BUA functions | `HPD-Media.Sip` is a user agent. It does not insert Record-Route or forward requests. |

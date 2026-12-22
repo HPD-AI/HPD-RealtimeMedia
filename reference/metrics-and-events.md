@@ -152,6 +152,8 @@ Every span is on the activity source `HPD.RealtimeMedia`, kind `Client`.
 | 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.Calls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
 | 7000-7049 | `HPD-Media.Congestion` | `HPD.Media.Congestion.CongestionController`, `HPD.Media.Congestion.BitrateAllocator`, `HPD.Media.Congestion.RtcpCircuitBreaker` |
+| 7300-7349 | `HPD-Video.Codecs.Vpx` | `HPD.Video.Codecs.Vpx` |
+| 7350-7399 | `HPD-Video.Codecs.OpenH264` | the `ILogger` you pass |
 
 Every id is unique across the packages. Phone numbers, URIs, and caller identities appear at Information only when `LogCallerIdentity` is set, and otherwise only at Debug and below. Passwords, digest responses, tokens, auth tokens, keys, signatures, the LiveKit API secret, TURN credentials, and data channel payloads never appear. LiveKit participant identities and track ids do appear: they are not secrets.
 
@@ -715,6 +717,39 @@ Ids 6100 to 6100, 1 event.
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
 | 6100 | `WebSocketMiddlewareMissing` | Error | A media socket for the carrier '{Carrier}' was refused: the WebSocket middleware is missing. Call app.UseWebSockets() before app.MapCalls(); carrier calls cannot carry audio until then. |
+
+### HPD-Video.Codecs.Vpx
+
+Ids 7300 to 7308, 9 events. Each reports a lifecycle change or an error, never a frame or a payload.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 7300 | `VpxLibraryLoaded` | Debug | Loaded {Implementation}. |
+| 7301 | `VpxLibraryRefused` | Warning | libvpx was not loaded: {Reason} |
+| 7302 | `Vp8EncoderConfigured` | Debug | VP8 encoder configured: {Width}x{Height} at {FrameRate} frames per second, {Threads} threads. |
+| 7303 | `Vp8ConfigurationRefused` | Warning | VP8 configuration refused: {Reason} |
+| 7304 | `Vp8EncodeFailed` | Error | VP8 encoding started to fail: {Status}. |
+| 7305 | `Vp8RatesRefused` | Warning | VP8 encoder refused {Bitrate} bit/s at {FrameRate} frames per second: {Status}. |
+| 7306 | `Vp8DecodeFailed` | Debug | VP8 decoding failed ({Status}); waiting for a keyframe. |
+| 7307 | `Vp8CodecClosed` | Debug | VP8 {Codec} closed. |
+| 7308 | `Vp8DecodeSizeRefused` | Warning | VP8 keyframe of {Width}x{Height} is beyond the decode limits; refused. |
+
+### HPD-Video.Codecs.OpenH264
+
+Ids 7350 to 7359, 10 events. Each reports a lifecycle change or an error, never a frame or a payload.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 7350 | `LibraryLoaded` | Information | Loaded OpenH264 {Version}. |
+| 7351 | `LibraryRefused` | Warning | The OpenH264 library was refused: {Reason} |
+| 7352 | `EncoderConfigured` | Debug | H.264 encoder configured: {Width}x{Height} at {FrameRate} fps, {Mode}. |
+| 7353 | `EncoderRefused` | Warning | H.264 encoder configuration refused: {Reason} |
+| 7354 | `EncoderFailed` | Error | The OpenH264 encoder failed to {Operation}: {Status}. |
+| 7355 | `KeyFrameForced` | Debug | An H.264 keyframe is being forced. |
+| 7356 | `DecoderOpened` | Debug | H.264 decoder opened. |
+| 7357 | `DecodeFailed` | Warning | H.264 decoding failed with state {State}; a keyframe is needed. |
+| 7358 | `CodecClosed` | Debug | H.264 {Codec} closed. |
+| 7359 | `StreamRefused` | Warning | H.264 stream refused before decoding: {Reason}. |
 
 ## Health Checks
 
