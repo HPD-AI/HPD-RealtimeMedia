@@ -110,7 +110,7 @@ Console.WriteLine($"{result} on SSRC {sender.Ssrc}");
 | `AudioReceiveCapacity` | `int` | 256 | Packets each audio receiver buffers for its reader before it drops the oldest. |
 | `VideoReceiveCapacity` | `int` | 2048 | The same for each video receiver: one large keyframe is hundreds of packets. |
 | `EarlyMediaCapacity` | `int` | 64 | Datagrams that arrive before keying and are replayed after it. |
-| `RemoteChanged` | `Action<RtpRemoteChange>?` | null | Each change of the address the transport sends to, with `InitialLatch`, `Switch`, `RtcpFollowsRtp`, or `Signaled`. Must not block. |
+| `RemoteChanged` | `Action<RtpRemoteChange>?` | null | Each change of the address the transport sends to, with `InitialLatch`, `Switch`, `RtcpFollowsRtp`, `Signaled`, or `SignaledRemoteHeard`. Must not block. |
 | `Alert` | `Action<RtpTransportAlert>?` | null | `MediaTimeout`, `KeyExpired`, and `CircuitBreaker`, each once until it clears; a circuit breaker stop never clears. It runs outside every lock of the transport and must not block. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The clock behind pacing, RTCP timing, latching windows, and the media timeout. |
 | `LoggerFactory` | `ILoggerFactory?` | null | Logs under `HPD.Media.RtpTransport.RtpTransport` (events 5800 to 5899) and `HPD.Media.RtpTransport.RtpDemultiplexer`; never a packet. Null logs nothing. |

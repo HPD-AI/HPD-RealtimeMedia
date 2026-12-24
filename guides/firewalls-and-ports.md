@@ -97,13 +97,14 @@ Open inbound and outbound UDP on the whole range, from the PBX or trunk addresse
 | --- | --- |
 | A packet is valid with SRTP when it authenticates; without SRTP when it is version 2, parses, carries a negotiated payload type, and keeps the current SSRC while the current remote is live. | Always |
 | First latch: one authenticated SRTP packet, or this many in-sequence plain packets of one SSRC (`InitialProbationPackets`). | 2 |
+| An address learned before anything came from the signaled one is provisional: the first valid packet from the signaled address takes the media back, in both modes. | Always |
 | A later switch, `Follow` only: this many consecutive valid packets from the new address (`SwitchProbationPackets`), none from the current one within `LiveWindow`, and the same SSRC. | 10, 1 s |
 | Shortest time between switches (`MinSwitchInterval`). | 2 s |
 | The separate RTCP path latches on its own after this many valid packets (`RtcpProbationPackets`); before any RTCP is heard, RTCP follows RTP to its address and port + 1. | 3 |
 
 When RTP latches before any RTCP is heard, RTCP goes to the latched address and port + 1. A NAT that does not map RTCP to port + 1 breaks that guess; RTCP then recovers once the peer's own RTCP arrives and the RTCP path latches onto its source. rtcp-mux avoids the problem, because RTCP shares the RTP port.
 
-`RtpLatchingMode.Initial` learns the address once and then locks until the signaled remote changes. A peer that signals `0.0.0.0` is never latched onto or sent to.
+`RtpLatchingMode.Initial` learns the address once and then locks until the signaled remote changes, or until the signaled address is heard for the first time. A peer that signals `0.0.0.0` is never latched onto or sent to.
 
 ::: warning
 Plain-RTP latching lets an attacker who can reach the port and guess the stream take over the media, sometimes called RTP bleed. The defenses are SRTP (only authenticated packets latch), SSRC continuity and probation, the switch rate limit, `RtpLatchingMode.Initial`, and a firewall that admits only your PBX or trunk addresses to the port range. Set `Latching` to null to send only to the signaled address.

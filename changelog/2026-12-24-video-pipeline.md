@@ -46,6 +46,7 @@ Video in calls, simulcast, scalable video coding, and receive-side bandwidth est
 - A call that was closed the moment it failed could report `CallFailure.InvalidState` from `WaitForConnectedAsync` instead of why it failed.
 - Changing to a codec with another clock rate during a call, such as Opus to PCMU, could fail with `InvalidOperationException` while audio was being sent. `RtpTransport.Apply` now moves the sender to a new SSRC itself and no longer throws for this.
 - Audio that arrived in a burst after the network stalled for about 300 ms restarted the jitter buffer, which dropped the packets it held without counting them. Only the oldest packets that do not fit are dropped now, and `RtpJitterBufferStatistics.LatePackets` counts them.
+- A SIP call could send its audio to an address the PBX no longer accepted, when the PBX first sent from another address than the signaled one and about 100 ms or more passed before that audio arrived. The PBX then heard nothing for a second or more, or for the whole call if it sends only when it hears something. The first valid packet from the signaled address now takes the media back, reported as `RtpRemoteChangeReason.SignaledRemoteHeard`.
 
 ## Move Code Across
 
