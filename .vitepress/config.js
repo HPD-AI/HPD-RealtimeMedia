@@ -72,6 +72,7 @@ const plan = [
     ['Codecs', 'guides/codecs'],
     ['Call Quality', 'guides/call-quality'],
     ['Feedback And Congestion Control', 'guides/feedback-and-congestion-control'],
+    ['Send And Receive Video', 'guides/send-and-receive-video'],
     ['Video Codecs And Payload Formats', 'guides/video-codecs-and-payload-formats'],
     ['Resample Audio', 'guides/resample-audio'],
     ['Allocation-Free Audio', 'guides/allocation-free-audio']
@@ -129,6 +130,7 @@ const plan = [
     ['SDES', 'reference/sdes'],
     ['AudioBridge', 'reference/audio-bridge'],
     ['Audio Resampling', 'reference/audio-resampling'],
+    ['Video Pipeline', 'reference/video-pipeline'],
     ['Video Primitives', 'reference/video-primitives'],
     ['Video Codecs', 'reference/video-codecs'],
     ['VP8', 'reference/vp8'],
@@ -144,6 +146,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Video Pipeline', 'changelog/2026-12-24-video-pipeline'],
     ['Video Codecs And Payload Formats', 'changelog/2026-12-22-video-codecs-and-payload-formats'],
     ['TypeScript Client Hangs Up On Page Hide', 'changelog/2026-12-21-typescript-client-page-hide'],
     ['Feedback And Congestion Control', 'changelog/2026-12-20-feedback-and-congestion-control'],

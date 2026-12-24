@@ -92,7 +92,7 @@ The call-wide options of the audio are on `CallOptions.Audio` (`CallAudioOptions
 
 `call.Media` is a `CallMediaKinds` flags value with `None`, `Audio`, and `Video`. It says what the call **carries**. Every route in this release carries `Audio`, so `call.Media` is `Audio` and `call.Audio` is a working endpoint.
 
-Video is not yet supported. The value `Video` exists so that code written against `CallMediaKinds` does not change when video arrives, and a request for it is refused:
+Calls carry no video: not from a browser, a LiveKit room, or SIP. There is no `call.Video`. The value `Video` exists so that code written against `CallMediaKinds` does not change when calls carry it, and a request for it is refused:
 
 - `ICallFrontEnd` and `ICallDialer` each have a `Media` property that says what the route's calls carry.
 - A `CallDialRequest` has a `Media` property, `Audio` by default. When a request names a kind the route does not carry, `DialAsync` throws a `CallException` with `CallFailure.MediaNotSupported`, and nothing is sent. On the wire the reason is `media_not_supported` (see [Failure Reasons](/reference/failure-reasons)). A request that names no media throws `ArgumentException`.

@@ -13,6 +13,8 @@ What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipm
 | Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
 | Native AOT | `osx-arm64`; `linux-arm64` for earlier layers only | `osx-x64`, `linux-x64`, `win-x64` |
 | Bundled libopus | Loaded on `osx-arm64` | Loading on the other four runtime identifiers |
+| Video | VP8 between two `VideoPipeline`s over an `RtpTransport`, on loopback | Video with any browser, LiveKit, or other implementation |
+| Bundled libvpx | Loaded on `linux-x64` | Loading on the other four runtime identifiers |
 
 The browser runs were manual; there is no automated browser test.
 

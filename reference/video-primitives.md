@@ -1,6 +1,6 @@
 # Video Primitives
 
-The types of decoded video in `HPD-Video.Primitives` (namespace `HPD.Video.Primitives`), and the byte buffer leases of `HPD-Buffers` under them. The package is not published yet.
+The types of decoded video in `HPD-Video.Primitives` (namespace `HPD.Video.Primitives`), and the byte buffer leases of `HPD-Buffers` under them.
 
 | Type | Kind | What it is |
 | --- | --- | --- |
@@ -13,7 +13,10 @@ The types of decoded video in `HPD-Video.Primitives` (namespace `HPD.Video.Primi
 | `IVideoFramePool`, `RecyclingVideoFramePool` | interface, class | Rent frames. |
 | `IVideoFrameSink` | interface | Borrows a frame for the call. |
 | `IOwnedVideoFrameSink` | interface | Takes a frame and its lease. |
-| `VideoRotation` | enum | `None`, `Clockwise90`, `Clockwise180`, `Clockwise270`. Carried, never applied. |
+| `IVideoSource`, `IVideoSink` | interfaces | A stream of frames, and where frames are written. |
+| `BoundedVideoFramePipe` | class | A bounded queue that is both. |
+| `VideoFrameTransform` | static class | Scales, converts, and rotates frames. |
+| `VideoRotation` | enum | `None`, `Clockwise90`, `Clockwise180`, `Clockwise270`. Degrees to turn the picture for display, clockwise. A [video pipeline](/reference/video-pipeline#sending) sends it, or turns the pixels. |
 | `VideoFrameFlags` | flags enum | `None`, `Discontinuity`. |
 
 ## VideoFrameFormat
@@ -58,6 +61,16 @@ The types of decoded video in `HPD-Video.Primitives` (namespace `HPD.Video.Primi
 | --- | --- | --- |
 | `IVideoFrameSink` | `in VideoFrame` | The memory is valid only until the call returns. False means backpressure. |
 | `IOwnedVideoFrameSink` | `in OwnedVideoFrame` | True: the sink took the lease and disposes it. False: the caller keeps it. |
+
+## Sources, Sinks, And The Pipe
+
+`IVideoSource.ReadAsync` returns the next `OwnedVideoFrame`, which the caller disposes, or null at the end. `IVideoSink` is both an `IVideoFrameSink` and an `IOwnedVideoFrameSink`, and never makes a writer wait.
+
+`new BoundedVideoFramePipe(capacity, pool)` is both, for any number of writers and one reader. A full pipe drops its oldest frame and counts it in `DroppedFrameCount`. An owned frame passes through without a copy; a borrowed one is copied into a pooled frame. `Complete` ends the stream after the queued frames, and `DisposeAsync` returns the unread ones to their pools.
+
+## Transforms
+
+`VideoFrameTransform.Scale(source, destination)` takes I420 or NV12 and writes either, at any size; at the same size it only converts. `VideoFrameTransform.Rotate(source, rotation, destination)` turns a frame clockwise. Both take the source as a `VideoFrameView` and write into a frame you provide.
 
 ## Byte Buffer Leases
 

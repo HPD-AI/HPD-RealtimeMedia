@@ -106,7 +106,7 @@ public static class PeerConnections
 | `Srtp` | `IWebRtcPacketProtectorFactoryProvider` | required | Turns the exported keys into packet protectors. |
 | `Codecs` | `RtpCodecCapabilities` | required | The codecs every transceiver offers and accepts, in preference order (`Audio`, a list of `RtpCodecCapability`). Payload types are numbered by the connection (a `PayloadType` you set is kept when free) and stay stable. At least one audio codec that is not telephone-event, comfort noise, RED, FEC, or RTX. Video entries are refused (see [Audio Only](#audio-only)). `WebRtcTransceiver.SetCodecPreferences` orders or narrows them per transceiver. |
 | `HeaderExtensions` | `IReadOnlyList<RtpHeaderExtensionCapability>` | `RtpHeaderExtensionCapability.Standard` | The header extensions the connection registers, once for the whole connection: `Standard` offers `ssrc-audio-level`, `sdes:mid`, and the draft-01 transport sequence number, and answers (never offers) `transport-wide-cc-02` and `abs-send-time`. One identifier space, kept across renegotiations. See [Header Extensions](#header-extensions). |
-| `Transport` | `WebRtcTransportOptions` | `new()` | The options of the connection's [`RtpTransport`](/reference/rtp-transport): `MaxPacketSize`, `Pacer`, `Congestion`, `FeedbackMechanism`, `Rtcp`, `UnknownSsrc`, and `ReceiveCapacity`. It has no `Inactivity`: see [Liveness](#liveness). See [Transport Options](#transport-options). |
+| `Transport` | `WebRtcTransportOptions` | `new()` | The options of the connection's [`RtpTransport`](/reference/rtp-transport): `MaxPacketSize`, `Pacer`, `Congestion`, `FeedbackMechanism`, `Rtcp`, `UnknownSsrc`, `AudioReceiveCapacity`, and `VideoReceiveCapacity`. It has no `Inactivity`: see [Liveness](#liveness). See [Transport Options](#transport-options). |
 | `FormatRules` | `SdpFormatRules` | required | The per-format SDP rules the negotiation uses, keyed by encoding name. `AudioSdpFormatRules.Default` is the audio set, and `AudioSdpFormatRules.WithRtx` adds the RTX rules. |
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a self-signed ECDSA P-256 certificate the connection owns and disposes. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles the handshake offers, in preference order. At least one. |
@@ -139,7 +139,8 @@ public static class PeerConnections
 | `FeedbackMechanism` | `WebRtcFeedbackMechanism` | `TransportCc` | The congestion feedback the connection offers. `TransportCc` writes `a=rtcp-fb:<pt> transport-cc` on the codecs that list it and the draft-01 transport sequence number extension. `CongestionControlFeedback` offers RFC 8888 (`a=rtcp-fb:<pt> ack ccfb` on each codec) in its place, with no transport sequence number extension. |
 | `Rtcp` | `RtpRtcpOptions` | `new()` | The report interval and the session bandwidth. |
 | `UnknownSsrc` | `RtpUnknownSsrcOptions` | `new()` | How RTP of SSRCs nothing names yet is held and dropped. |
-| `ReceiveCapacity` | `int` | 256 | How many received packets each receiver buffers; 1 to 65,536. |
+| `AudioReceiveCapacity` | `int` | 256 | How many received packets each audio receiver buffers; 1 to 65,536. |
+| `VideoReceiveCapacity` | `int` | 2048 | The same for a video receiver. The connection refuses video transceivers. |
 
 `FeedbackMechanism` governs what an offer carries. An answer keeps the mechanism the peer offered, transport-wide feedback first when it offers both and the connection did not negotiate one before. The connection logs the choice for the bundle (event 5760).
 
@@ -382,7 +383,7 @@ An empty candidate, or `end-of-candidates`, ends the remote candidates, as `EndR
 
 ## Media Streams
 
-`transceiver.Sender` and `transceiver.Receiver` are the transceiver's `RtpSender` and `RtpReceiver`, on `connection.Transport`. The receiver delivers this transceiver's RTP in plaintext, already authenticated, as packet leases (`ReadAsync`); the sender takes encoded payloads (`SendAsync`) and writes the RTP header, the sequence number, and the negotiated header extensions around them. The transport reads the RTCP about each source, answers NACKs, and sends NACKs and congestion feedback. One reader and one writer at a time, as an `AudioPipeline` uses them. [RtpTransport](/reference/rtp-transport) lists their members.
+`transceiver.Sender` and `transceiver.Receiver` are the transceiver's `RtpSender` and `RtpReceiver`, on `connection.Transport`. The receiver delivers this transceiver's RTP in plaintext, already authenticated, as packet leases (`ReadAsync`); the sender takes encoded payloads (`Send`) and writes the RTP header, the sequence number, and the negotiated header extensions around them. The transport reads the RTCP about each source, answers NACKs, and sends NACKs and congestion feedback. One reader and one writer at a time, as an `AudioPipeline` uses them. [RtpTransport](/reference/rtp-transport) lists their members.
 
 Run an `AudioPipeline` on a transceiver with `Sender = transceiver.Sender` and `Receivers = [transceiver.Receiver]`; the transport owns the SSRC (`transceiver.Sender.Ssrc`, the one `a=ssrc` announces), the RTCP CNAME, and the keys; [Audio Pipeline](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) has the code. The transceiver survives ICE restarts: the connection moves the transport to the new pair.
 
@@ -485,7 +486,7 @@ The connection carries audio. Video is refused where it would start, with the sa
 | More than one entry in `SendEncodings` | `NotSupportedException("simulcast is not supported")`. |
 | `ScalabilityMode` on an encoding | `NotSupportedException("scalability modes are not supported")`. |
 
-Video is not yet supported.
+A peer connection carries no video. [Send And Receive Video](/guides/send-and-receive-video) runs it on a transport you create.
 
 ## CNAME
 

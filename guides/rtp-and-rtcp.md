@@ -41,6 +41,8 @@ Every packet goes through the transport's pacer, which has four priority queues:
 
 One RTCP compound covers every sender and receiver of the transport, with one CNAME. The interval is randomized between 0.5 and 1.5 times `Rtcp.Interval`, and the first report comes after half of it (RFC 3550 section 6.3). A sender that stops sending falls back to receiver reports after two report intervals (RFC 3550 section 6.3.8), and the closing BYE for every SSRC is skipped when more than 50 members are known or when nothing was ever sent (RFC 3550 section 6.3.7). Sender reports take their RTP timestamp from the audio pipeline's send schedule, so the NTP and RTP timestamps of a report name the same instant.
 
+RTCP takes 5% of the session bandwidth: the largest of `Rtcp.SessionBandwidth`, the target rate, and the rate of the media received. A packet that RTX recovers does not count as received in a receiver report, so the report states the loss that retransmission is answering.
+
 ### Retransmission
 
 A sender keeps the plaintext of the packets it sent, 10 seconds and up to 512 packets for audio. A generic NACK resends a packet through the pacer at retransmission priority, written and protected again: the same SSRC, sequence number, and payload, byte for byte as the original, with a newly computed SRTP tag from the same key and index. A packet is resent at most once per round trip. When the peer negotiated RTX (RFC 4588), the resend is an RTX packet on its own SSRC instead. A receiver whose codec negotiated `nack` asks for what it misses: as soon as a gap shows, and again every `max(round trip, 40 ms)` until its repair horizon.

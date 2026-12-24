@@ -62,6 +62,18 @@ The histograms advise these bucket boundaries:
 | `hpd.call.setup.duration` | 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120 |
 | `hpd.call.duration` | 1, 5, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200 |
 
+## The hpd.video Instruments
+
+A [video pipeline](/reference/video-pipeline) records these on the same meter, from `VideoPipelineOptions.MeterFactory`.
+
+| Instrument | Type | Unit | Tags | Recorded |
+| --- | --- | --- | --- | --- |
+| `hpd.video.frames` | Counter | `{frame}` | `hpd.video.direction`, `hpd.video.outcome` | Frames received, decoded, rendered, and dropped; captured, encoded, sent, and dropped. |
+| `hpd.video.keyframe.requests` | Counter | `{request}` | `hpd.video.direction`, `hpd.video.keyframe.reason` | Picture loss indications a receiving pipeline sends, and keyframe requests a sending one is told of. |
+| `hpd.video.freeze.duration` | Histogram | `ms` | none | The length of each freeze of the delivered video. |
+| `hpd.video.decode.duration` | Histogram | `ms` | none | The time of each decode call. |
+| `hpd.video.encode.duration` | Histogram | `ms` | none | The time of each encode, up to its frame. |
+
 ## Tag Values
 
 Tags hold bounded values only; call ids, numbers, and addresses never appear in them.
@@ -83,6 +95,9 @@ Tags hold bounded values only; call ids, numbers, and addresses never appear in 
 | `hpd.rtp.rtt.source` | `sr_rr` (sender and receiver reports), `ice` (the selected pair's connectivity checks), `xr` (RFC 3611 RRTR and DLRR), `default` (no sample: 100 ms). |
 | `hpd.rtp.feedback` | `transport_cc`, `transport_cc_v2`, `ccfb` (RFC 8888). |
 | `hpd.rtp.circuit_breaker.reason` | `rtcp_timeout`, `media_timeout`, `congestion`. |
+| `hpd.video.direction` | `receive`, `send`. |
+| `hpd.video.outcome` | `received`, `decoded`, `rendered`, `dropped` on the receive side; `captured`, `encoded`, `sent`, `dropped` on the send side. |
+| `hpd.video.keyframe.reason` | Receiving: `stream_start`, `missing_packets`, `missing_reference`, `unknown_parameter_set`, `broken_frame`, `buffer_cleared`, `repair_overflow`, `decode_failure`, `decoder_behind`, `application`, `stalled`. Sending: `picture_loss`, `full_intra_request`. |
 | `outcome` on `hpd.webrtc.ice_tcp.pairs` | `selected`, `connect_failed`, `check_failed`, `closed`, `unused`, `lost`. |
 | `state` on `hpd.livekit.rooms` | `connecting`, `connected`, `reconnecting`. |
 | `kind` on `hpd.livekit.reconnects` | `resume`, `rejoin`. |
@@ -152,6 +167,7 @@ Every span is on the activity source `HPD.RealtimeMedia`, kind `Client`.
 | 6000-6099 | `HPD-RealtimeMedia.Hosting` | `HPD.RealtimeMedia.Hosting.Calls` |
 | 6100-6199 | `HPD-RealtimeMedia.AspNetCore` | `HPD.RealtimeMedia.AspNetCore.CarrierRoutes` |
 | 7000-7049 | `HPD-Media.Congestion` | `HPD.Media.Congestion.CongestionController`, `HPD.Media.Congestion.BitrateAllocator`, `HPD.Media.Congestion.RtcpCircuitBreaker` |
+| 7200-7299 | `HPD-Video.Pipeline` | `HPD.Video.Pipeline.VideoPipeline` |
 | 7300-7349 | `HPD-Video.Codecs.Vpx` | `HPD.Video.Codecs.Vpx` |
 | 7350-7399 | `HPD-Video.Codecs.OpenH264` | the `ILogger` you pass |
 
@@ -750,6 +766,38 @@ Ids 7350 to 7359, 10 events. Each reports a lifecycle change or an error, never 
 | 7357 | `DecodeFailed` | Warning | H.264 decoding failed with state {State}; a keyframe is needed. |
 | 7358 | `CodecClosed` | Debug | H.264 {Codec} closed. |
 | 7359 | `StreamRefused` | Warning | H.264 stream refused before decoding: {Reason}. |
+
+### HPD-Video.Pipeline
+
+Ids 7200 to 7213 (receiving) and 7250 to 7260 (sending), 25 events. A packet or a frame is never logged.
+
+| Id | Name | Level | Message |
+| --- | --- | --- | --- |
+| 7200 | `ReceiveStarted` | Debug | Video pipeline: receiving started ({Playout} playout). |
+| 7201 | `ReceiveStopped` | Debug | Video pipeline: receiving stopped after {Received} frames received and {Delivered} delivered. |
+| 7202 | `StreamStarted` | Debug | Video pipeline: receiving {Encoding} from SSRC {Ssrc} on payload type {PayloadType}. |
+| 7203 | `SizeChanged` | Debug | Video pipeline: the received picture is {Width}x{Height}. |
+| 7204 | `WaitingForKeyFrame` | Debug | Video pipeline: waiting for a keyframe ({Reason}). |
+| 7205 | `Recovered` | Debug | Video pipeline: the picture no longer needs a keyframe. |
+| 7206 | `NoPictureLossIndication` | Warning | Video pipeline: the peer did not negotiate 'nack pli' for payload type {PayloadType}; a lost picture returns only by retransmission or the peer's next keyframe. |
+| 7207 | `SizeRefused` | Warning | Video pipeline: the decoder does not take the stream's size ({Width}x{Height}); nothing is asked until a keyframe that may fit begins. |
+| 7208 | `StaleParameterSets` | Warning | Video pipeline: a keyframe without parameter sets waits, because a lost packet may have carried newer ones. |
+| 7209 | `NoDecoder` | Error | Video pipeline: no decoder for {Encoding}: {Reason} |
+| 7210 | `DecoderThrew` | Error | Video pipeline: the decoder threw {ExceptionType}; it is logged once until a frame decodes. |
+| 7211 | `SinkThrew` | Error | Video pipeline: the sink threw {ExceptionType}; it is logged once until a frame is taken. |
+| 7212 | `ReceiveFailed` | Error | Video pipeline: receiving failed with {ExceptionType}. |
+| 7213 | `MediaMapUpdated` | Debug | Video pipeline: the media map was updated (receiving {CanReceive}). |
+| 7250 | `SendConfigured` | Information | Sending {Encoding} {Width}x{Height} at up to {FrameRate} frames per second. |
+| 7251 | `SendPaused` | Information | Video sending paused. |
+| 7252 | `SendResumed` | Information | Video sending resumed. |
+| 7253 | `EncoderRefused` | Error | No video encoder for {Width}x{Height}: {Reason} |
+| 7254 | `EncodeFailed` | Error | Video encoding started to fail: {Status}. |
+| 7255 | `SourceTooSmall` | Warning | A {Width}x{Height} video frame is too small to encode; such frames are dropped. |
+| 7256 | `FrameNotSent` | Debug | An encoded video frame was not sent whole; a keyframe follows. |
+| 7257 | `EncodeThrew` | Error | The video encoder threw. |
+| 7258 | `SendStarted` | Debug | Video sending started. |
+| 7259 | `SendStopped` | Debug | Video sending stopped: {FramesCaptured} frames written, {FramesSent} sent. |
+| 7260 | `SendFailed` | Error | Video pipeline: sending failed with {ExceptionType}. |
 
 ## Health Checks
 

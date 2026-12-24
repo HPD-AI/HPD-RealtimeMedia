@@ -1,6 +1,6 @@
 # Video SDP Rules
 
-The types of `HPD-Media.Rtp.Video.Sdp` (namespace `HPD.Media.Rtp.Video.Sdp`): the SDP formats and fmtp rules of VP8 and H.264, and the pieces of `HPD-Media.Sdp` they use. The package is not published yet.
+The types of `HPD-Media.Rtp.Video.Sdp` (namespace `HPD.Media.Rtp.Video.Sdp`): the SDP formats and fmtp rules of VP8 and H.264, and the pieces of `HPD-Media.Sdp` they use.
 
 | Type | What it is |
 | --- | --- |
@@ -48,6 +48,7 @@ A `profile-level-id` that is not six hexadecimal digits or names no known class 
 | `ReadVp8EncoderLimits(peerFmtp)` | `VideoEncoderLimits` from `max-fs` and `max-fr`. |
 | `TryReadH264EncoderLimits(peerFmtp, localFmtp, out limits)` | Limits of the negotiated level, with the peer's `max-fs`, `max-mbps`, `max-br`. |
 | `RequiresSpsPpsIdrInKeyFrame(fmtp)` | Whether `sps-pps-idr-in-keyframe` is present. |
+| `TryReadParameterSets(peerFmtp, localFmtp, out sets)` | The peer's `sprop-parameter-sets` of the negotiated profile and level (RFC 6184 section 8.2.2). False for a broken list. |
 
 ## Composing With Audio
 

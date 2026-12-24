@@ -10,9 +10,9 @@ You can use these packages to:
 - packetize and depacketize both, as RFC 7741 and RFC 6184 describe;
 - write and answer the SDP of both.
 
-Calls do not carry video. A WebRTC, SIP, carrier, or LiveKit call refuses or rejects video, as [Call](/reference/call#callmediakinds) and [Peer Connection](/reference/peer-connection#audio-only) describe. Frame assembly, a video jitter buffer, loss recovery, capture, rendering, simulcast, VP9, and AV1 are not supported.
+Calls do not carry video. A WebRTC, SIP, carrier, or LiveKit call refuses or rejects video, as [Call](/reference/call#callmediakinds) and [Peer Connection](/reference/peer-connection#audio-only) describe. Capture, rendering, simulcast, VP9, and AV1 are not supported. To send and receive video over an `RtpTransport`, with frame assembly, a jitter buffer, and loss recovery, use [`VideoPipeline`](/guides/send-and-receive-video). Use the pieces below when you work with frames and RTP yourself.
 
-The video packages are not published yet. Reference their projects from the framework repository:
+The packages are:
 
 | Package | What it has |
 | --- | --- |
@@ -75,7 +75,7 @@ Dispose every encoder and decoder before the factory that made it: disposing the
 
 ## Encode, Packetize, And Decode
 
-This loop encodes frames, splits each into payloads, parses the payloads back, and decodes. It works only because the packets arrive in order with none lost: ordering packets and finding frame boundaries is yours to do.
+This loop encodes frames, splits each into payloads, parses the payloads back, and decodes. It works only because the packets arrive in order with none lost: ordering packets and finding frame boundaries is yours to do, or the [video pipeline's](/guides/send-and-receive-video).
 
 ```csharp
 using HPD.Media.Rtp.Video;
@@ -388,6 +388,7 @@ This is not legal advice; get legal review before a release. VP8 avoids the ques
 
 ## Next
 
+- [Send And Receive Video](/guides/send-and-receive-video): the pipeline that does all of this over a transport.
 - [Video Codecs](/reference/video-codecs): every contract, status, and limit.
 - [RTP Video Payload Formats](/reference/rtp-video): what each packet says.
 - [Video SDP Rules](/reference/video-sdp): the fmtp rules.

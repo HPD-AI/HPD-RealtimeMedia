@@ -1,6 +1,6 @@
 # OpenH264
 
-The types of `HPD-Video.Codecs.OpenH264` (namespace `HPD.Video.Codecs.OpenH264`), which encodes and decodes H.264 over an OpenH264 library you supply. The package is not published yet, and contains no H.264 binary; read [H.264 Licence And Patents](/guides/video-codecs-and-payload-formats#h-264-licence-and-patents).
+The types of `HPD-Video.Codecs.OpenH264` (namespace `HPD.Video.Codecs.OpenH264`), which encodes and decodes H.264 over an OpenH264 library you supply. The package contains no H.264 binary, and HPD ships none: the application supplies the library, because the patent license decision is the application's; read [H.264 Licence And Patents](/guides/video-codecs-and-payload-formats#h-264-licence-and-patents).
 
 | Type | What it is |
 | --- | --- |

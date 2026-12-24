@@ -1,6 +1,6 @@
 # RTP Video Payload Formats
 
-The types of `HPD-Media.Rtp.Video` (namespace `HPD.Media.Rtp.Video`): VP8 (RFC 7741) and H.264 (RFC 6184, packetization modes 0 and 1). The package is not published yet.
+The types of `HPD-Media.Rtp.Video` (namespace `HPD.Media.Rtp.Video`): VP8 (RFC 7741) and H.264 (RFC 6184, packetization modes 0 and 1).
 
 | Type | What it is |
 | --- | --- |
@@ -78,6 +78,8 @@ An H.264 keyframe is one that holds an IDR, and it decodes only if an SPS and PP
 | Depacketizer rejects | STAP-A and FU-A, and the rejections below. | The rejections below. |
 
 Rejected: types 0, 25 to 27, and 29 to 31; a STAP-A whose lengths do not fill it exactly, with a zero length, or holding anything but types 1 to 23; an FU-A shorter than two bytes, with S and E both set, or of another type than 1 to 23. Types 1 to 23 pass, unknown ones included. A STAP-A's NRI is the highest of its units, and its F bit their OR. The interleaved mode is not supported.
+
+Ordering packets, finding frame boundaries, and loss handling are not in this package; [`VideoPipeline`](/reference/video-pipeline#receiving) does them.
 
 ## Related
 

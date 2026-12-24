@@ -155,17 +155,18 @@ Short names drop the `HPD-Media.`, `HPD-Audio.`, or `HPD-` prefix. `HPD-Calls` r
 
 ## Video
 
-These packages are not published yet, and no call package references them. See [Video Codecs And Payload Formats](/guides/video-codecs-and-payload-formats).
+No call package references these packages. See [Send And Receive Video](/guides/send-and-receive-video).
 
 | Package | Namespace | What it is for | Direct dependencies |
 | --- | --- | --- | --- |
-| `HPD-Video.Primitives` | `HPD.Video.Primitives` | Decoded video frames, a recycling frame pool, and frame sinks. See [Video Primitives](/reference/video-primitives). | `HPD-Buffers` |
+| `HPD-Video.Primitives` | `HPD.Video.Primitives` | Decoded video frames, a recycling frame pool, sources and sinks, a bounded frame pipe, and scaling and rotation. See [Video Primitives](/reference/video-primitives). | `HPD-Buffers` |
 | `HPD-Video.Codecs` | `HPD.Video.Codecs` | Codec contracts, encoded frames, encoder limits, and H.264 bitstream helpers. See [Video Codecs](/reference/video-codecs). | `HPD-Video.Primitives`, `HPD-Buffers` |
 | `HPD-Video.Codecs.Vpx` | `HPD.Video.Codecs.Vpx` | VP8 through a libvpx loaded at run time. See [VP8](/reference/vp8). | `HPD-Video.Codecs`, `HPD-Video.Primitives`; `Microsoft.Extensions.Logging.Abstractions` |
 | `HPD-Video.Codecs.Vpx.Native` | none | libvpx 1.17.0 built from the pinned source. Native files only. | None |
 | `HPD-Video.Codecs.OpenH264` | `HPD.Video.Codecs.OpenH264` | H.264 through an OpenH264 library you supply. See [OpenH264](/reference/openh264). | `HPD-Video.Codecs`, `HPD-Video.Primitives`; `Microsoft.Extensions.Logging.Abstractions` |
 | `HPD-Media.Rtp.Video` | `HPD.Media.Rtp.Video` | VP8 and H.264 RTP payload formats. See [RTP Video Payload Formats](/reference/rtp-video). | `HPD-Video.Codecs`, `HPD-Media.Rtp` |
 | `HPD-Media.Rtp.Video.Sdp` | `HPD.Media.Rtp.Video.Sdp` | VP8 and H.264 SDP rules. See [Video SDP Rules](/reference/video-sdp). | `HPD-Video.Codecs`, `HPD-Media.Sdp` |
+| `HPD-Video.Pipeline` | `HPD.Video.Pipeline` | `VideoPipeline` sends and receives video on an `RtpSender` and `RtpReceiver`, and `RtpVideoMediaMap`. See [Video Pipeline](/reference/video-pipeline). | `HPD-Buffers`, `HPD-Media.Rtp`, `HPD-Media.Rtp.Video`, `HPD-Media.Rtp.Video.Sdp`, `HPD-Media.RtpTransport`, `HPD-Video.Codecs`, `HPD-Video.Primitives` |
 
 ## Infrastructure
 

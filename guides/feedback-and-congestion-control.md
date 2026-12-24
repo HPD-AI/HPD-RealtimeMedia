@@ -102,7 +102,7 @@ The breaker is RFC 8083 (`RtpCircuitBreakerOptions`, set on `RtpCongestionOption
 
 - the peer's RTCP stops for three report intervals (`rtcp_timeout`);
 - the peer's reports show nothing arriving, for five reports' worth (`media_timeout`);
-- the send rate is more than ten times what the loss and round trip time allow a TCP flow (`congestion`).
+- the current send rate, that of the last whole second, is more than ten times what the loss and round trip time allow a TCP flow (`congestion`).
 
 Audio at its minimum cannot be cut tenfold, so the congestion breaker stops it at once. A transport that carries non-audio senders cuts to a tenth first, pauses them, and stops at a second trip.
 

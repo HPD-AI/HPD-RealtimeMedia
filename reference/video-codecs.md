@@ -1,6 +1,6 @@
 # Video Codecs
 
-The codec contracts, encoded frames, encoder limits, and H.264 bitstream helpers of `HPD-Video.Codecs` (namespace `HPD.Video.Codecs`). The package is not published yet; the codecs are in [VP8](/reference/vp8) and [OpenH264](/reference/openh264).
+The codec contracts, encoded frames, encoder limits, and H.264 bitstream helpers of `HPD-Video.Codecs` (namespace `HPD.Video.Codecs`). The codecs are in [VP8](/reference/vp8) and [OpenH264](/reference/openh264).
 
 | Type | What it is |
 | --- | --- |
@@ -126,6 +126,7 @@ They read without allocating and follow ITU-T H.264 section 7.
 | `H264NalHeader.Parse(byte)`, `ToByte()` | `ForbiddenZeroBit`, `ReferenceIdc`, `Type` (`H264NalUnitType`). |
 | `H264Sps.TryParse(nal, out sps)` | `ProfileIdc`, `ProfileIop`, `LevelIdc`, `Id`, `Profile`, `Level`, `ChromaFormatIdc`, `SeparateColourPlane`, `BitDepthLuma`, `BitDepthChroma`, `PictureOrderCountType`, `MaxReferenceFrames`, `FrameMacroblocksOnly`, `CodedWidth`, `CodedHeight`, `Width`, `Height`, `IsSupportedFormat` (8-bit 4:2:0). False for malformed input or a picture beyond level 5.2. |
 | `H264Pps.TryParse(nal, out pps)` | `Id` and `SpsId`. |
+| `H264SliceHeader.TryParse(nal, out header)` | `first_mb_in_slice`, the slice type, and the PPS id of a slice. A leading part of the unit is enough. |
 | `H264Profiles.TryClassify(profileIdc, profileIop, out profile)` | The class of RFC 6184 Table 5, with Constrained High. |
 | `H264Levels.TryRead(profileIdc, profileIop, levelIdc, out level)` | The level, including 1b. |
 

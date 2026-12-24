@@ -92,7 +92,7 @@ The `@hpd/realtime-media-client` package is version 0.2.0. The contract adds the
 | `WebRtcHeaderExtensions` | `RtpHeaderExtension` (`AudioLevelUri`, `MidUri`) and `RtpHeaderExtensionCapability` |
 | `WebRtcPeerConnectionOptions.Audio` | `Codecs` (`RtpCodecCapabilities`), with `FormatRules` |
 | `WebRtcPeerConnectionOptions.EnableNack` | A codec capability lists `RtpRtcpFeedback.Nack`. |
-| `WebRtcPeerConnectionOptions.UnknownSsrc`, `StreamReceiveCapacity` | `Transport.UnknownSsrc`, `Transport.ReceiveCapacity` (`WebRtcTransportOptions`) |
+| `WebRtcPeerConnectionOptions.UnknownSsrc`, `StreamReceiveCapacity` | `Transport.UnknownSsrc`, `Transport.AudioReceiveCapacity` (`WebRtcTransportOptions`) |
 | `WebRtcUnknownSsrcOptions` | `RtpUnknownSsrcOptions` |
 | `WebRtcTransceiverInit` `StreamId`, `Audio` | `StreamIds`; `Kind` is required and `SendEncodings` is new. A transceiver's codecs come from the connection's `Codecs`, narrowed with `SetCodecPreferences`. |
 | `IWebRtcPacketProtectorFactoryProvider.Create(material)` | `Create(material, replayWindowSize)` |
@@ -193,7 +193,7 @@ A peer that closes its DTLS association with `close_notify` and has no data chan
 
 ## Video
 
-Video is not yet supported, and every API that could start it refuses with a reason. A video sender or receiver, a video transceiver, or a video codec throws `NotSupportedException("video media is not supported")` (an `ArgumentException` with the same reason from option validation). A remote offer's video section is answered with port 0. More than one encoding throws `NotSupportedException("simulcast is not supported")`, and a scalability mode throws `NotSupportedException("scalability modes are not supported")`. A dial request for video fails with `CallFailure.MediaNotSupported`. See [Call Model](/concepts/call-model#media-kinds).
+Calls and `WebRtcPeerConnection` carry no video. A video transceiver throws `NotSupportedException("video media is not supported")` (an `ArgumentException` with the same reason from option validation), a remote offer's video section is answered with port 0, and a dial request for video fails with `CallFailure.MediaNotSupported`. More than one encoding throws `NotSupportedException("simulcast is not supported")`, and a scalability mode throws `NotSupportedException("scalability modes are not supported")`. See [Call Model](/concepts/call-model#media-kinds). Video over an `RtpTransport` your application creates is in [Send And Receive Video](/guides/send-and-receive-video).
 
 ## LiveKit Pins
 

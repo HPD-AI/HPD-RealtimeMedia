@@ -1,6 +1,6 @@
 # VP8
 
-The types of `HPD-Video.Codecs.Vpx` (namespace `HPD.Video.Codecs.Vpx`), which encodes and decodes VP8 over libvpx 1.17, and of `HPD-Video.Codecs.Vpx.Native`, which carries the library. Neither package is published yet.
+The types of `HPD-Video.Codecs.Vpx` (namespace `HPD.Video.Codecs.Vpx`), which encodes and decodes VP8 over libvpx 1.17, and of `HPD-Video.Codecs.Vpx.Native`, which carries the library.
 
 | Type | What it is |
 | --- | --- |

@@ -4,6 +4,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 | Date | Change | Breaks |
 | --- | --- | --- |
+| 2026-12-24 | [Video Pipeline](/changelog/2026-12-24-video-pipeline): `VideoPipeline` sends and receives video over an `RtpTransport`, and the eight video packages can be packed. Calls do not carry video. | `RtpSender.SendAsync` replaced by `Send`, `ReceiveCapacity` split by media kind, packets numbered when they leave the pacer, `RequestKeyFrame` sends one PLI, and receiver reports, RTCP bandwidth, and the circuit breaker measure differently |
 | 2026-12-22 | [Video Codecs And Payload Formats](/changelog/2026-12-22-video-codecs-and-payload-formats): video frames, VP8 and H.264 codecs, RTP payload formats and SDP rules, in packages that are not published yet. Calls do not carry video. | Disposed `HPD-Buffers` leases throw and lease objects are recycled; `SdpFormatText` is public and `SdpFormatRules.With(SdpFormatRules)` is added |
 | 2026-12-21 | [TypeScript Client Hangs Up On Page Hide](/changelog/2026-12-21-typescript-client-page-hide): `@hpd/realtime-media-client` 0.2.2 hangs up when its page goes away (`pagehide`), so a closed tab ends the call at once as `RemoteHungUp`; `closeOnPageHide` turns it off. | A call no longer outlives its page by default; TypeScript client 0.2.2 |
 | 2026-12-20 | [Feedback And Congestion Control](/changelog/2026-12-20-feedback-and-congestion-control): transport-wide congestion control feedback, a bandwidth estimate with an allocator and pacer that follow it, NACK and RTX repair, RFC 8083's circuit breaker, key frame requests, `HPD-Media.Congestion`, `hpd.rtp.*` metrics, DTLS close as a remote hang-up, and the two bitrates on `AudioStatistics`. | WebRTC offers and RTP packets carry new lines and extensions, `RemoteSsrcs` became `RemoteSources`, `RtpPacerOptions.InitialRate` removed, `AudioStatistics` gained parameters, the metric `hpd.webrtc.unknown_ssrc.dropped` renamed, `CallFailure.MediaCongested`, signaling contract 3.1.0, TypeScript client 0.2.1 |
@@ -24,6 +25,7 @@ Breaking changes to HPD-RealtimeMedia, newest first. Every other page on this si
 
 ## Next
 
+- [Video Pipeline](/changelog/2026-12-24-video-pipeline): video over a transport, and the transport changes.
 - [Video Codecs And Payload Formats](/changelog/2026-12-22-video-codecs-and-payload-formats): the video packages and the buffer lease change.
 - [Feedback And Congestion Control](/changelog/2026-12-20-feedback-and-congestion-control): transport-wide feedback, the bandwidth estimate, repair, and the circuit breaker, and how to move code across.
 - [Realtime Media 3.0](/changelog/2026-12-20-realtime-media-3): the call model, the RTP transport, and how to move code across.

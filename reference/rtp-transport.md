@@ -1,6 +1,6 @@
 # RtpTransport
 
-Every public member of `RtpTransport`, the media-neutral RTP transport that WebRTC, SIP, and LiveKit audio run on, and of its senders, receivers, and options, including its feedback, congestion control, and repair. This page is for developers who send and receive RTP over a path of their own, or who read the figures a call's transport reports.
+Every public member of `RtpTransport`, the media-neutral RTP transport that WebRTC, SIP, and LiveKit calls run on and that [`VideoPipeline`](/reference/video-pipeline) sends video over, and of its senders, receivers, and options, including its feedback, congestion control, and repair. This page is for developers who send and receive RTP over a path of their own, or who read the figures a call's transport reports.
 
 | Type | Kind | Summary |
 | --- | --- | --- |
@@ -21,7 +21,8 @@ Every public member of `RtpTransport`, the media-neutral RTP transport that WebR
 | `RtpKeying` | class | How packets are protected: `None`, `Sdes(material)`, or `Srtp(factory)`. |
 | `RtpLatchingOptions`, `RtpInactivityOptions`, `RtpRemoteChange` | records | Symmetric-RTP latching, the media timeout, and a change of the remote address. |
 | `RtpTransportAlert` | enum | `MediaTimeout`, `KeyExpired`, and `CircuitBreaker`. |
-| `RtpOutgoingPayload`, `RtpIncomingPacket`, `RtpExtensionValues`, `RtpAudioLevel` | structs | One payload to send, one received packet, and the per-packet extension values. |
+| `RtpOutgoingPayload`, `RtpSendResult`, `RtpIncomingPacket` | struct, enum, struct | One payload to send, what `Send` did with it, and one received packet. |
+| `RtpExtensionValues`, `RtpAudioLevel`, `RtpVideoOrientation`, `RtpPlayoutDelay` | structs | The per-packet extension values. |
 | `RtpTransportStatistics`, `RtpSenderStatistics`, `RtpReceiverStatistics` | record structs | The counters of the transport, a sender, and a receiver. |
 | `RtpPacerOptions`, `RtpRtcpOptions`, `RtpRetransmissionOptions`, `RtpUnknownSsrcOptions` | records | The options of the pacer, RTCP, the retransmission store, and unknown-SSRC holding. |
 | `RtpMediaKind`, `RtpPacketPriority` | enums | `Audio` and `Video`; and `Audio`, `Retransmission`, `Video`, and `Padding`. |
@@ -44,7 +45,7 @@ RtpTransport                      one per media path
  +-- Keying and latching          None, SDES, SRTP; SIP latching
 ```
 
-A sender writes the RTP header around each payload you give it, so the sender owns the SSRC and the per-SSRC sequence number. The packet goes through the pacer, then the egress writer adds the negotiated header extensions (the transport-wide sequence number among them) and protects it, then the path sends it. A packet that arrives is unprotected once per remote SSRC, routed to a receiver by the demultiplexer, and queued there for `ReadAsync`. One egress loop runs per transport, no code of yours runs on it, and nothing is allocated per packet on the send or receive path.
+A sender writes the RTP header around each payload you give it, so the sender owns the SSRC and the per-SSRC sequence number. The packet goes through the pacer, is numbered when it leaves it, then the egress writer adds the negotiated header extensions (the transport-wide sequence number among them) and protects it, then the path sends it. A packet that arrives is unprotected once per remote SSRC, routed to a receiver by the demultiplexer, and queued there for `ReadAsync`. One egress loop runs per transport, no code of yours runs on it, and nothing is allocated per packet on the send or receive path.
 
 ## Create A Transport
 
@@ -82,11 +83,11 @@ var payload = new RtpOutgoingPayload
     Timestamp = 0,
     Marker = true
 };
-await sender.SendAsync(payload);
-Console.WriteLine($"sent {sender.Statistics.PacketCount} packet on SSRC {sender.Ssrc}");
+RtpSendResult result = sender.Send(payload);
+Console.WriteLine($"{result} on SSRC {sender.Ssrc}");
 ```
 
-`Create` throws `ArgumentException` (or `ArgumentNullException`, `ArgumentOutOfRangeException`) naming the option for a value it cannot use. Dispose the transport with `DisposeAsync` after the pipelines and senders that use it: it sends the closing RTCP BYE for every SSRC, within 250 ms and only when something was sent (RFC 3550 section 6.3.7), stops its loops, and completes every receiver. It does not dispose the paths. For audio on top of a transport, see [Audio Pipeline](/guides/audio-pipeline).
+`Create` throws `ArgumentException` (or `ArgumentNullException`, `ArgumentOutOfRangeException`) naming the option for a value it cannot use. Dispose the transport with `DisposeAsync` after the pipelines and senders that use it: it sends the closing RTCP BYE for every SSRC, within 250 ms and only when something was sent (RFC 3550 section 6.3.7), stops its loops, and completes every receiver. It does not dispose the paths. For audio on top of a transport, see [Audio Pipeline](/guides/audio-pipeline); for video, [Send And Receive Video](/guides/send-and-receive-video).
 
 ## Options
 
@@ -98,15 +99,16 @@ Console.WriteLine($"sent {sender.Statistics.PacketCount} packet on SSRC {sender.
 | `Keying` | `RtpKeying?` | null | The packet protection, or null while keys are pending: packets that arrive meanwhile are held up to `EarlyMediaCapacity` and replayed when the first keying arrives. `RtpKeying.None` sends in the clear. |
 | `CanonicalName` | `string?` | null | The RTCP CNAME of every sender, one per transport (RFC 8834 section 4.9): 1 to 255 bytes of UTF-8 with no whitespace or control characters. Null picks a random one (RFC 7022). |
 | `MaxPacketSize` | `int` | 1200 | The largest RTP packet the transport sends, protection included, 256 to 9000. The default leaves room for the IPv6, UDP, and TURN headers under a 1280-byte path. |
-| `Rtcp` | `RtpRtcpOptions` | `new()` | `Interval` (the mean report interval, 5 s), `SessionBandwidth` (1,000,000 bits per second, of which RTCP uses 5%, and the larger of it and the target rate when the target is higher), and `ReducedMinimum` (false). |
+| `Rtcp` | `RtpRtcpOptions` | `new()` | `Interval` (the mean report interval, 5 s), `SessionBandwidth` (1,000,000 bits per second, of which RTCP uses 5%; a higher target rate or received media rate replaces it), and `ReducedMinimum` (false). |
 | `Pacer` | `RtpPacerOptions` | `new()` | The queues, the burst, and the queue-time limit of the pacer. The rate is the congestion controller's. See [The Pacer](#the-pacer). |
 | `Congestion` | `RtpCongestionOptions` | `new()` | The start, minimum, and maximum bitrate and the circuit breaker. See [Congestion Control](#congestion-control). |
 | `AudioRetransmission` | `RtpRetransmissionOptions` | 10 s, 512 packets | How long and how many sent audio packets the store keeps for NACKs. |
-| `VideoRetransmission` | `RtpRetransmissionOptions` | 1 s, 2048 packets | The same for video; no video sender exists in this release. |
+| `VideoRetransmission` | `RtpRetransmissionOptions` | 3 s, 2048 packets | The same for video. |
 | `Latching` | `RtpLatchingOptions?` | null | Symmetric-RTP latching; needs `ILatchingDatagramPath` paths that report every source. Only SIP sets it. |
 | `Inactivity` | `RtpInactivityOptions?` | null | The media timeout: `Initial` 30 s, `Ongoing` 15 s when set. Only SIP sets it. |
 | `UnknownSsrc` | `RtpUnknownSsrcOptions` | `new()` | How RTP of SSRCs nothing names yet is held: `HoldTime` 1 s, `MaxHeldPackets` 64. |
-| `ReceiveCapacity` | `int` | 256 | Packets each receiver buffers for its reader before it drops the oldest. |
+| `AudioReceiveCapacity` | `int` | 256 | Packets each audio receiver buffers for its reader before it drops the oldest. |
+| `VideoReceiveCapacity` | `int` | 2048 | The same for each video receiver: one large keyframe is hundreds of packets. |
 | `EarlyMediaCapacity` | `int` | 64 | Datagrams that arrive before keying and are replayed after it. |
 | `RemoteChanged` | `Action<RtpRemoteChange>?` | null | Each change of the address the transport sends to, with `InitialLatch`, `Switch`, `RtcpFollowsRtp`, or `Signaled`. Must not block. |
 | `Alert` | `Action<RtpTransportAlert>?` | null | `MediaTimeout`, `KeyExpired`, and `CircuitBreaker`, each once until it clears; a circuit breaker stop never clears. It runs outside every lock of the transport and must not block. |
@@ -151,7 +153,7 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 
 | `RtpSenderInit` member | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `Kind` | `RtpMediaKind` | required | `Audio`. `Video` throws `NotSupportedException("video media is not supported")`. |
+| `Kind` | `RtpMediaKind` | required | `Audio` or `Video`. |
 | `Ssrc` | `uint?` | null | The SSRC to send with; null picks a random one that differs from the transport's others. |
 | `Encodings` | `IReadOnlyList<RtpEncodingParameters>?` | null | The encodings, validated as W3C `addTransceiver` does. More than one throws `NotSupportedException("simulcast is not supported")`; a `ScalabilityMode` throws `NotSupportedException("scalability modes are not supported")`. |
 | `Clock` | `IRtpSenderClock?` | null | Where sender reports take their RTP timestamp from, so the NTP and RTP timestamps of a report name the same instant. `SetClock` changes it later. |
@@ -160,9 +162,10 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 | `RtpSender` member | Meaning |
 | --- | --- |
 | `Kind`, `Ssrc` | The media kind, and the SSRC the sender sends and reports with. |
-| `SendAsync(payload, ct)` | Writes the RTP header around one payload, queues the packet by its priority, and returns once it is queued. The payload is copied before the call returns. |
-| `MaxPayloadSize` | The largest payload `SendAsync` takes: `MaxPacketSize` minus the 12-byte RTP header, minus the extension block the negotiated extensions can need, minus the SRTP expansion of the current keying. |
-| `SendsAudioLevel` | Whether the negotiated extensions include `ssrc-audio-level` for sending. |
+| `Send(payload)` | Writes the RTP header around one payload and queues the packet by its priority. It never waits, copies the payload before it returns, and returns `RtpSendResult.Queued` (which does not promise delivery) or `Suppressed`. |
+| `CanSend` | Whether `Send` would queue a payload now: something is negotiated for sending, the encoding is active, the circuit breaker does not hold the sender, and the transport has keys. |
+| `MaxPayloadSize` | The largest payload `Send` takes: `MaxPacketSize` minus the 12-byte RTP header, the extension block that a sender of this kind can need, the SRTP expansion of the current keying, and, with RTX negotiated, the 2 bytes of the original sequence number. |
+| `SendsAudioLevel`, `SendsVideoOrientation` | Whether the negotiated extensions include `ssrc-audio-level`, or `urn:3gpp:video-orientation`, for sending. |
 | `NegotiatedCodec` | The codec `Apply` gave the sender, or null before one. |
 | `GetParameters()`, `SetParameters(parameters)` | W3C `getParameters` and `setParameters`: `Active` and `MaxBitrate` change within what was negotiated, and never trigger renegotiation. |
 | `ReplaceSsrc(newSsrc)` | Moves the sender to a new SSRC and a new sequence number, as RFC 9429 section 5.11 requires when the codec's clock rate changes. The old SSRC ends with an RTCP BYE and the retransmission store starts over. The signaling that names the SSRC is yours to update. |
@@ -171,8 +174,11 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 | `Allocation` | The `RtpSenderAllocation` the allocator gave the sender last, or null before the first allocation. |
 | `SetAllocationParameters(allocation)` | Changes what the sender asks of the allocator after the sender was made, for an owner that learns its encoder's range later. |
 | `QueuedDuration` | The time the sender's queued packets, RTX included, need at the pacer's current rate. Audio is never queued, so it is zero for an audio sender. |
-| `PacketOverheadBytes` | The bytes every packet carries besides its payload: the 12-byte RTP header, the header-extension block the negotiated extensions can need, and the SRTP expansion of the current keying. The allocator counts them in its rates. |
-| `KeyFrameCoalesceInterval` | A static `TimeSpan`, 300 ms: the shortest time between two key frame requests the sender serves. |
+| `PacketOverheadBytes` | The bytes every packet carries besides its payload: the 12-byte RTP header, the header-extension block that a sender of this kind can need, and the SRTP expansion of the current keying. The allocator counts them in its rates. |
+| `RetransmittedBitrate` | The bits per second resent over the last 5 seconds: what a video encoder takes from its allocation before it encodes. |
+| `DiscardQueued()` | Removes what the sender has waiting in the pacer, resends included, without skipping sequence numbers. It returns false and removes nothing while a keyframe is queued. Send a keyframe next. |
+| `CurrentEncoding` | The sender's encoding as it is now, without starting a `GetParameters` transaction. |
+| `KeyFrameCoalesceInterval` | A static `TimeSpan`, 300 ms: the least time after a keyframe has left during which a picture loss indication is dropped. A longer round trip lengthens it. |
 | `Statistics` | `PacketCount`, `OctetCount`, `PacketsSuppressed`, `RetransmittedPackets`, `RetransmissionsSkipped`, `RtxPacketsSent`, `NacksReceived`, `PictureLossIndicationsReceived`, `FullIntraRequestsReceived`, `KeyFrameRequestsServed`, `KeyFrameRequestsCoalesced`, `RembReceived`, `RoundTripTime`, and `RemoteReport`. |
 
 `IRtpSenderObserver` has three members, and the last two have default bodies that do nothing:
@@ -180,12 +186,12 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 | Member | Called when |
 | --- | --- |
 | `SendingStopping()` | The sender is sending and the next `Apply` stops it (no send direction, or no codec). |
-| `KeyFrameRequested(RtpKeyFrameRequest)` | The peer asked for a key frame (PLI or FIR) and the request is to be served. Requests within 300 ms of the last one served are coalesced, except a FIR with a new sequence number. Audio senders never raise it. |
+| `KeyFrameRequested(RtpKeyFrameRequest)` | The peer asked a video sender for a key frame and the request is to be served. A PLI is dropped while a keyframe is queued, and for `KeyFrameCoalesceInterval` or a round trip, whichever is longer, after one left. A FIR with a new sequence number is always served. Audio senders never raise it. |
 | `BitrateAllocated(in RtpSenderAllocation)` | The allocator gave the sender another share: a pause changed, or a rate moved by 5% (at least 1 kbit/s). The current allocation is delivered when the observer is set. |
 
 `KeyFrameRequested` and `BitrateAllocated` run on a pool thread, outside every lock of the transport, never after the sender was removed or the transport disposed. Several allocations made before the call runs are delivered as the latest.
 
-`RtpOutgoingPayload` holds the `Payload`, the RTP `Timestamp`, the `Marker`, the `Extensions` (`RtpExtensionValues`, with `AudioLevel`), the `Priority`, and an optional `PayloadType`. A payload is dropped and counted in `PacketsSuppressed` while the encoding is inactive or the negotiated direction does not send, without taking a sequence number. `SendAsync` throws `ArgumentException` for a payload larger than `MaxPayloadSize`, a payload type that is not negotiated, or a priority the sender may not queue, and `InvalidOperationException` before `Apply` negotiated something for the sender. A packet that carries a header extension of its own is not accepted: you give extension values, never extension bytes.
+`RtpOutgoingPayload` holds the `Payload`, the RTP `Timestamp`, the `Marker`, the `Extensions` (`RtpExtensionValues`), `IsKeyFrame`, the `Priority`, and an optional `PayloadType`. Set `IsKeyFrame` on every packet of a video keyframe: while one waits in the pacer, a picture loss indication is dropped and `DiscardQueued` does nothing. While `CanSend` is false, `Send` returns `Suppressed`, counts the payload in `PacketsSuppressed`, and takes no sequence number. `Send` throws `ArgumentException` for a payload larger than `MaxPayloadSize`, a payload type that is not negotiated, or a priority the sender may not queue, `InvalidOperationException` before `Apply` negotiated something for the sender, and `ObjectDisposedException` once the sender is gone. A packet that carries a header extension of its own is not accepted: you give extension values, never extension bytes.
 
 `RtpEncodingParameters` also has `Priority` (`RtpPriority`, `Low` by default) and the read-only `RtxSsrc`. `SetParameters` throws `InvalidOperationException` for a stale transaction identifier, a changed number of encodings, re-ordered encodings, a changed rid, or a codec that is not negotiated.
 
@@ -198,16 +204,18 @@ A receiver is the W3C `RTCRtpReceiver` of one media section. `ReadAsync` returns
 | `Kind`, `Mid` | The media kind, and the media identifier of its section under BUNDLE, or null. |
 | `ReadAsync(ct)` | The next packet. One reader at a time. |
 | `RemoteSsrcs` | The SSRCs the transport routes here now: the remote description's, signaling's, and those learned from packets. |
-| `RepairHorizon` | How long a missing packet is worth requesting: NACK retries for a packet end this long after its gap was found. One second by default (`DefaultRepairHorizon`), above 0 and at most one minute. An audio pipeline sets it to its jitter buffer's maximum delay. |
-| `RequestKeyFrame(reason)` | Asks the sender for a key frame with a PLI, repeated every 200 ms (or every round trip when longer) until `KeyFrameReceived` or 10 s. Returns false when the peer did not negotiate `nack pli` for a codec the receiver takes, the receiver has no media source yet, or it ended. Never sends a FIR. |
-| `RequestDecoderRefresh()` | Asks for a decoder refresh point with a FIR, when `ccm fir` was negotiated, with the same repetition. Each new request takes the next FIR sequence number and a repetition keeps its number. |
-| `KeyFrameReceived()` | Tells the receiver that a key frame arrived: the requests that stand end. |
+| `RepairHorizon` | How long a missing packet is worth requesting: NACK retries for a packet end this long after its gap was found. One second by default (`DefaultRepairHorizon`), above 0 and at most one minute. An audio pipeline sets it to its jitter buffer's maximum delay, and a video pipeline to 3 s. |
+| `StopRepairBefore(ssrc, sequenceNumber)` | Stops asking for the missing packets of a media SSRC before that number, because what needed them is decoded or given up. One that arrives anyway is delivered. |
+| `RoundTripTime` | The round trip the transport measured, or null while it has no fresh measurement. |
+| `RequestKeyFrame(reason)` | Asks the sender for a key frame with one PLI, at most every 200 ms or every round trip when longer. It is not repeated: ask again while the picture needs one. Returns false when nothing was sent: the last one is too recent, the peer did not negotiate `nack pli` for a codec the receiver takes, the receiver has no media source yet, or it ended. Never sends a FIR. |
+| `RequestDecoderRefresh()` | Asks for a decoder refresh point with a FIR, when `ccm fir` was negotiated. It is repeated every 200 ms (or round trip) until `KeyFrameReceived` or for 10 s. Each new request takes the next FIR sequence number and a repetition keeps its number. |
+| `KeyFrameReceived()` | Tells the receiver that a key frame arrived: a FIR that stands ends. |
 | `KeyFrameNeeded` | An event raised with an `RtpKeyFrameReason` when the receiver cannot repair its way to a key frame: `RepairOverflow`, when more than 1000 packets are missing. Audio does nothing with it. |
 | `IsCompleted` | The receiver ended: it was removed, or the transport was disposed. |
 | `RemoteSenderReport` | The last RTCP sender report from one of its sources: NTP and RTP timestamps, for synchronization. |
 | `Statistics` | `PacketsReceived`, `BytesReceived`, `PacketsDropped`, `PacketsLost`, `SenderReportsReceived`, `NacksSent` (W3C `nackCount`), `NackRequests`, `PictureLossIndicationsSent`, `FullIntraRequestsSent`, `RecoveredPackets`, and `RecoveredDuplicatesDropped`. `PacketsLost` keeps what it had when its sources go (a BYE, removal, or disposal). |
 
-An `RtpIncomingPacket` has the RTP `Header`, the `Payload` without padding, the raw `ExtensionData`, the `Extensions` the transport understood (the audio level), the `ArrivalTime` by the transport's `TimeProvider`, and `IsRecovered`, true for a packet the transport recovered from an RTX packet. A recovered packet carries the original's header, but its arrival time is the retransmission's, so it is no sample of the network's jitter. Dispose it to return the buffer; disposing twice is harmless.
+An `RtpIncomingPacket` has the RTP `Header`, the `Payload` without padding, the raw `ExtensionData`, the `Extensions` the transport understood (the audio level, the video orientation, and the playout delay), the `ArrivalTime` by the transport's `TimeProvider`, and `IsRecovered`, true for a packet the transport recovered from an RTX packet. A recovered packet carries the original's header, but its arrival time is the retransmission's, so it is no sample of the network's jitter. Dispose it to return the buffer; disposing twice is harmless.
 
 ## Parameters
 
@@ -226,7 +234,7 @@ An `RtpIncomingPacket` has the RTP `Header`, the `Payload` without padding, the 
 
 `RtpCodecParameters` is the W3C codec: `PayloadType` (0 to 127), `MimeType` (such as `audio/opus`), `ClockRate`, `Channels`, `SdpFmtpLine`, and `RtcpFeedback`. `IsRtx` says whether the format is RTX (RFC 4588), and `TryGetRtxParameters` reads its `apt` and `rtx-time` from the fmtp line. `RtpRtcpFeedback` has constants for the SDP tokens: `Nack`, `PictureLossIndication` (`nack pli`), `FullIntraRequest` (`ccm fir`), `TransportCc`, `ReceiverEstimatedMaximumBitrate` (`goog-remb`), and `CongestionControlFeedback` (`ack ccfb`). `RtpEncodingParameters` has `Rid`, `Active`, `MaxBitrate`, `MaxFramerate`, `ScaleResolutionDownBy`, `ScalabilityMode`, and `Codec`, with the meaning W3C WebRTC gives them. For audio, `ScaleResolutionDownBy`, `MaxFramerate`, and `ScalabilityMode` on an encoding are stripped, and a single encoding's rid is removed.
 
-`RtpAudioMediaMap.CreateTransportParameters(sender, receiver)` builds these from a negotiated audio map; see [SDP Negotiation](/guides/sdp-negotiation#build-the-media-map).
+`RtpAudioMediaMap.CreateTransportParameters(sender, receiver)` builds these from a negotiated audio map; see [SDP Negotiation](/guides/sdp-negotiation#build-the-media-map). `RtpVideoMediaMap.CreateTransportParameters(sender, receiver)` does the same for [video](/reference/video-pipeline#media-map).
 
 ## Header Extensions
 
@@ -234,14 +242,16 @@ The transport writes and reads the header extensions it was given (RFC 8285), an
 
 | Kind | URI constant | Written by |
 | --- | --- | --- |
-| `AudioLevel` | `RtpHeaderExtension.AudioLevelUri` (RFC 6464) | The sender, from the `RtpAudioLevel` in each payload's `Extensions`. |
+| `AudioLevel` | `RtpHeaderExtension.AudioLevelUri` (RFC 6464) | An audio sender, from the `RtpAudioLevel` in each payload's `Extensions`. |
+| `VideoOrientation` | `VideoOrientationUri` (3GPP TS 26.114) | A video sender, from `Extensions.VideoOrientation`: a clockwise rotation of 0, 90, 180, or 270 degrees. |
+| `PlayoutDelay` | `PlayoutDelayUri` | A video sender, from `Extensions.PlayoutDelay`: the least and most playout delay asked of the receiver, in 10 ms steps up to 40,950 ms. |
 | `Mid` | `RtpHeaderExtension.MidUri` (RFC 9143 section 15) | The transport; it also reads it for routing. |
 | `TransportSequenceNumber` | `TransportSequenceNumberUri` (draft-holmer-rmcat-transport-wide-cc-extensions-01) | The transport, on every RTP packet it sends. |
 | `TransportSequenceNumberV2` | `TransportSequenceNumberV2Uri` (`transport-wide-cc-02`) | The transport, with its periodic feedback request. |
 | `AbsoluteSendTime` | `AbsoluteSendTimeUri` | The transport. |
 | `Rid`, `RepairedRid` | `RidUri`, `RepairedRidUri` (RFC 8852) | Reserved for stream routing by rid; the registry holds them and the demultiplexer has the slot. |
 
-The values that describe the media (the audio level) are the sender's: they travel in `RtpExtensionValues`. The values that describe the moment of sending (the media identifier, the transport sequence number, the absolute send time, the stream identifiers) belong to the transport, which writes them after the pacer releases the packet and before SRTP. A sender cannot set them. When both transport sequence number URIs are negotiated, the transport uses draft-01 and ignores `transport-wide-cc-02`.
+The values that describe the media (the audio level, the video orientation, and the playout delay) are the sender's: they travel in `RtpExtensionValues`. The values that describe the moment of sending (the media identifier, the transport sequence number, the absolute send time, the stream identifiers) belong to the transport, which writes them after the pacer releases the packet and before SRTP. A sender cannot set them. When both transport sequence number URIs are negotiated, the transport uses draft-01 and ignores `transport-wide-cc-02`.
 
 A resend on the media SSRC is the one exception: it goes out byte for byte as the original, the transport values included. It is protected again under the same SRTP index, and a changed header under the same key and index would reuse an AES-GCM nonce (RFC 7714 section 8.1).
 
@@ -251,22 +261,23 @@ A resend on the media SSRC is the one exception: it goes out byte for byte as th
 
 ## Packet Size
 
-`MaxPacketSize` is the largest packet the transport sends, 1200 bytes by default. `RtpSender.MaxPayloadSize` is what that leaves for the payload after the RTP header, the extension block, and the SRTP authentication tag of the current keying. The audio pipeline sizes its packet time from it. Opus and G.711 packets of 20 ms are well under it.
+`MaxPacketSize` is the largest packet the transport sends, 1200 bytes by default. `RtpSender.MaxPayloadSize` is what that leaves for the payload. The audio pipeline sizes its packet time from it, and the video pipeline splits each frame into payloads of at most that size. Opus and G.711 packets of 20 ms are well under it.
 
 ## The Pacer
 
 The pacer has four priority queues, served in this order: `Audio`, `Retransmission`, `Video`, `Padding`. Each queue is bounded by bytes; on overflow the oldest packet is dropped and counted in `Statistics.PacerDroppedPackets` and `hpd.rtp.pacer.dropped` (event 5851).
 
+- **Packets are numbered when they leave.** The sequence number is written when the pacer releases a packet. A new media packet that a full queue drops still uses up a number, so the peer sees a loss. Packets that `DiscardQueued` or a removed sender takes out leave no gap.
 - **Audio is never limited.** An audio packet is released at once, ahead of everything else, so audio timing does not depend on the pacer. Its bytes are counted against the budget, so the estimate and the budget agree.
 - **The rate is the controller's.** The pacing rate is `max(minimum allocatable, target) x factor`, with a factor of 1.1 once congestion feedback is in use and 2.5 before (`RtpBandwidthEstimate.PacingBitrate`). There is no rate option: `RtpPacerOptions` has no `InitialRate`, and before feedback the rate is the target, which starts at `Congestion.StartBitrate` within the allocator's bounds, times 2.5.
 - **Other classes use a leaky bucket.** `MaxBurst` (40 ms by default, at most 63,000 bytes) is the burst it allows, and the debt it may carry is capped at 500 ms. Within a class, packets are served round-robin by SSRC, first in first out for each SSRC, and audio retransmissions go before video retransmissions. `hpd.rtp.pacer.queue_bytes` reports the bytes waiting.
 - **The queue-time limit.** `MaxQueueTime` (2 s by default) bounds how long the queue may take to drain. When it could not drain in time, the rate rises to `queued / (limit - average queue time)` so that it does. `RtpSender.QueuedDuration` is the share of that time a sender's own packets need.
-- **Padding and probes.** The pacer asks for padding only when its queue is empty and the target is not congested, at most 5 ms of the padding rate at a time, and for probe clusters at the rates the controller sets. The egress loop builds them outside the pacer's lock: first a stored packet re-sent as RTX when RTX is negotiated, then padding-only packets (the RTP padding bit, at most 255 bytes). A transport with audio senders only never pads or probes: `Statistics.PaddingPacketsSent` stays zero.
+- **Padding and probes.** The pacer asks for padding only when its queue is empty and the target is not congested, at most 5 ms of the padding rate at a time, and for probe clusters at the rates the controller sets. The egress loop builds them outside the pacer's lock: first a stored packet re-sent as RTX when RTX is negotiated, then padding-only packets (the RTP padding bit, at most 255 bytes). Without RTX, padding shares the media SSRC and waits for the end of a video frame. A transport with audio senders only never pads or probes: `Statistics.PaddingPacketsSent` stays zero.
 - **Queue sizes.** `AudioQueueBytes` and `RetransmissionQueueBytes` are 256 KiB, `VideoQueueBytes` 4 MiB, and `PaddingQueueBytes` 64 KiB; each is at least 4096.
 
 ## Retransmission
 
-A sender keeps the plaintext of what it sent, up to `AudioRetransmission.MaxPackets` (512 for audio) and for the longest of `MaxAge` (10 s), three round trips, and the `rtx-time` a negotiated RTX format names. A generic NACK (RFC 4585) for a packet the store still holds queues it at `Retransmission` priority. A packet is resent at most once per round trip (100 ms before a round trip is known); a NACK that repeats sooner is skipped. Without RTX, the resend is the stored packet on the media SSRC, byte for byte the original. With RTX negotiated on the sender (`RtpSenderParameters.Rtx`) and `nack` on its codec, the resend is an RTX packet (RFC 4588).
+A sender keeps the plaintext of what it sent, up to `MaxPackets` of `AudioRetransmission` (512) or `VideoRetransmission` (2048), for the longest of `MaxAge` (10 s for audio, 3 s for video), three round trips, and the `rtx-time` a negotiated RTX format names. A generic NACK (RFC 4585) for a packet the store still holds queues it at `Retransmission` priority. A packet is resent at most once per round trip (100 ms before a round trip is known); a NACK that repeats sooner is skipped. Without RTX, the resend is the stored packet on the media SSRC, byte for byte the original. With RTX negotiated on the sender (`RtpSenderParameters.Rtx`) and `nack` on its codec, the resend is an RTX packet (RFC 4588).
 
 - **An RTX packet** uses the sender's RTX SSRC (`RtpSender.RtxSsrc`), the RTX payload type, its own sequence counter, and the original timestamp, marker bit, and extensions, with the original sequence number in the first two bytes of its payload. The transport writes fresh transport values into it, so the congestion controller sees it. The RTX SSRC has the same CNAME as the media, is in the RTCP BYE, and sends its own reports. A collision of an RTX SSRC moves only the RTX stream. A stored packet is kept without its RTP padding.
 - **The budget.** Resends and RTX packets together may carry at most the target rate times 500 ms over any sliding 500 ms window. A request over the budget counts in `RetransmissionsSkipped`, with the requests for packets no longer stored, resent within the last round trip, 2^15 or more sequence numbers behind the latest packet, or not sent yet. The limit is an HPD policy, not a standard.
@@ -279,9 +290,10 @@ A receiver whose codec negotiated `nack` asks for the packets it misses. One tra
 - **When.** The first request goes out at once, on the packet that reveals the gap. Retries follow every `max(round trip, 40 ms)` (100 ms before a round trip is known) until `RtpReceiver.RepairHorizon` after the gap was found, and at most 25 requests per packet.
 - **Limits.** The list holds at most 1000 missing packets and spans at most 10,000 sequence numbers. When it overflows, the list is cleared and `KeyFrameNeeded` is raised with `RepairOverflow`.
 - **Recovered packets.** An original or an RTX packet that arrives removes its entry. A packet recovered by RTX is delivered with `IsRecovered` true and does not feed interarrival jitter. A recovered duplicate is dropped without concealment (`RecoveredDuplicatesDropped`).
+- **Receiver reports.** A recovered packet does not count as received in the reception report, so the loss a receiver report states is the loss that retransmission is answering, and a sender without congestion feedback still learns of it. A late original, or a resend on the media SSRC, does count.
 - **Counters.** `RtpReceiverStatistics.NacksSent` counts the NACK messages (W3C `nackCount`) and `NackRequests` the packets they name. `hpd.rtp.nack.sent` counts the messages.
 
-NACKs, picture loss indications, and full intra requests go out before congestion feedback within the transport's RTCP budget, and a NACK is sent as early feedback (see [RTCP](#rtcp)). A video receiver asks for key frames with `RequestKeyFrame` and `RequestDecoderRefresh`; no video receiver exists in this release, so audio does nothing with `KeyFrameNeeded`.
+NACKs, picture loss indications, and full intra requests go out before congestion feedback within the transport's RTCP budget, and a NACK is sent as early feedback (see [RTCP](#rtcp)). A video receiver asks for key frames with `RequestKeyFrame` and `RequestDecoderRefresh`; [`VideoPipeline`](/reference/video-pipeline) does so itself. Audio does nothing with `KeyFrameNeeded`.
 
 ## Demultiplexing
 
@@ -301,7 +313,7 @@ One RTCP compound covers every sender and receiver of the transport, with one CN
 
 - **Timing.** The interval is randomized between 0.5 and 1.5 times the calculated one, reconsidered as members join and leave, and the first report comes after half of it. `Rtcp.Interval` is the mean, 5 s by default.
 - **Contents.** A sender report for each sending SSRC (and for each RTX SSRC), report blocks for each remote source (at most 31 per report, with more reports when needed), and SDES. With `rtcp-rsize` negotiated, only early feedback is reduced-size; the regular reports stay compound.
-- **One account.** Regular reports, early feedback, and reduced-size packets all count against one RTCP bandwidth: 5% of the larger of `Rtcp.SessionBandwidth` and the current target rate. Early feedback follows RFC 4585 section 3.5.2, and within the account NACK, PLI, and FIR go before congestion feedback, which merges into the next packet when the account is short.
+- **One account.** Regular reports, early feedback, and reduced-size packets all count against one RTCP bandwidth: 5% of the largest of `Rtcp.SessionBandwidth`, the current target rate, and the rate of the media the transport receives, so an endpoint that mostly receives video has feedback in proportion to it. Early feedback follows RFC 4585 section 3.5.2, and within the account NACK, PLI, and FIR go before congestion feedback, which merges into the next packet when the account is short.
 - **Reduced-size fallback.** The transport stops sending reduced-size packets for the rest of the session (`Statistics.ReducedSizeFallback`, event 5852) when three consecutive NACK rounds for packets still in the peer's store produce no retransmission while the regular reports show the peer receiving our RTCP (RFC 5506 section 4.2.1). Congestion feedback alone is still sent reduced-size, which the RFC discourages; see [Departures From The Standards](/guides/feedback-and-congestion-control#departures-from-the-standards).
 - **Receive-only legs.** A transport that sends nothing cannot measure a round trip from sender reports, so it sends an RFC 3611 receiver reference time block (RRTR) and answers a peer's RRTR with a DLRR block.
 - **A sender that stops sending** falls back to receiver reports after two report intervals (RFC 3550 section 6.3.8).
@@ -354,30 +366,31 @@ When an offer carries both `transport-cc` and `ack ccfb`, `transport-cc` wins; w
 
 `State` is `NoFeedback` until the first congestion feedback arrives, and again when feedback stops while the transport sends. A transport starts its target at `Congestion.StartBitrate` (300 kbit/s), capped at twice the sum of its senders' maximum allocations, and the allocator bounds it: the target never exceeds twice the sum of the senders' maximum allocations, and `Limit` is `Start` until feedback says otherwise. A transport with one audio sender whose maximum is 64 kbit/s therefore holds 128 kbit/s with `NoFeedback`, and its pacing rate is that times the factor of 2.5. Until feedback arrives the target is no measurement of the path. After 500 ms of silence while sending, the controller holds the target; after one second it halves it once per second, down to the minimum, and it resumes from the held value when feedback returns.
 
-The estimate reacts as libwebrtc's send side does. Loss comes from the congestion feedback when there is one, otherwise from receiver report blocks, and a report older than 6 s is ignored. Up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls. Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
+The estimate reacts as libwebrtc's send side does. Loss comes from the congestion feedback when there is one, otherwise from receiver report blocks, and a report older than 6 s is ignored. Up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls; one loss lowers it once, however many reports state it. Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
 
 ### The Bitrate Allocator
 
-Each sender registers what it needs, and the allocator splits the target among them. `RtpAllocationParameters` has the defaults of the sender's kind, from `RtpAllocationParameters.Default`: an audio sender asks for at least 6 kbit/s, enforced (it is allocated even when the target cannot pay for every sender), and never takes more than its maximum; a video sender asks for 100 kbit/s, not enforced, and takes surplus up to twice its maximum.
+Each sender registers what it needs, and the allocator splits the target among them. `RtpAllocationParameters` has the defaults of the sender's kind, from `RtpAllocationParameters.Default`: an audio sender asks for at least 6 kbit/s, enforced (it is allocated even when the target cannot pay for every sender), and never takes more than its maximum; a video sender asks for 100 kbit/s, not enforced, and takes surplus up to twice its maximum. A video pipeline asks for its own range, set from the picture size.
 
 | `RtpAllocationParameters` member | Meaning |
 | --- | --- |
 | `MinBitrate` | The lowest rate the sender works at. Below it the sender is paused, unless `EnforceMinimum` holds it. |
 | `EnforceMinimum` | Whether the minimum is allocated even when the target cannot pay for every sender's. |
 | `PriorityBitrate` | The rate the sender gets after every minimum is covered and before the rest is shared by priority, or null for `MinBitrate`. |
+| `MaxBitrate` | The maximum of an encoding that sets none, or null for the kind's default. |
 | `Elastic` | Whether the sender takes surplus above its maximum, up to twice the maximum. |
 
-The maximum is the encoding's `MaxBitrate` (`DefaultAudioMaxBitrate`, 64,000, for an audio encoding without one). After the minimums and priority rates, the remainder is shared by the encodings' `Priority` weights: `VeryLow` 0.5, `Low` 1, `Medium` 2, `High` 4. The result is an `RtpSenderAllocation`: `Bitrate` (the sum of its encodings'), `Paused`, `EncodingCount`, and `GetEncoding(index)` returning an `RtpEncodingAllocation(Bitrate, Paused)`. It is on `RtpSender.Allocation` and is delivered to `IRtpSenderObserver.BitrateAllocated`. The allocator counts every byte of a packet, so an owner that sets an encoder's rate subtracts `PacketOverheadBytes` times its packet rate from `Bitrate`.
+The maximum is the encoding's `MaxBitrate`, else the allocation's `MaxBitrate`, else the kind's default: `DefaultAudioMaxBitrate` (64,000) or `DefaultVideoMaxBitrate` (2,500,000). After the minimums and priority rates, the remainder is shared by the encodings' `Priority` weights: `VeryLow` 0.5, `Low` 1, `Medium` 2, `High` 4. The result is an `RtpSenderAllocation`: `Bitrate` (the sum of its encodings'), `Paused`, `EncodingCount`, and `GetEncoding(index)` returning an `RtpEncodingAllocation(Bitrate, Paused)`. It is on `RtpSender.Allocation` and is delivered to `IRtpSenderObserver.BitrateAllocated`. The allocator counts every byte of a packet, so an owner that sets an encoder's rate subtracts `PacketOverheadBytes` times its packet rate from `Bitrate`.
 
 ### The Circuit Breaker
 
-The breaker is RFC 8083. It stops the transport's RTP when the peer's RTCP stops, when the peer receives nothing, or when the loss reports say the send rate is far beyond what a TCP flow would get.
+The breaker is RFC 8083. It stops the transport's RTP when the peer's RTCP stops, when the peer receives nothing, or when the loss reports say the current send rate is far beyond what a TCP flow would get.
 
 | Reason | `CircuitBreakerReason` | Trips when |
 | --- | --- | --- |
 | RTCP timeout (section 4.1) | `RtcpTimeout` | No RTCP of any kind arrives from the peer for three times the deterministic report interval (at least 5 s each). |
 | Media timeout (section 4.2) | `MediaTimeout` | While the transport sends, five reports' worth of consecutive reports show a non-increasing extended highest sequence number for our SSRC. |
-| Congestion (section 4.3) | `Congestion` | The send rate exceeds ten times the throughput the reported loss and round trip time allow. |
+| Congestion (section 4.3) | `Congestion` | The rate of the last whole second exceeds ten times the throughput the reported loss and round trip time allow. |
 
 `RtpCircuitBreakerOptions.Arming` says when the breaker starts to apply. `FirstMediaPacket` (the default) arms it from the first media packet sent: WebRTC and LiveKit use it, because RFC 8834 section 7.1 requires the breaker and RTCP is signaled there. `FirstReport` arms it from the first report block about a stream the transport sends: SIP uses it, because many SIP endpoints send no RTCP.
 
@@ -408,7 +421,7 @@ The SRTP replay window is set by the protector factory, per media kind: 64 for a
 | `DroppedRtpPackets` | Authenticated RTP packets dropped afterward: not routable, a payload type the section does not take, an address latching does not accept, or a full receive queue. |
 | `DroppedUnknownSsrcPackets`, `HeldUnknownSsrcPackets` | RTP packets of unknown SSRCs dropped (`hpd.rtp.unknown_ssrc.dropped`), and held now. |
 | `RejectedSrtpPackets` | SRTP and SRTCP packets that failed authentication or the replay check. |
-| `SendDroppedPackets`, `PacerDroppedPackets` | Packets not sent (before keys existed, after the transport ended, or that failed protection), and packets the pacer dropped for a full queue, the oldest first. |
+| `SendDroppedPackets`, `PacerDroppedPackets` | Packets not sent (before keys existed, after the transport ended, that failed protection, or that were discarded by `DiscardQueued`, a new SSRC, or a removed sender), and packets the pacer dropped for a full queue. |
 | `ExtensionElementsOmitted` | Header extension elements left out because the two-byte form was not negotiated. |
 | `UnknownRtcpPackets` | RTCP packets of a type the transport does not know; they are ignored. |
 | `RemoteSwitches`, `PacketsFromUnexpectedSource` | With latching: how many times the destination changed, and packets from another address than the current remote. |
@@ -424,14 +437,13 @@ The SRTP replay window is set by the protector factory, per media kind: 64 for a
 
 | Where | Refused | Error |
 | --- | --- | --- |
-| `AddSender` or `AddReceiver` with `Kind = Video` | video media | `NotSupportedException("video media is not supported")` |
 | More than one encoding in `Encodings` or `SetParameters` | simulcast | `NotSupportedException("simulcast is not supported")` |
 | `ScalabilityMode` on an encoding | scalable video coding | `NotSupportedException("scalability modes are not supported")` |
 | `RtpCongestionOptions.MaxBitrate` below `MinBitrate`, or `StartBitrate` outside the two | the congestion options | `ArgumentException` (or `ArgumentOutOfRangeException` for a bound out of range) naming the option |
 | `goog-remb` on a receiving codec | answering a receiver estimated maximum bitrate request | Not answered: the transport does not generate REMB |
 | A two-byte-only header extension element without `extmap-allow-mixed` | that element | Left out and counted; not an error |
 
-Video is not yet supported. `RtpMediaKind.Video` exists as a value, and the refusals are the whole of what the transport does with it.
+The transport carries video. A [`WebRtcPeerConnection`](/reference/peer-connection) and calls refuse it, so video runs on a transport your application creates.
 
 ## Logs And Metrics
 
@@ -456,6 +468,7 @@ It records on the `HPD.RealtimeMedia` meter, with no observable gauge:
 
 - [Feedback And Congestion Control](/guides/feedback-and-congestion-control): what each route negotiates, the circuit breaker, and how the Opus rate follows the estimate.
 - [Audio Pipeline](/guides/audio-pipeline): audio on a transport's sender and receiver.
+- [Video Pipeline](/reference/video-pipeline): video on a transport's sender and receiver.
 - [RTP And RTCP](/guides/rtp-and-rtcp): the packets, reports, and pacer in context.
 - [WebRtcPeerConnection](/reference/peer-connection): the peer connection that owns a transport.
 - [SIP Media](/guides/sip-media): the transport SIP calls build, with SDES, latching, and a media timeout.
