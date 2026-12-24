@@ -145,7 +145,9 @@ Console.WriteLine($"{result} on SSRC {sender.Ssrc}");
 
 `BandwidthChanged` is raised on a pool thread, outside every lock of the transport, and never after the transport was disposed. Several changes before it runs are delivered as the latest one, and a handler that throws is logged while the transport carries on.
 
-`Apply` throws `ArgumentException` when a sender or receiver does not belong to the transport, an extension identifier or URI repeats, or RTCP is not multiplexed and the transport has no RTCP path, and `InvalidOperationException` when a sender that already sent media negotiates a codec with another clock rate: call `RtpSender.ReplaceSsrc` first (RFC 9429 section 5.11).
+`Apply` throws `ArgumentException` when a sender or receiver does not belong to the transport, an extension identifier or URI repeats, or RTCP is not multiplexed and the transport has no RTCP path.
+
+When a sender that already queued or sent media gets a codec with another clock rate, `Apply` moves it to a new SSRC, as `RtpSender.ReplaceSsrc` does (RFC 9429 section 5.11). Read `RtpSender.Ssrc` afterwards if your signaling names it.
 
 ## Senders
 

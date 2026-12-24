@@ -44,6 +44,7 @@ Video in calls, simulcast, scalable video coding, and receive-side bandwidth est
 - A stream whose first sequence number was near 65535, and whose first packets were lost, could never be decrypted by the peer. Streams start in the lower half of the range.
 - A keyframe request named the RTX stream too, which could delay the request for the media stream.
 - A call that was closed the moment it failed could report `CallFailure.InvalidState` from `WaitForConnectedAsync` instead of why it failed.
+- Changing to a codec with another clock rate during a call, such as Opus to PCMU, could fail with `InvalidOperationException` while audio was being sent. `RtpTransport.Apply` now moves the sender to a new SSRC itself and no longer throws for this.
 - Audio that arrived in a burst after the network stalled for about 300 ms restarted the jitter buffer, which dropped the packets it held without counting them. Only the oldest packets that do not fit are dropped now, and `RtpJitterBufferStatistics.LatePackets` counts them.
 
 ## Move Code Across
