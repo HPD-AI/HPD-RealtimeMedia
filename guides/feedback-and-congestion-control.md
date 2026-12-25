@@ -4,7 +4,7 @@ How the RTP transport under a call measures its path, asks for lost packets, fol
 
 ## When To Use This
 
-- You read `Audio.Statistics.AvailableBitrate` or `TargetBitrate` and want to know what the numbers mean on each route.
+- You read `call.Statistics.AvailableBitrate` or `TargetBitrate` and want to know what the numbers mean on each route.
 - You build a `WebRtcPeerConnection` and choose its congestion options or its feedback mechanism.
 - A call ended with `MediaCongested`, or a LiveKit room rejoined after a circuit breaker stop.
 - You wonder why repair toward Chrome is not NACK.
@@ -15,7 +15,7 @@ Feedback is turned on exactly when the session description negotiates it, and th
 
 | Route | Congestion feedback | NACK and RTX | Circuit breaker |
 | --- | --- | --- | --- |
-| WebRTC (`WebRtcCall`) | `transport-cc` on Opus, with the transport sequence number extension, both ways. | `nack` on every codec in the offer. | Armed from the first media packet sent. |
+| WebRTC (`WebRtcCall`) | `transport-cc` on Opus and on video, with the transport sequence number extension, both ways. | `nack` on every codec in the offer. | Armed from the first media packet sent. |
 | LiveKit | None for audio: LiveKit negotiates `transport-cc` for video only. | `nack` for audio, both ways. | Armed from the first media packet sent. |
 | SIP | None: SIP descriptions are RTP/AVP (RTP/SAVP with SDES) with no feedback and no header extensions. | None. | Armed from the first RTCP report about the call's audio. |
 | Carrier (Twilio) | None: a carrier call has no RTP transport. | None. | None. |
@@ -28,7 +28,7 @@ The feedback exchange with Chrome, and the NACK exchange with a LiveKit server, 
 
 ## Read The Estimate
 
-An `RtpCall` has the transport its audio runs on. The estimate is on it, and `Audio.Statistics` repeats the two bitrates:
+An `RtpCall` has the transport its audio runs on. The estimate is on it, and `call.Statistics` repeats the two bitrates:
 
 ```csharp
 using HPD.Calls;
@@ -50,9 +50,9 @@ static async Task WatchBandwidthAsync(Call call, CancellationToken cancellationT
         while (true)
         {
             await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
-            AudioStatistics audio = call.Audio.Statistics;
-            string available = audio.AvailableBitrate is { } rate ? $"{rate} bit/s" : "not measured";
-            Console.WriteLine($"{call.Id}: available {available}, target {audio.TargetBitrate}");
+            CallStatistics statistics = call.Statistics;
+            string available = statistics.AvailableBitrate is { } rate ? $"{rate} bit/s" : "not measured";
+            Console.WriteLine($"{call.Id}: available {available}, target {statistics.TargetBitrate}");
         }
     }
     catch (OperationCanceledException)

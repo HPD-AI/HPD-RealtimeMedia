@@ -8,16 +8,18 @@ Use it when a call connects but sounds choppy or delayed, or when you want quali
 
 ## Read Quality On The Server
 
-Every call has `Statistics`, a `CallStatistics` snapshot, and `Audio.Statistics`, an `AudioStatistics` snapshot of the packet counters and the transport's bitrates. Read the properties again for fresh numbers; before the media pipeline runs, every field is zero or null. Each number describes one direction of the audio:
+Every call has `Statistics`, a `CallStatistics` snapshot, and `Audio.Statistics`, an `AudioStatistics` snapshot of the audio packet counters. Read the properties again for fresh numbers; before the media pipeline runs, every field is zero or null. Each number describes one direction of the audio:
 
 | Member | Type | What it measures |
 | --- | --- | --- |
 | `Statistics.RoundTripTime` | `TimeSpan?` | Server to browser and back, from the browser's RTCP reports. Null before the first one. |
 | `Audio.Statistics.ReceivedPackets` | `long` | RTP packets from the browser that were received and decoded (with a jitter buffer, accepted on arrival). |
-| `Audio.Statistics.DroppedPackets` | `long` | RTP packets from the browser that were dropped: failed authentication, an unexpected format, or backpressure; with a jitter buffer also duplicates, packets that arrived after their playout time, and stray packets out of the stream's range. |
+| `Audio.Statistics.DroppedPackets` | `long` | Audio packets from the browser that were dropped: an unexpected format or backpressure; with a jitter buffer also duplicates, packets that arrived after their playout time, and stray packets out of the stream's range. |
 | `Audio.Statistics.LostPackets` | `long` | RTP packets from the browser that the network lost, as the sequence numbers of the received stream show. |
-| `Audio.Statistics.AvailableBitrate` | `long?` | The bit rate, in bit/s, the path to the browser can carry, from the congestion feedback the browser sends. Null until the first feedback arrives. |
-| `Audio.Statistics.TargetBitrate` | `long?` | The target bit rate of the call's transport, in bit/s. Before the first feedback it is only the start rate bounded by the sender's allocation, which measures nothing. |
+| `Statistics.AvailableBitrate` | `long?` | The bit rate, in bit/s, the path to the browser can carry, from the congestion feedback the browser sends. Null until the first feedback arrives. |
+| `Statistics.TargetBitrate` | `long?` | The target bit rate of the call's transport, in bit/s. Before the first feedback it is only the start rate bounded by the sender's allocation, which measures nothing. |
+| `Statistics.RefusedPackets` | `long` | Packets the transport refused before any media got them: failed authentication, another address, or a payload type or SSRC nothing negotiated. |
+| `Video.Statistics`, `Screen.Statistics` | `VideoStatistics` | The video counters. See [VideoStatistics](/reference/call#videostatistics). |
 | `Pipeline?.RemoteReceptionReport` | `RtcpReceptionReportBlock?` | The browser's latest report about the audio the server sends. Null before the first one. |
 
 `Pipeline` is on `RtpCall`, the base of `WebRtcCall`. A handler receives a `Call`, so match it first: `if (call is RtpCall { Pipeline: { } pipeline })`.
@@ -257,26 +259,27 @@ Each resynchronization writes the Debug event `AudioPipelineStreamResynchronized
 
 The browser client's `stats()` reads Chrome's `getStats()` and returns a `RealtimeCallStats`:
 
-| Field | Source report | Meaning |
-| --- | --- | --- |
-| `roundTripTime` | `remote-inbound-rtp` | Round-trip time in seconds, from the server's reports. |
-| `packetsLost` | `inbound-rtp` | Packets from the server that were lost. |
-| `jitter` | `inbound-rtp` | Jitter of the audio from the server, in seconds. |
-| `packetsReceived` | `inbound-rtp` | Packets received from the server. |
-| `packetsSent` | `outbound-rtp` | Packets sent to the server. |
-| `codec` | `inbound-rtp` codec | The codec's MIME type. |
+| Field | Meaning |
+| --- | --- |
+| `roundTripTime` | Round-trip time in seconds, from the server's reports. |
+| `audio.receivedPackets`, `audio.sentPackets` | Packets received from and sent to the server. |
+| `audio.lostPackets` | Packets from the server that were lost. |
+| `audio.droppedPackets` | Packets that arrived too late or too early to be played. |
+| `audio.jitter` | Jitter of the audio from the server, in seconds. |
+| `audio.codec` | The codec's MIME type. |
+| `video`, `screen` | Frames, sizes, bit rates, and what limits the video sent. See [RealtimeCallStats](/reference/typescript-client-api#realtimecallstats). |
 
-Every field can be undefined, for example before the first report. Multiply seconds by 1000 for milliseconds:
+`roundTripTime`, `jitter`, and `codec` can be undefined, for example before the first report. Multiply seconds by 1000 for milliseconds:
 
 ```ts
 import { RealtimeCall } from '@hpd/realtime-media-client';
 
 const call = await RealtimeCall.connect({ endpoint: '/offer' });
 const timer = setInterval(async () => {
-  const stats = await call.stats();
-  const rtt = stats.roundTripTime === undefined ? 'none yet' : `${(stats.roundTripTime * 1000).toFixed(1)} ms`;
-  const jitter = stats.jitter === undefined ? 'none yet' : `${(stats.jitter * 1000).toFixed(1)} ms`;
-  console.log(`${stats.codec}: rtt ${rtt}, jitter ${jitter}, lost ${stats.packetsLost ?? 0}`);
+  const { roundTripTime, audio } = await call.stats();
+  const rtt = roundTripTime === undefined ? 'none yet' : `${(roundTripTime * 1000).toFixed(1)} ms`;
+  const jitter = audio.jitter === undefined ? 'none yet' : `${(audio.jitter * 1000).toFixed(1)} ms`;
+  console.log(`${audio.codec}: rtt ${rtt}, jitter ${jitter}, lost ${audio.lostPackets}`);
 }, 5000);
 call.on('state', state => {
   if (state === 'failed' || state === 'closed') clearInterval(timer);
@@ -295,7 +298,7 @@ Open `chrome://webrtc-internals` in another tab before you call. Each peer conne
 - **Round-trip time stays null.** The call is not sending audio yet, or less than one RTCP round has passed. Wait two intervals, or lower `RtcpInterval`.
 - **Jitter looks huge on the server.** It is in RTP timestamp units, not milliseconds. Divide by the clock rate.
 - **Loss over 100 percent.** `FractionLost` is out of 256, not 100.
-- **`DroppedPackets` rises.** Packets arrive but fail authentication, carry an unexpected payload type, or arrive while the inbound buffer is full. Keep slow work out of the read loop.
+- **`DroppedPackets` rises.** Audio packets arrive while the inbound buffer is full, or in a format the call cannot take. Keep slow work out of the read loop. Packets that fail authentication or carry an unexpected payload type are in `Statistics.RefusedPackets`.
 - **Received audio sounds late with the jitter buffer on.** The buffer adds `CurrentDelay` to every frame. Lower `MaxDelay`, or leave the buffer off for a consumer that does not play the audio.
 - **`Transport.Statistics.RejectedSrtpPackets` rises.** SRTP or SRTCP arrives that fails authentication or the replay check. The server ignores those packets and reports, so its quality numbers stop updating.
 - **The read loop throws at the end of the call.** Passing the handler's `ct` to `ReadAsync` makes the read throw `OperationCanceledException` when the call ends. Read without it, end on `HasFrame` false, then check `call.End` and `call.Failure`.

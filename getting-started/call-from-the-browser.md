@@ -143,16 +143,17 @@ usually `connecting` at that point. That is why the page shows `call.state` befo
 | --- | --- |
 | `new` | Not yet negotiated. |
 | `connecting` | Negotiating, or restarting ICE after a drop. |
-| `connected` | Audio flows. |
+| `connected` | The connection is up and media can flow. |
 | `disconnected` | The connection dropped; the client waits before restarting. |
 | `failed` | The connection failed and every restart attempt is used up. |
 | `closed` | `close()` was called. |
 
 `call.pcId` is the call id the server returned. The client sends it with every later request.
 
-Playback is automatic. When the remote track arrives, the client attaches it to a hidden
+Playback is automatic. When the server's voice arrives, the client attaches it to a hidden
 `<audio>` element and plays it. Pass `playback: someAudioElement` to use your own element, or
-`playback: false` to handle `call.remoteAudio` (or the `track` event) yourself. Pass
+`playback: false` to handle `call.remoteAudio` (or the `track` event, which gives `{ kind, stream }`) yourself. For camera and screen,
+see [Video In Browser Calls](/guides/video-in-browser-calls). Pass
 `microphone: false` to receive only.
 
 `close()` hangs up. It first sends `DELETE /offer` with the call id, so the server ends its call

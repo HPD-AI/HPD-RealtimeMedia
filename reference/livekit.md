@@ -106,7 +106,7 @@ A `LiveKitCall` is a `Call` (see [Call](/reference/call)) whose `Route` is the r
 | `Dtmf.CanSend` | True when the participant is a phone participant (a SIP participant, or a dialed call's phone leg) and the room carries data. |
 | `CanTransfer` | The participant is a SIP participant, or the call was placed through LiveKit SIP, and the route has the server API. |
 | `TransferAsync(target, ct)` | Transfers the phone leg (blind, through LiveKit SIP) and returns once the call ended `Transferred`. Throws `ArgumentException` for a target that is not a number or a `tel:`, `sip:`, or `sips:` URI, `InvalidOperationException` without the server API, and `CallException` when the call cannot be transferred (`InvalidState`) or the transfer failed. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#transfer-a-call). |
-| `Statistics` | The round-trip time from the RTCP of the call's own track. The packets received, dropped, and lost from the participant's track across track changes, and the room's two bitrates, are `Audio.Statistics`. See [Bandwidth](#bandwidth). |
+| `Statistics` | The round-trip time from the RTCP of the call's own track. The packets received, dropped, and lost from the participant's track across track changes, are `Audio.Statistics`. The room's two bitrates are on `Statistics`. See [Bandwidth](#bandwidth). |
 
 DTMF with a phone participant travels as LiveKit SIP `sip_dtmf` packets on the reliable data channel: `Dtmf.ReadAsync` yields each with `DtmfSource.DataChannel` and no duration, and `Dtmf.SendAsync` sends one packet per digit, waiting the tone duration plus 50 ms after each. See [Phone Calls Through LiveKit SIP](/guides/livekit-sip#dtmf).
 
@@ -126,9 +126,9 @@ public RtpBandwidthEstimate? Bandwidth { get; }
 
 It returns the `RtpTransport.Bandwidth` of the room's current peer connection, or null while the room has no usable peer: the peer connection is connecting, failed, or closed. It is null before the room connects and between the two peers of a full rejoin, and it is not null while the peer is connected or disconnected (recovering by ICE restart). `RtpBandwidthEstimate` is described in [RtpTransport](/reference/rtp-transport#the-estimate).
 
-A `LiveKitCall` fills two members of `Audio.Statistics` from it:
+A `LiveKitCall` fills two members of `Statistics` from it:
 
-| `AudioStatistics` member | Value |
+| `CallStatistics` member | Value |
 | --- | --- |
 | `TargetBitrate` | The estimate's `TargetBitrate`, or null while `Bandwidth` is null. |
 | `AvailableBitrate` | The estimate's `TargetBitrate` only when its `State` is not `NoFeedback`, otherwise null. |

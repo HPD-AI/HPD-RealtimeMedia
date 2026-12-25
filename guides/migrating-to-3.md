@@ -115,7 +115,7 @@ Events and loggers move with the types. `RtpSessionStarted` and the other `RtpSe
 | Old, on the call | New |
 | --- | --- |
 | `InboundAudio`, `OutboundAudio` | `call.Audio.Inbound`, `call.Audio.Outbound`. Neither is null. |
-| `CanReceiveAudio`, `CanSendAudio` | `call.Audio.CanReceive`, `call.Audio.CanSend` |
+| `CanReceiveAudio`, `CanSendAudio` | `call.Audio.State.CanReceive`, `call.Audio.State.CanSend` |
 | `ReadAudioAsync(ct)` | `call.Audio.ReadAsync(ct)` |
 | `PlayAsync(...)` (both overloads), `Playback` | `call.Audio.PlayAsync(...)`, `call.Audio.Playback` |
 | `ClearOutboundAudioAsync(ct)` | `call.Audio.ClearAsync(ct)` |
@@ -124,7 +124,7 @@ Events and loggers move with the types. `RtpSessionStarted` and the other `RtpSe
 | `call.Statistics.ReceivedPackets`, `.DroppedPackets` | `call.Audio.Statistics.ReceivedPackets`, `.DroppedPackets` (and `.LostPackets`) |
 | `call.Statistics.RoundTripTime` | Unchanged. |
 
-A call kind that derives from `Call` keeps its protected hooks: `CreateAudioEndpoints`, `RestrictAudioDirections`, `AttachOutbound`, `OpenOutbound`, `SetConnected`, `Fail`, `Transition`, `PublishDtmf`, and `SendDtmfCoreAsync`.
+A call kind that derives from `Call` keeps its protected hooks: `CreateAudioEndpoints`, `SetAudioDirections`, `AttachOutbound`, `OpenOutbound`, `SetConnected`, `Fail`, `Transition`, `PublishDtmf`, and `SendDtmfCoreAsync`.
 
 The audio options of a call move into `CallOptions.Audio`: `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`. Configuration keys with those names are unchanged.
 
@@ -193,7 +193,7 @@ A peer that closes its DTLS association with `close_notify` and has no data chan
 
 ## Video
 
-Calls and `WebRtcPeerConnection` carry no video. A video transceiver throws `NotSupportedException("video media is not supported")` (an `ArgumentException` with the same reason from option validation), a remote offer's video section is answered with port 0, and a dial request for video fails with `CallFailure.MediaNotSupported`. More than one encoding throws `NotSupportedException("simulcast is not supported")`, and a scalability mode throws `NotSupportedException("scalability modes are not supported")`. See [Call Model](/concepts/call-model#media-kinds). Video over an `RtpTransport` your application creates is in [Send And Receive Video](/guides/send-and-receive-video).
+Browser calls carry video when the route enables it: `call.Video` and `call.Screen`. LiveKit and SIP calls carry none, and a dial request for video fails with `CallFailure.MediaNotSupported`. More than one encoding throws `NotSupportedException("simulcast is not supported")`, and a scalability mode throws `NotSupportedException("scalability modes are not supported")`. See [Video In Browser Calls](/guides/video-in-browser-calls), and [the change entry](/changelog/2026-12-25-browser-video) for what else moved.
 
 ## LiveKit Pins
 
@@ -207,7 +207,7 @@ Replacing `AudioCall` with `Call` inside every identifier gets most names right,
 
 ### A Nullable Audio Endpoint
 
-`call.Audio.Inbound` and `call.Audio.Outbound` are never null, so a `!` after the old members is no longer needed. A direction the call does not carry has a completed endpoint instead.
+`call.Audio.Inbound` and `call.Audio.Outbound` are never null, so a `!` after the old members is no longer needed. While the call does not carry a direction, a reader waits and writes are dropped.
 
 ### A Pipeline Without A Transport
 

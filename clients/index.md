@@ -61,7 +61,7 @@ Every refusal is an `application/problem+json` body whose `reason` is a
 
 `@hpd/realtime-media-client` is the client this repository builds and tests. Besides the offer and
 answer, it keeps the `pc_id`, trickles late candidates, restarts ICE with the same call when the
-connection drops, replaces a call the server lost, plays the remote audio, reads stats, and turns
+connection drops, replaces a call the server lost, opens the microphone, camera, and screen, plays the server's media, reads stats, and turns
 refusals into a typed `RealtimeMediaError`. Start with
 [Call From The Browser](/getting-started/call-from-the-browser), then read the
 [TypeScript Client](/clients/typescript/) page.

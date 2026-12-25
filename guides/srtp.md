@@ -8,7 +8,7 @@ building their own media path on HPD-RealtimeMedia's packages.
 
 `WebRtcCall` runs SRTP for you. Its [`WebRtcPeerConnection`](/reference/peer-connection) runs the
 DTLS handshake, derives keys with `WebRtcSrtpKeySchedule`, and protects every packet with
-`SrtpPacketProtectorFactoryBuilder`, one context per SSRC, with the replay window of the media kind (64 for audio). Its
+`SrtpPacketProtectorFactoryBuilder`, one context per SSRC, with a replay window of 1024 packets. Its
 `RtpTransport` holds the protectors: the connection gives it `RtpKeying.Srtp(factory)` when DTLS completes, and an
 `AudioPipeline` on the transport's sender and receiver sees plaintext.
 [Securing](/concepts/securing) explains what that protects.

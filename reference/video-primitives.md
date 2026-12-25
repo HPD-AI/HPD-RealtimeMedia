@@ -64,9 +64,11 @@ The types of decoded video in `HPD-Video.Primitives` (namespace `HPD.Video.Primi
 
 ## Sources, Sinks, And The Pipe
 
-`IVideoSource.ReadAsync` returns the next `OwnedVideoFrame`, which the caller disposes, or null at the end. `IVideoSink` is both an `IVideoFrameSink` and an `IOwnedVideoFrameSink`, and never makes a writer wait.
+`IVideoSource.ReadAsync` returns the next `OwnedVideoFrame`, which the caller disposes, or null at the end. `IVideoSink` is both an `IVideoFrameSink` and an `IOwnedVideoFrameSink`; its `TryWrite` never makes a writer wait.
 
 `new BoundedVideoFramePipe(capacity, pool)` is both, for any number of writers and one reader. A full pipe drops its oldest frame and counts it in `DroppedFrameCount`. An owned frame passes through without a copy; a borrowed one is copied into a pooled frame. `Complete` ends the stream after the queued frames, and `DisposeAsync` returns the unread ones to their pools.
+
+`WriteAsync(frame, cancellationToken)` waits for room instead of dropping, for a producer faster than its reader. It takes an `OwnedVideoFrame` and returns `ValueTask<bool>`. True means the pipe has the frame. False, when the pipe is completed or disposed, and `OperationCanceledException` leave the frame with the caller. Waiting writers are served in order. `TryWrite` into a full pipe does not wait behind them.
 
 ## Transforms
 

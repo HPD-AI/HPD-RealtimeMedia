@@ -158,7 +158,7 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 | `Kind` | `RtpMediaKind` | required | `Audio` or `Video`. |
 | `Ssrc` | `uint?` | null | The SSRC to send with; null picks a random one that differs from the transport's others. |
 | `Encodings` | `IReadOnlyList<RtpEncodingParameters>?` | null | The encodings, validated as W3C `addTransceiver` does. More than one throws `NotSupportedException("simulcast is not supported")`; a `ScalabilityMode` throws `NotSupportedException("scalability modes are not supported")`. |
-| `Clock` | `IRtpSenderClock?` | null | Where sender reports take their RTP timestamp from, so the NTP and RTP timestamps of a report name the same instant. `SetClock` changes it later. |
+| `Clock` | `IRtpSenderClock?` | null | Where sender reports take their RTP timestamp from, so the NTP and RTP timestamps of a report name the same instant. The transport calls `TryGetRtpTimestamp(timestamp, out rtpTimestamp)` with a timestamp of its `TimeProvider` (`RtpSender.TimeProvider`). `SetClock` changes it later. |
 | `Allocation` | `RtpAllocationParameters?` | null | What the sender asks of the bitrate allocator; null takes the defaults of its kind. See [The Bitrate Allocator](#the-bitrate-allocator). |
 
 | `RtpSender` member | Meaning |
@@ -234,7 +234,7 @@ An `RtpIncomingPacket` has the RTP `Header`, the `Payload` without padding, the 
 
 `RtpSenderParameters.Rtx` is an `RtpRtxParameters(PayloadType, RtxTime)`, or null for none. With it, and with `nack` negotiated on the sender's codec, the sender answers a NACK with an RTX packet on its own RTX SSRC; without it, with a resend on the media SSRC. RTX never travels in `AuxiliaryCodecs`. `RtpReceiverParameters.RemoteSources` is a list of `RtpRemoteSource(Ssrc, RtxSsrc, Rid)`: the media SSRCs the remote description names, each with the SSRC of its RTX stream when `a=ssrc-group:FID` pairs them. An RTX SSRC is no media source of its own, so it never appears in the list of media SSRCs.
 
-`RtpCodecParameters` is the W3C codec: `PayloadType` (0 to 127), `MimeType` (such as `audio/opus`), `ClockRate`, `Channels`, `SdpFmtpLine`, and `RtcpFeedback`. `IsRtx` says whether the format is RTX (RFC 4588), and `TryGetRtxParameters` reads its `apt` and `rtx-time` from the fmtp line. `RtpRtcpFeedback` has constants for the SDP tokens: `Nack`, `PictureLossIndication` (`nack pli`), `FullIntraRequest` (`ccm fir`), `TransportCc`, `ReceiverEstimatedMaximumBitrate` (`goog-remb`), and `CongestionControlFeedback` (`ack ccfb`). `RtpEncodingParameters` has `Rid`, `Active`, `MaxBitrate`, `MaxFramerate`, `ScaleResolutionDownBy`, `ScalabilityMode`, and `Codec`, with the meaning W3C WebRTC gives them. For audio, `ScaleResolutionDownBy`, `MaxFramerate`, and `ScalabilityMode` on an encoding are stripped, and a single encoding's rid is removed.
+`RtpCodecParameters` is the W3C codec with a number: it adds `PayloadType` (0 to 127) to `RtpCodec`, which has `MimeType` (such as `audio/opus`), `ClockRate`, `Channels`, `SdpFmtpLine`, and `RtcpFeedback`. `IsRtx` says whether the format is RTX (RFC 4588), and `TryGetRtxParameters` reads its `apt` and `rtx-time` from the fmtp line. `RtpRtcpFeedback` has constants for the SDP tokens: `Nack`, `PictureLossIndication` (`nack pli`), `FullIntraRequest` (`ccm fir`), `TransportCc`, `ReceiverEstimatedMaximumBitrate` (`goog-remb`), and `CongestionControlFeedback` (`ack ccfb`). `RtpEncodingParameters` has `Rid`, `Active`, `MaxBitrate`, `MaxFramerate`, `ScaleResolutionDownBy`, `ScalabilityMode`, and `Codec` (an `RtpCodec`), with the meaning W3C WebRTC gives them. For audio, `ScaleResolutionDownBy`, `MaxFramerate`, and `ScalabilityMode` on an encoding are stripped, and a single encoding's rid is removed.
 
 `RtpAudioMediaMap.CreateTransportParameters(sender, receiver)` builds these from a negotiated audio map; see [SDP Negotiation](/guides/sdp-negotiation#build-the-media-map). `RtpVideoMediaMap.CreateTransportParameters(sender, receiver)` does the same for [video](/reference/video-pipeline#media-map).
 
@@ -408,7 +408,7 @@ A call decides what a stop means for it: a SIP call and a WebRTC call end with `
 | `RtpKeying.Sdes(material)` | SRTP keys from signaling (RFC 4568), with `UpdateKeyingAsync` covering a re-INVITE rekey and a grace of 2 s for the previous keys. |
 | `RtpKeying.Srtp(factory)` | SRTP from a protector factory. A peer connection hands its transport this keying when DTLS completes, and again on every DTLS re-handshake. |
 
-The SRTP replay window is set by the protector factory, per media kind: 64 for audio, with 1024 as the most the SRTP implementation takes (RFC 3711 section 3.3.2 sets 64 as a minimum).
+The SRTP replay window is set by the protector factory. A `WebRtcPeerConnection` uses 1024 packets, the most the SRTP implementation takes; SDES keying uses 64 unless its options say otherwise (RFC 3711 section 3.3.2 sets 64 as a minimum).
 
 `Latching` sends to the address the peer's valid packets come from, and `Inactivity` raises `RtpTransportAlert.MediaTimeout` when no RTP arrives. Both apply to any transport, but only SIP sets them: SIP has no consent mechanism, so the media timeout is the only way to detect a far end that never sends BYE. WebRTC and LiveKit transports set neither, because RTP silence is a normal state there (a muted track, `replaceTrack(null)`, DTX, an absent LiveKit publisher) and ICE consent freshness (RFC 7675) is their liveness signal. See [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat) for the latching rules.
 
@@ -445,7 +445,11 @@ The SRTP replay window is set by the protector factory, per media kind: 64 for a
 | `goog-remb` on a receiving codec | answering a receiver estimated maximum bitrate request | Not answered: the transport does not generate REMB |
 | A two-byte-only header extension element without `extmap-allow-mixed` | that element | Left out and counted; not an error |
 
-The transport carries video. A [`WebRtcPeerConnection`](/reference/peer-connection) and calls refuse it, so video runs on a transport your application creates.
+The transport carries video: a [`WebRtcCall`](/reference/webrtc-call), a [`WebRtcPeerConnection`](/reference/peer-connection) with video codecs, and a transport your application creates all run it.
+
+## Capture Times
+
+`RtpCaptureTimeline`, one object for each call, maps what the call receives onto time since it connected, by the sender's clock. Call `Connected()` once, `CreateStream()` for each incoming stream, and `ResetRemote()` when the peer is replaced. Each `RtpCaptureStream` takes the stream's sender reports (`Observe(report, clockRate)`, from `RtpReceiver.TryGetRemoteSenderReport`), `Restart()` after a break, and `Map(rtpTimestamp, clockRate, out discontinuity)` returns the capture time, or null before the stream's first report. [`AudioPipelineOptions.CaptureTimeline`](/guides/audio-pipeline) and [`VideoPipelineOptions.CaptureTimeline`](/reference/video-pipeline#videopipelineoptions) use it.
 
 ## Logs And Metrics
 

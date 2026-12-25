@@ -6,7 +6,7 @@ How to send video frames as VP8 over an `RtpTransport` and receive them as decod
 
 Use it when your application owns both ends of an RTP path, or negotiates one itself, and needs video on it: a server that looks at a camera, or a service that sends rendered frames.
 
-Calls carry no video. Browser calls, LiveKit calls, and SIP calls refuse it, and there is no `call.Video`. A [`WebRtcPeerConnection`](/reference/peer-connection) refuses video too. There is no simulcast, scalable video coding, or receive-side bandwidth estimation. Video with browsers and LiveKit is not verified.
+For video in a browser call, use `call.Video` instead: see [Video In Browser Calls](/guides/video-in-browser-calls). LiveKit and SIP calls carry no video. There is no simulcast, scalable video coding, or receive-side bandwidth estimation.
 
 ## Add The Packages
 

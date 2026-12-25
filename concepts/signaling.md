@@ -28,7 +28,7 @@ DELETE /offer {pc_id}          same pc_id ---------> ends: RemoteHungUp
 
 `AnswerAsync` parses the offer and writes an answer with these parts:
 
-- **One audio section.** The answer accepts the first audio m-line whose DTLS setup and codecs it can negotiate. Every other m-line, such as video, is answered as rejected (port 0, `inactive`), in the offer's order. An offer with no usable audio m-line is refused with `no_common_codec`.
+- **The media sections.** The answer keeps the offer's order. It accepts the first audio m-line whose DTLS setup and codecs it can negotiate. With video on, it also accepts the first video m-line as the camera and the second as the screen. A second audio m-line, and any further video m-line, is answered `inactive`. A section the call cannot take, such as video when video is off, is rejected (port 0). An offer with no section the call can take is refused with `no_common_codec`.
 - **The codecs.** The answer lists the codecs from `WebRtcCallOptions.Codecs` that the offer also has, in your order. Codecs match by encoding name, clock rate, and channel count, and the answer uses the offer's payload type numbers. The call sends with the first one. RFC 4733 telephone events follow the codecs: `telephone-event/48000` beside Opus and `telephone-event/8000` beside PCMU, kept only at a chosen codec's clock rate, with events `0-15`, so DTMF works both ways ([DTMF](/guides/dtmf)).
 - **ICE credentials.** A fresh `a=ice-ufrag` and `a=ice-pwd`, which the browser uses to sign its connectivity checks.
 - **The fingerprint.** `a=fingerprint:sha-256` of the call's DTLS certificate. The browser checks that the certificate in the DTLS handshake matches it.

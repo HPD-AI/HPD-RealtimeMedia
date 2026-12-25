@@ -126,7 +126,7 @@ ICE connected, but the call ends `Failed (DtlsFailed)` and the call logs a Warni
 
 The call is `Connected` on both sides, but audio is missing in one direction.
 
-**Browser to server.** `Audio.Statistics.ReceivedPackets` on the server call and `outbound-rtp` `packetsSent` in Chrome should both rise. If Chrome sends and the server does not receive, check `Audio.Statistics.DroppedPackets`: it counts packets that fail authentication, carry an unexpected payload type, or overflow the inbound buffer.
+**Browser to server.** `Audio.Statistics.ReceivedPackets` on the server call and `outbound-rtp` `packetsSent` in Chrome should both rise. If Chrome sends and the server does not receive, check `Audio.Statistics.DroppedPackets`: it counts audio packets that overflow the inbound buffer. `Statistics.RefusedPackets` counts packets that fail authentication or carry an unexpected payload type.
 
 **Server to browser.** In Chrome, the `inbound-rtp` report's `packetsReceived` should rise. If it stays at zero, the server is not sending.
 
@@ -135,7 +135,7 @@ The call is `Connected` on both sides, but audio is missing in one direction.
 **Fixes.**
 
 - Frames written to `Audio.Outbound` before the call connects are dropped, not queued. The handler starts on connect, so this matters only with `HandlerStart` set to `Admitted`.
-- When the negotiated direction does not send, `Audio.CanSend` is false and `Audio.Outbound` drops what is written. When it does not receive, or when `Audio.InboundAudioSink` is set, `Audio.Inbound` is already completed.
+- When the negotiated direction does not send, `Audio.State.CanSend` is false and `Audio.Outbound` drops what is written. When it does not receive, a reader of `Audio.Inbound` waits. When `Audio.InboundAudioSink` is set, `Audio.Inbound` is already completed.
 - A muted or wrong microphone can still send packets, carrying silence. Check the level in step 5.
 
 ## Step 5: Is It The Right Audio

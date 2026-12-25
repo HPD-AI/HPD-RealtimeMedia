@@ -385,7 +385,7 @@ Ids 5000 to 5064, 25 events.
 | 5056 | `WebRtcPathDegraded` | Debug | WebRTC call {CallId}: ICE consent checks are failing; the call is disconnected until they recover. |
 | 5057 | `WebRtcPathRecovered` | Debug | WebRTC call {CallId}: ICE consent recovered. |
 | 5058 | `WebRtcConsentExpired` | Debug | WebRTC call {CallId}: ICE consent expired; the call fails. |
-| 5059 | `WebRtcIceRestartStarted` | Information | WebRTC call {CallId}: the peer restarted ICE; audio stays on the old path until the new one connects. |
+| 5059 | `WebRtcIceRestartStarted` | Information | WebRTC call {CallId}: the peer restarted ICE; media stays on the old path until the new one connects. |
 | 5060 | `WebRtcIceRestartCompleted` | Debug | WebRTC call {CallId}: the ICE restart moved the call to a new path. |
 | 5061 | `WebRtcIceRestartFailed` | Warning | WebRTC call {CallId}: the ICE restart found no working path; the call stays on its old path while consent holds. |
 | 5062 | `WebRtcRenegotiated` | Debug | WebRTC call {CallId}: renegotiated (receiving {CanReceive}, sending {CanSend}). |
@@ -459,7 +459,7 @@ Ids 5710 to 5726, 5730 to 5737, 5750 to 5754, 5760, and 5761, 32 events, all in 
 
 ### HPD-Audio.Rtp
 
-Ids 5200, 5202, 5206, 5207, and 5300, 5 events, in the category `HPD.Audio.Rtp.AudioPipeline`. Ids 5200 to 5299 report the pipeline's lifecycle and renegotiated media; ids 5300 to 5399 report its media pipeline. Nothing is logged per packet: event 5300 is written once per resynchronization. What the pipeline's session logged about the path, the remote address, keys, and the media timeout is the transport's, below.
+Ids 5200, 5202, 5206, 5207, 5300, and 5301, 6 events, in the category `HPD.Audio.Rtp.AudioPipeline`. Ids 5200 to 5299 report the pipeline's lifecycle and renegotiated media; ids 5300 to 5399 report its media pipeline. Nothing is logged per packet: event 5300 is written once per resynchronization. What the pipeline's session logged about the path, the remote address, keys, and the media timeout is the transport's, below.
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
@@ -468,6 +468,7 @@ Ids 5200, 5202, 5206, 5207, and 5300, 5 events, in the category `HPD.Audio.Rtp.A
 | 5206 | `AudioPipelineMediaMapUpdated` | Debug | Audio pipeline: renegotiated media applied (receiving {CanReceive}, sending {CanSend}). |
 | 5207 | `AudioPipelineMediaMapRejected` | Debug | Audio pipeline: renegotiated media changes the sending codec; it needs a new pipeline. |
 | 5300 | `AudioPipelineStreamResynchronized` | Debug | Audio pipeline: the remote stream restarted its sequence numbers or timestamps on the same SSRC; the jitter buffer resynchronized ({Resyncs} so far). |
+| 5301 | `AudioPipelinePacingFailed` | Warning | Audio pipeline: sending scheduled audio failed; it is tried again with the next tick. |
 
 ### HPD-Media.RtpTransport
 
@@ -773,31 +774,31 @@ Ids 7200 to 7213 (receiving) and 7250 to 7260 (sending), 25 events. A packet or 
 
 | Id | Name | Level | Message |
 | --- | --- | --- | --- |
-| 7200 | `ReceiveStarted` | Debug | Video pipeline: receiving started ({Playout} playout). |
-| 7201 | `ReceiveStopped` | Debug | Video pipeline: receiving stopped after {Received} frames received and {Delivered} delivered. |
-| 7202 | `StreamStarted` | Debug | Video pipeline: receiving {Encoding} from SSRC {Ssrc} on payload type {PayloadType}. |
-| 7203 | `SizeChanged` | Debug | Video pipeline: the received picture is {Width}x{Height}. |
-| 7204 | `WaitingForKeyFrame` | Debug | Video pipeline: waiting for a keyframe ({Reason}). |
-| 7205 | `Recovered` | Debug | Video pipeline: the picture no longer needs a keyframe. |
-| 7206 | `NoPictureLossIndication` | Warning | Video pipeline: the peer did not negotiate 'nack pli' for payload type {PayloadType}; a lost picture returns only by retransmission or the peer's next keyframe. |
-| 7207 | `SizeRefused` | Warning | Video pipeline: the decoder does not take the stream's size ({Width}x{Height}); nothing is asked until a keyframe that may fit begins. |
-| 7208 | `StaleParameterSets` | Warning | Video pipeline: a keyframe without parameter sets waits, because a lost packet may have carried newer ones. |
-| 7209 | `NoDecoder` | Error | Video pipeline: no decoder for {Encoding}: {Reason} |
-| 7210 | `DecoderThrew` | Error | Video pipeline: the decoder threw {ExceptionType}; it is logged once until a frame decodes. |
-| 7211 | `SinkThrew` | Error | Video pipeline: the sink threw {ExceptionType}; it is logged once until a frame is taken. |
-| 7212 | `ReceiveFailed` | Error | Video pipeline: receiving failed with {ExceptionType}. |
-| 7213 | `MediaMapUpdated` | Debug | Video pipeline: the media map was updated (receiving {CanReceive}). |
-| 7250 | `SendConfigured` | Information | Sending {Encoding} {Width}x{Height} at up to {FrameRate} frames per second. |
-| 7251 | `SendPaused` | Information | Video sending paused. |
-| 7252 | `SendResumed` | Information | Video sending resumed. |
-| 7253 | `EncoderRefused` | Error | No video encoder for {Width}x{Height}: {Reason} |
-| 7254 | `EncodeFailed` | Error | Video encoding started to fail: {Status}. |
-| 7255 | `SourceTooSmall` | Warning | A {Width}x{Height} video frame is too small to encode; such frames are dropped. |
-| 7256 | `FrameNotSent` | Debug | An encoded video frame was not sent whole; a keyframe follows. |
-| 7257 | `EncodeThrew` | Error | The video encoder threw. |
-| 7258 | `SendStarted` | Debug | Video sending started. |
-| 7259 | `SendStopped` | Debug | Video sending stopped: {FramesCaptured} frames written, {FramesSent} sent. |
-| 7260 | `SendFailed` | Error | Video pipeline: sending failed with {ExceptionType}. |
+| 7200 | `VideoReceiveStarted` | Debug | Video pipeline: receiving started ({Playout} playout). |
+| 7201 | `VideoReceiveStopped` | Debug | Video pipeline: receiving stopped after {Received} frames received and {Delivered} delivered. |
+| 7202 | `VideoReceiveStreamStarted` | Debug | Video pipeline: receiving {Encoding} from SSRC {Ssrc} on payload type {PayloadType}. |
+| 7203 | `VideoReceiveSizeChanged` | Debug | Video pipeline: the received picture is {Width}x{Height}. |
+| 7204 | `VideoReceiveWaitingForKeyFrame` | Debug | Video pipeline: waiting for a keyframe ({Reason}). |
+| 7205 | `VideoReceiveRecovered` | Debug | Video pipeline: the picture no longer needs a keyframe. |
+| 7206 | `VideoReceiveNoPictureLossIndication` | Warning | Video pipeline: the peer did not negotiate 'nack pli' for payload type {PayloadType}; a lost picture returns only by retransmission or the peer's next keyframe. |
+| 7207 | `VideoReceiveSizeRefused` | Warning | Video pipeline: the decoder does not take the stream's size ({Width}x{Height}); nothing is asked until a keyframe that may fit begins. |
+| 7208 | `VideoReceiveStaleParameterSets` | Warning | Video pipeline: a keyframe without parameter sets waits, because a lost packet may have carried newer ones. |
+| 7209 | `VideoReceiveNoDecoder` | Error | Video pipeline: no decoder for {Encoding}: {Reason} |
+| 7210 | `VideoReceiveDecoderThrew` | Error | Video pipeline: the decoder threw {ExceptionType}; it is logged once until a frame decodes. |
+| 7211 | `VideoReceiveSinkThrew` | Error | Video pipeline: the sink threw {ExceptionType}; it is logged once until a frame is taken. |
+| 7212 | `VideoReceiveFailed` | Error | Video pipeline: receiving failed with {ExceptionType}. |
+| 7213 | `VideoReceiveMediaMapUpdated` | Debug | Video pipeline: the media map was updated (receiving {CanReceive}). |
+| 7250 | `VideoEncoderConfigured` | Information | Sending {Encoding} {Width}x{Height} at up to {FrameRate} frames per second. |
+| 7251 | `VideoSendPaused` | Information | Video sending paused. |
+| 7252 | `VideoSendResumed` | Information | Video sending resumed. |
+| 7253 | `VideoEncoderRefused` | Error | No video encoder for {Width}x{Height}: {Reason} |
+| 7254 | `VideoEncodeFailed` | Error | Video encoding started to fail: {Status}. |
+| 7255 | `VideoSourceTooSmall` | Warning | A {Width}x{Height} video frame is too small to encode; such frames are dropped. |
+| 7256 | `VideoFrameNotSent` | Debug | An encoded video frame was not sent whole; a keyframe follows. |
+| 7257 | `VideoEncodeThrew` | Error | The video encoder threw. |
+| 7258 | `VideoSendStarted` | Debug | Video sending started. |
+| 7259 | `VideoSendStopped` | Debug | Video sending stopped: {FramesCaptured} frames written, {FramesSent} sent. |
+| 7260 | `VideoSendFailed` | Error | Video pipeline: sending failed with {ExceptionType}. |
 
 ## Health Checks
 

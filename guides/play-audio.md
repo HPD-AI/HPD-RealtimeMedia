@@ -77,7 +77,7 @@ Do not change the samples while they play.
 | `CallEnded` | The call ended while it played. | What played by then. |
 | `Canceled` | Your token stopped it. What was queued still plays unless cleared. | What played by then. |
 
-`Audio.PlayAsync` throws `CallException` with `InvalidState` when the call ended before the playback started, or when the call does not send audio (`Audio.CanSend` is false). `Played` is measured as the call measures playback; see [Playback Progress](/guides/playback-progress) for how exact that is on each route.
+`Audio.PlayAsync` throws `CallException` with `InvalidState` when the call ended before the playback started, or when the call does not send audio (`Audio.State.CanSend` is false). `Played` is measured as the call measures playback; see [Playback Progress](/guides/playback-progress) for how exact that is on each route.
 
 ## Stop When The Caller Speaks
 

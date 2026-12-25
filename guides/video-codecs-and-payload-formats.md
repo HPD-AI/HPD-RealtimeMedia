@@ -10,7 +10,7 @@ You can use these packages to:
 - packetize and depacketize both, as RFC 7741 and RFC 6184 describe;
 - write and answer the SDP of both.
 
-Calls do not carry video. A WebRTC, SIP, carrier, or LiveKit call refuses or rejects video, as [Call](/reference/call#callmediakinds) and [Peer Connection](/reference/peer-connection#audio-only) describe. Capture, rendering, simulcast, VP9, and AV1 are not supported. To send and receive video over an `RtpTransport`, with frame assembly, a jitter buffer, and loss recovery, use [`VideoPipeline`](/guides/send-and-receive-video). Use the pieces below when you work with frames and RTP yourself.
+Browser calls carry VP8 video through `call.Video`; see [Video In Browser Calls](/guides/video-in-browser-calls). LiveKit and phone calls carry no video. Capture, rendering, simulcast, VP9, and AV1 are not supported. To send and receive video over an `RtpTransport`, with frame assembly, a jitter buffer, and loss recovery, use [`VideoPipeline`](/guides/send-and-receive-video). Use the pieces below when you work with frames and RTP yourself.
 
 The packages are:
 
