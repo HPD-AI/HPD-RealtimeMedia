@@ -361,14 +361,18 @@ When an offer carries both `transport-cc` and `ack ccfb`, `transport-cc` wins; w
 | `PacingBitrate` | The rate the pacer runs at. |
 | `PaddingBitrate` | The rate of padding: zero unless a sender asks for it and the target allows it. |
 | `RoundTripTime` | The [round trip time](#round-trip-time) the controller uses. |
-| `LossFraction` | The loss fraction the loss estimate last used, from 0 to 1. |
+| `LossFraction` | The share of bytes lost in the congestion feedback of the last second, or without feedback in the last report blocks, from 0 to 1. With feedback it is a statistic only. |
 | `State` | `BandwidthState`: `Increasing`, `Holding`, `Decreasing`, `Probing`, or `NoFeedback`. |
 | `Limit` | `BandwidthLimit`: `Delay`, `Loss`, `RemoteLimit` (REMB), `Start`, or `Allocation`. |
 | `FeedbackMechanism` | The `RtpFeedbackMechanism` the estimate uses. |
 
 `State` is `NoFeedback` until the first congestion feedback arrives, and again when feedback stops while the transport sends. A transport starts its target at `Congestion.StartBitrate` (300 kbit/s), capped at twice the sum of its senders' maximum allocations, and the allocator bounds it: the target never exceeds twice the sum of the senders' maximum allocations, and `Limit` is `Start` until feedback says otherwise. A transport with one audio sender whose maximum is 64 kbit/s therefore holds 128 kbit/s with `NoFeedback`, and its pacing rate is that times the factor of 2.5. Until feedback arrives the target is no measurement of the path. After 500 ms of silence while sending, the controller holds the target; after one second it halves it once per second, down to the minimum, and it resumes from the held value when feedback returns.
 
-The estimate reacts as libwebrtc's send side does. Loss comes from the congestion feedback when there is one, otherwise from receiver report blocks, and a report older than 6 s is ignored. Up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls; one loss lowers it once, however many reports state it. Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
+The estimate reacts as libwebrtc's send side does. With congestion feedback, a model of the path tells the loss that the rate causes from the loss that is there anyway, so a path that loses 5% at random does not hold the rate down. With receiver reports only, up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls; a report older than 6 s is ignored.
+
+While the target is below what the senders can use, a probe looks for more every 5 to 10 s. When the path drops and leaves a queue of more than 100 ms, the target goes well below the delivered rate until the queue is gone. A pause of the link or of the receiver does not count as a drop.
+
+Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
 
 ### The Bitrate Allocator
 
@@ -397,6 +401,8 @@ The breaker is RFC 8083. It stops the transport's RTP when the peer's RTCP stops
 `RtpCircuitBreakerOptions.Arming` says when the breaker starts to apply. `FirstMediaPacket` (the default) arms it from the first media packet sent: WebRTC and LiveKit use it, because RFC 8834 section 7.1 requires the breaker and RTCP is signaled there. `FirstReport` arms it from the first report block about a stream the transport sends: SIP uses it, because many SIP endpoints send no RTCP.
 
 A trip is an `RtpCircuitBreakerTrip(Reason, Action, TriggeringInterval, ReducedBitrate)`, read with `CircuitBreakerTrip`. `CircuitBreakerAction.ReduceRate` is possible only for the congestion breaker, when the target can fall to a tenth and stay above every enforced minimum: the transport cuts to that rate and pauses non-audio encodings, and a second trip after another interval stops. When no tenfold cut is possible (audio at its floor, or G.711), the transport stops at once. `Stop` ends RTP on the transport, drops what is queued, and raises `RtpTransportAlert.CircuitBreaker` through `Alert`. Stopping is final for the transport. `TriggeringInterval` is the least time a restart on the same 5-tuple waits (RFC 8083 section 4.5). Each trip is counted in `hpd.rtp.circuit_breaker.tripped` with its reason, and logged (events 5857, 5858, and 7020).
+
+With congestion feedback, a trip of the congestion breaker waits 2 s and has to still hold for the loss and round trip time the feedback shows then, because a report can arrive after the path has recovered. A cut ends once, for 2 s without a break, the feedback shows that the rate before it would not trip. Without feedback the reports decide alone, and the two timeouts never use it.
 
 A call decides what a stop means for it: a SIP call and a WebRTC call end with `media_congested`, and a LiveKit room rejoins. A `WebRtcPeerConnection` reports the stop as its `CircuitBreakerStopped` event. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control#the-circuit-breaker) for each route.
 
