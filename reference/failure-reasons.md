@@ -6,7 +6,7 @@ Every `CallFailure` value, with its wire name, the HTTP status a problem body gi
 | --- | --- | --- | --- |
 | `OfferRejected` | `offer_rejected` | 400 | The remote offer could not be parsed or applied. |
 | `AnswerRejected` | `answer_rejected` | 400 | The remote answer could not be parsed or applied. |
-| `NoCommonCodec` | `no_common_codec` | 400 | The peer offered no audio codec this call accepts. |
+| `NoCommonCodec` | `no_common_codec` | 400 | The peer offered no audio or video that this call accepts. |
 | `IceFailed` | `ice_failed` | 500 | ICE found no working candidate pair. |
 | `DtlsFailed` | `dtls_failed` | 500 | The DTLS-SRTP handshake or the certificate fingerprint check failed. |
 | `RenegotiationRejected` | `renegotiation_rejected` | 400 | A renegotiation asked for something a running call cannot change, such as the sending codec. |
@@ -23,7 +23,7 @@ Every `CallFailure` value, with its wire name, the HTTP status a problem body gi
 | `AuthenticationFailed` | `authentication_failed` | 401 | The peer refused this side's credentials, or asked for credentials it does not have (SIP 401 or 407 after the retry). |
 | `NotAcceptable` | `not_acceptable` | 400 | The two sides share no media they both accept, including the media encryption (SIP 488, 606, 415, or 406, or a description this side cannot use). |
 | `ConnectionLost` | `connection_lost` | 400 | The connection to the service that carries the call was lost and could not be recovered, such as a LiveKit room membership that ended. The far end may still be there. |
-| `MediaNotSupported` | `media_not_supported` | 400 | The route does not carry a kind of media the call asked for, such as a dial request for video on a route that carries audio only. |
+| `MediaNotSupported` | `media_not_supported` | 400 | The route does not carry a kind of media the call asked for, such as a dial request for video on a dialing route. |
 | `MediaCongested` | `media_congested` | 400 | The RFC 8083 circuit breaker stopped the call's media: the peer's RTCP stopped, the peer received nothing, or the reported loss said the send rate was far beyond what a TCP flow would get. |
 
 The enum lives in `HPD.Calls`. The HTTP status comes from `CallProblem.StatusCodeFor`: `unknown_call` and `not_found` are 404, `busy`, `invalid_state`, and `remote_busy` are 409, `ice_failed` and `dtls_failed` are 500, `no_answer` is 408, `declined` is 403, `unreachable` is 502, `authentication_failed` is 401, and every other reason is 400.
@@ -91,13 +91,13 @@ The answer to an offer this side made could not be used.
 
 ## no_common_codec
 
-The two sides share no audio codec.
+The two sides share no media and codec.
 
-**Where it surfaces.** `WebRtcCall.AnswerAsync` and `RenegotiateAsync` throw it when the offer has no audio section with a codec in `WebRtcCallOptions.Codecs`. `AcceptAnswerAsync` throws it when the negotiated audio has no usable codec. Through the endpoint, `POST /offer` returns 400.
+**Where it surfaces.** `WebRtcCall.AnswerAsync` and `RenegotiateAsync` throw it when the offer has no audio or video section the call can take. `AcceptAnswerAsync` throws it when the negotiated audio has no usable codec. Through the endpoint, `POST /offer` returns 400.
 
-**Causes.** The options list codecs the peer does not offer. For example, `Codecs` holds only PCMA while the peer offers only Opus, or the offer has no audio at all.
+**Causes.** The options list codecs the peer does not offer. For example, `Codecs` holds only PCMA while the peer offers only Opus. Or a video-only page calls a server without video: `WebRtcCallOptions.Video` is null, or libvpx did not load.
 
-**Fix.** Keep a codec both sides support in `Codecs`. `RealtimeMediaDefaults.WebRtc` offers Opus, then PCMU; on a platform without the bundled libopus it falls back to PCMU, which browsers offer. See [Codecs](/guides/codecs).
+**Fix.** Keep a codec both sides support in `Codecs`. For a video-only page, turn video on ([Video In Browser Calls](/guides/video-in-browser-calls#turn-video-on)). `RealtimeMediaDefaults.WebRtc` offers Opus, then PCMU; on a platform without the bundled libopus it falls back to PCMU, which browsers offer. See [Codecs](/guides/codecs).
 
 ## ice_failed
 
@@ -130,11 +130,11 @@ The secure channel could not be set up.
 
 ## renegotiation_rejected
 
-A later offer asked a connected call to change something it cannot.
+A later offer asked a running call to change something it cannot.
 
 **Where it surfaces.** `WebRtcCall.RenegotiateAsync` throws it. Through the endpoint, a `POST /offer` whose `pc_id` names a live call returns 400. The call keeps running as before.
 
-**Causes.** The offer changes the sending codec. The message reads `The offer changes the sending codec, which needs a new call.`
+**Causes.** The offer changes the audio codec being sent, after the call connected. The message reads `The offer changes the sending codec, which needs a new call.`
 
 **Fix.** Start a fresh call instead: post the offer from a new `RTCPeerConnection` with `restart_pc: true` and the same `pc_id`, or with no `pc_id`. See [Signaling API](/reference/signaling-api#how-the-endpoint-routes-a-post).
 
@@ -144,16 +144,16 @@ The operation does not fit the call's current state.
 
 **Where it surfaces.**
 
-- `RenegotiateAsync` throws it when the call has not connected. Through the endpoint, a `POST /offer` that renegotiates such a call returns 409.
+- `RenegotiateAsync` throws it before the first exchange of descriptions, or when the call has ended. Through the endpoint, a `POST /offer` that renegotiates such a call returns 409.
 - `AcceptAnswerAsync` throws it when no offer is waiting for an answer, for example on a second answer.
 - `WaitForConnectedAsync` throws it when the call was disposed before it connected. `State` is `Closed` and `Failure` stays null.
 - `OfferAsync` and `AnswerAsync` throw it if the local description could not be written or applied.
 - `WebRtcCallEndpoint.HandleOfferAsync` throws it once the endpoint or its host is stopped; through the endpoint, a `POST /offer` then returns 409.
 - `CallHost.AdmitAsync` throws it for an id the host already runs. Through the endpoint, a `POST /offer` with `restart_pc: true` whose `pc_id` names a call another endpoint on the same host runs returns 409.
 
-**Causes.** A renegotiation or ICE restart sent before the first connection completed, a duplicate answer, a call ended while something still waited on it, or two signaling front ends using the same call id.
+**Causes.** A renegotiation or ICE restart sent before the first offer was answered, a duplicate answer, a call ended while something still waited on it, or two signaling front ends using the same call id.
 
-**Fix.** Wait for the call to connect before renegotiating. Accept one answer per offer. When `WaitForConnectedAsync` throws `invalid_state` because the call was hung up or disposed, treat it as a normal end. Give each front end ids that do not collide; `WebRtcCall.NewId()` returns a fresh `pc_` id.
+**Fix.** Renegotiate only after the first exchange of descriptions. Accept one answer per offer. When `WaitForConnectedAsync` throws `invalid_state` because the call was hung up or disposed, treat it as a normal end. Give each front end ids that do not collide; `WebRtcCall.NewId()` returns a fresh `pc_` id.
 
 ## unknown_call
 
@@ -281,7 +281,7 @@ The connection to the service that carries the call was lost and could not be re
 
 ## media_not_supported
 
-The route does not carry a kind of media the call asked for. Every route of this release carries audio only, so a dial request for video fails this way. Video is not yet supported.
+The route does not carry a kind of media the call asked for. No dialing route carries video, so a dial request for video fails this way. Browser calls do carry video; see [Video In Browser Calls](/guides/video-in-browser-calls).
 
 **Where it surfaces.** As a `CallException` from `ICallDialer.DialAsync`, from `CallHost` admission, and from each route's dialer, before anything is sent: `CallDialRequest.Media` names a kind that `ICallDialer.Media` does not hold. Never an HTTP refusal from the WebRTC routes; the contract lists it so a client knows every reason.
 
@@ -372,14 +372,15 @@ Outside ASP.NET Core, `CallProblem.From(exception)` builds the same body from a 
 | `problem` | `unknown` | The parsed problem body, or the raw response text. |
 | `message` | `string` | The problem's `detail`, else its `title`, else a sentence naming the HTTP status. |
 
-When the response is a problem body whose `reason` is one of the twenty-one wire names, `reason` is that name. Four reasons come from the client itself:
+When the response is a problem body whose `reason` is one of the twenty-one wire names, `reason` is that name. The client also raises these itself:
 
 | Reason | When |
 | --- | --- |
 | `network` | No `fetch` is available, or the request could not be sent. Errors during reconnection and candidate trickle that are not a `RealtimeMediaError` are also reported as `network`. |
 | `unexpected_response` | The refusal is not a problem body, such as a proxy's HTML error page, or its `reason` is one the client does not know. Also when a success response is not JSON, or the browser produced no local description. |
-| `media_unavailable` | No microphone API is available, or the microphone could not be opened (for example, the user denied permission). |
-| `dtmf_unavailable` | `sendDtmf` was called on a call that is closed, only receives, or negotiated no telephone-event. |
+| `media_unavailable` | A microphone, camera, or screen could not be opened (for example, the user denied permission), no capture API exists, or `connect` would offer nothing. |
+| `media_not_supported` | The server answered but does not take the audio or video the client asked for. This is also a server reason; the client raises it itself from the answer. |
+| `dtmf_unavailable` | `sendDtmf` was called on a call that is closed, sends no audio, or negotiated no telephone-event. |
 
 The client also raises `invalid_state` itself, with no `status`, when you call `restart()` on a closed call.
 
@@ -395,7 +396,7 @@ try {
   if (error instanceof RealtimeMediaError && error.reason === 'busy') {
     // The server already runs as many calls as it allows.
   } else if (error instanceof RealtimeMediaError && error.reason === 'media_unavailable') {
-    // Ask the user to allow the microphone.
+    // Ask the user to allow the microphone or camera.
   }
 }
 ```

@@ -5,7 +5,9 @@ TypeScript sources.
 
 | Export | Kind | Source | Summary |
 | --- | --- | --- | --- |
-| `RealtimeCall` | class | hand-written | One audio call to a `WebRtcCallEndpoint`. |
+| `RealtimeCall` | class | hand-written | One call to a `WebRtcCallEndpoint`: voice, camera, and screen. |
+| `MediaKind`, `MediaRequest`, `MediaEvent` | types | hand-written | The kinds of media, how to ask for one, and a change of one. |
+| `PlaybackState`, `RealtimeCallEvents`, `RealtimeCallHandlers` | types | hand-written | The playback state and the events of a call. |
 | `RealtimeCallOptions` | interface | hand-written | Options for `RealtimeCall.connect`. |
 | `ReconnectPolicy` | interface | hand-written | When and how often to restart ICE after a drop. |
 | `RealtimeCallStats` | interface | hand-written | Call quality from `getStats()`. |
@@ -31,7 +33,7 @@ TypeScript sources.
 | `CallFailureValues` | constant | generated | Every `CallFailure` value, in contract order. |
 
 The hand-written runtime is `src/call.ts` and `src/http.ts`. The generated code is
-`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.1.0`. The package is version `0.2.2`.
+`src/generated/models.ts` and `src/generated/services.ts`, produced from contract version `3.1.0`. The package is version `0.2.2`; the changes listed in the [Changelog](/changelog/2026-12-25-browser-video) are not in a release yet.
 See [Generate A Client](/clients/generate-a-client).
 
 ## RealtimeCall
@@ -42,8 +44,19 @@ export class RealtimeCall {
   get pcId(): string | null;
   get state(): RealtimeCallState;
   get remoteAudio(): MediaStream | null;
+  get remoteVideo(): MediaStream | null;
+  get remoteScreen(): MediaStream | null;
+  get localCamera(): MediaStream | null;
+  get localScreen(): MediaStream | null;
+  get audioRefused(): boolean;
+  get videoRefused(): boolean;
   get peerConnection(): RTCPeerConnection;
-  on<K extends keyof Events>(event: K, handler: (value: Events[K]) => void): () => void;
+  on<K extends keyof RealtimeCallEvents>(event: K, handler: (value: RealtimeCallEvents[K]) => void): () => void;
+  setCamera(value: MediaRequest): Promise<void>;
+  setMicrophone(value: MediaRequest): Promise<void>;
+  shareScreen(): Promise<void>;
+  stopScreenShare(): Promise<void>;
+  startPlayback(): Promise<void>;
   async restart(): Promise<void>;
   async stats(): Promise<RealtimeCallStats>;
   sendDtmf(tones: string, durationMs?: number, gapMs?: number): Promise<void>;
@@ -55,34 +68,50 @@ The constructor is private; create a call with `connect`.
 
 | Member | Description |
 | --- | --- |
-| `connect(options)` | Opens the microphone (unless `microphone` is `false`), sends the offer, and applies the answer. Resolves with the call, usually in state `connecting`. On failure, closes the call and rejects with the error. |
-| `pcId` | The call id from the server, sent with every later request. `null` only before the first answer, which `connect` waits for. |
+| `connect(options)` | Opens what was asked for, sends the offer, and applies the answer. Resolves with the call, usually in state `connecting`. On failure, closes the call and rejects. It rejects at once with `media_unavailable` when nothing would be offered. |
+| `pcId` | The call id from the server. `null` only before the first answer. |
 | `state` | The current `RealtimeCallState`. |
-| `remoteAudio` | The remote audio stream, once it arrives; otherwise `null`. |
-| `peerConnection` | The underlying `RTCPeerConnection`. After the server lost the call and the client replaced it, this is the new one. |
-| `on(event, handler)` | Subscribes to an event and returns the unsubscribe function. Exceptions from `handler` are caught and ignored. |
-| `restart()` | Restarts ICE at once and renegotiates the same call. Throws `RealtimeMediaError` with reason `invalid_state` if the call is closed. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
-| `stats()` | Reads round-trip time, loss, jitter, packet counts, and the codec from `getStats()`. |
-| `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender's `RTCDTMFSender` (`insertDTMF`) as RFC 4733 telephone events, which the server reads with `Dtmf.ReadAsync`. Resolves when the browser has played the last tone (or after the expected time plus 2 s). `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30. Throws `RangeError` for anything else, and `RealtimeMediaError` with reason `dtmf_unavailable` when the call is closed, has no audio sender with DTMF, or cannot insert DTMF because telephone-event was not negotiated or the call is not sending. These errors are thrown when called, before a promise is returned. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
-| `close()` | Hangs up: sends `DELETE` with the call id (with `keepalive`), then closes the connection, stops a microphone this call opened, and removes the audio element it created. The hang-up is best effort: `unknown_call` and `network` errors are ignored, another refusal is emitted as `error`, at most two seconds are spent waiting for the reply, and the promise never rejects. A call without a `pc_id` sends no hang-up. A second call returns the same promise. Unless `closeOnPageHide` is `false`, the page going away closes the call the same way, without waiting for the reply. |
+| `remoteAudio`, `remoteVideo`, `remoteScreen` | The server's voice, camera or avatar, and screen, while it sends them; otherwise `null`. |
+| `localCamera`, `localScreen` | What this side captures, for a self view. |
+| `audioRefused`, `videoRefused` | True when the server rejected that kind. |
+| `peerConnection` | The underlying `RTCPeerConnection`; the new one after the client replaced a lost call. |
+| `on(event, handler)` | Subscribes and returns the unsubscribe function. Exceptions from `handler` are caught and ignored. |
+| `setCamera(value)`, `setMicrophone(value)` | Turn capture on or off. They take what the option takes. `true` opens what was used last. Off stops the track; a stream you passed in is detached, never stopped. The promise resolves when the server has the newest state; if turning on fails, the track is stopped and it rejects. |
+| `shareScreen()`, `stopScreenShare()` | Start and end a screen share. Call `shareScreen` from a click. The browser's own "Stop sharing" ends it too. |
+| `startPlayback()` | Plays after the browser refused to, from a click. |
+| `restart()` | Restarts ICE and renegotiates the same call. Throws `invalid_state` on a closed call. If the server answers `unknown_call`, replaces the call under the same id with `restart_pc: true`. |
+| `stats()` | Reads the call's statistics from `getStats()`. |
+| `sendDtmf(tones, durationMs = 100, gapMs = 70)` | Plays DTMF digits through the audio sender as RFC 4733 telephone events. `tones` takes `0` to `9`, `*`, `#`, `A` to `D`, and `,` for a two-second pause; `durationMs` is 40 to 6000 and `gapMs` at least 30, or it throws `RangeError`. Throws `dtmf_unavailable` when the call is closed, sends no audio, or negotiated no telephone-event. See [DTMF](/guides/dtmf#send-digits-from-the-browser). |
+| `close()` | Sends `DELETE` with the call id (with `keepalive`), closes the connection, stops what the call opened, and removes elements it created. Best effort, at most two seconds, never rejects. A second call returns the same promise. |
+
+A page with its own `RTCPeerConnection`, instead of this client, must add the camera section before the screen section and turn a camera off by changing `direction`; see [Video In Browser Calls](/guides/video-in-browser-calls#turning-video-on-and-off).
 
 ### Events
 
-`Events` is the call's internal event map; it is not exported.
-
 ```ts
-type Events = {
+export interface RealtimeCallEvents {
   state: RealtimeCallState;
-  track: MediaStream;
+  track: MediaEvent;
+  local: MediaEvent;
+  playback: PlaybackState;
   error: RealtimeMediaError;
-};
+}
+
+export interface MediaEvent {
+  kind: MediaKind;            // 'audio' | 'video' | 'screen'
+  stream: MediaStream | null;
+}
 ```
 
-| Event | Value | Fires when |
-| --- | --- | --- |
-| `state` | `RealtimeCallState` | The state changes. |
-| `track` | `MediaStream` | A remote track arrives. |
-| `error` | `RealtimeMediaError` | A trickled-candidate request or an automatic recovery attempt fails. |
+| Event | Fires when |
+| --- | --- |
+| `state` | The state changes. |
+| `track` | The server's media of a kind first arrives, and with `stream: null` when the server stops sending on it. A server that only stops writing changes nothing: the last picture stays. |
+| `local` | What this side captures changes, also when a camera is unplugged. |
+| `playback` | The browser refuses to play without a click (`'blocked'`), or plays (`'playing'`). |
+| `error` | A trickled-candidate request or an automatic recovery attempt fails, a hang-up is refused, or the server refuses a kind of media. |
+
+`RealtimeCallHandlers` is the `on` option: an optional handler for each event, subscribed before `connect` does anything.
 
 Every transition is described in
 [The Call Lifecycle](/clients/typescript/#the-call-lifecycle).
@@ -91,27 +120,40 @@ Every transition is described in
 
 ```ts
 export interface RealtimeCallOptions extends SignalingOptions {
-  microphone?: boolean | MediaTrackConstraints | MediaStream;
-  iceServers?: RTCIceServer[];
+  microphone?: MediaRequest;          // boolean | MediaTrackConstraints | MediaStream
+  camera?: MediaRequest;
+  receiveAudio?: boolean;
+  receiveVideo?: boolean;
+  videoElement?: HTMLVideoElement;
+  screenElement?: HTMLVideoElement;
   playback?: boolean | HTMLAudioElement;
+  on?: RealtimeCallHandlers;
+  iceServers?: RTCIceServer[];
   gatheringTimeoutMs?: number;
   reconnect?: ReconnectPolicy | false;
+  closeOnPageHide?: boolean;
   createPeerConnection?: (configuration: RTCConfiguration) => RTCPeerConnection;
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
-  closeOnPageHide?: boolean;
+  getDisplayMedia?: (options?: DisplayMediaStreamOptions) => Promise<MediaStream>;
 }
 ```
 
 | Member | Default | Description |
 | --- | --- | --- |
-| `microphone` | `true` | `true` asks for the microphone; constraints or a stream are used as given; `false` only receives. |
+| `microphone` | `true` | `true`, `getUserMedia` constraints, a stream, or `false`. A stream sends its first audio track. |
+| `camera` | `false` | The same, for the camera. |
+| `receiveAudio` | `true` | `false`: no audio section unless there is a microphone, and elements play muted. Set at `connect`. |
+| `receiveVideo` | `false` | Receive the server's camera or avatar, and its screen. Set at `connect`. |
+| `videoElement` | none | Plays the voice and the camera. No audio element is made. |
+| `screenElement` | none | Plays the server's screen. |
+| `playback` | `true` | A hidden audio element, or your own; `false`: the client plays nothing. |
+| `on` | none | Event handlers. |
 | `iceServers` | `[]` | STUN and TURN servers for the browser side. |
-| `playback` | `true` | `true` plays the remote audio through a hidden audio element; or pass your own element; `false` leaves it to you. |
-| `gatheringTimeoutMs` | `1000` | How long to gather candidates into the offer before sending it; later ones trickle. |
+| `gatheringTimeoutMs` | `1000` | How long to gather candidates into the offer; later ones trickle. |
 | `reconnect` | the `ReconnectPolicy` defaults | Automatic ICE restart after a drop; `false` turns it off. |
-| `closeOnPageHide` | `true` | Hangs up when the page goes away (`pagehide`: the tab closes, the page navigates or reloads), so the server ends the call at once as `RemoteHungUp` instead of when ICE consent lapses seconds later. The hang-up is sent with `keepalive` and the connection closes without waiting for the reply. `false` leaves the page lifecycle to you. |
-| `createPeerConnection` | `new RTCPeerConnection(configuration)` | Creates the peer connection; for tests and non-browser runtimes. |
-| `getUserMedia` | `navigator.mediaDevices.getUserMedia` | Opens the microphone; for tests and non-browser runtimes. |
+| `closeOnPageHide` | `true` | Hangs up when the page goes away (`pagehide`). |
+| `createPeerConnection` | `new RTCPeerConnection(configuration)` | For tests and non-browser runtimes. It must provide transceivers. |
+| `getUserMedia`, `getDisplayMedia` | the browser's | For tests and non-browser runtimes. |
 
 It also takes every member of `SignalingOptions`: `endpoint`, `headers`, and `fetch`.
 
@@ -137,26 +179,22 @@ Members you leave out keep their defaults.
 
 ```ts
 export interface RealtimeCallStats {
-  roundTripTime?: number;
-  packetsLost?: number;
-  jitter?: number;
-  packetsReceived?: number;
-  packetsSent?: number;
-  codec?: string;
+  roundTripTime?: number;          // seconds
+  audio: RealtimeAudioStats;
+  video: RealtimeVideoStats;       // the camera, or the server's avatar
+  screen: RealtimeVideoStats;
 }
 ```
 
-| Member | Read from |
+| Type | Members |
 | --- | --- |
-| `roundTripTime` | `roundTripTime` of the `remote-inbound-rtp` report |
-| `packetsLost` | `packetsLost` of the `inbound-rtp` report |
-| `jitter` | `jitter` of the `inbound-rtp` report |
-| `packetsReceived` | `packetsReceived` of the `inbound-rtp` report |
-| `packetsSent` | `packetsSent` of the `outbound-rtp` report |
-| `codec` | `mimeType` of the codec report named by the `inbound-rtp` report's `codecId` |
+| `RealtimeAudioStats` | `receivedPackets`, `lostPackets`, `droppedPackets`, `sentPackets`, `jitter?`, `codec?` |
+| `RealtimeVideoStats` | `inbound` (`RealtimeVideoInboundStats`) and `outbound`, with `source` (`RealtimeVideoSourceStats`) and `encodings`, a list of one `RealtimeVideoEncodingStats` |
+| `RealtimeVideoInboundStats` | `frames`, `droppedFrames`, `keyFrames`, `freezes`, `totalFreezesDuration`, `width?`, `height?`, `frameRate?`, `bitrate?`, `codec?` |
+| `RealtimeVideoSourceStats` | `frames`, `width?`, `height?`, `frameRate?` |
+| `RealtimeVideoEncodingStats` | `rid?`, `ssrc?`, `active`, `codec?`, `scalabilityMode?`, `frames`, `keyFrames`, `width?`, `height?`, `bitrate?`, `limitation?` |
 
-Reports whose `kind` is not `audio` are skipped. A member is absent when the browser does not
-report it.
+Times are in seconds. Counters are totals for the call and never go back. `bitrate` is measured between two `stats()` calls.
 
 ## RealtimeCallState
 
@@ -216,8 +254,8 @@ export type RealtimeMediaClientReason = 'network' | 'unexpected_response' | 'med
 | --- | --- |
 | `network` | No `fetch` is available, or the request could not be sent. |
 | `unexpected_response` | The response is not a problem body with a known reason, a success body is not JSON, or the browser produced no local description. |
-| `media_unavailable` | No microphone API is available, or the microphone could not be opened. |
-| `dtmf_unavailable` | The call cannot send DTMF now: it is closed, only receives, or negotiated no telephone-event. |
+| `media_unavailable` | A microphone, camera, or screen could not be opened, no capture API exists, or `connect` would offer nothing. |
+| `dtmf_unavailable` | The call cannot send DTMF now: it is closed, sends no audio, or negotiated no telephone-event. |
 
 ## SignalingOptions
 

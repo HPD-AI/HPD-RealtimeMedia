@@ -68,12 +68,18 @@ const plan = [
     ['Containers', 'guides/containers'],
     ['Native AOT', 'guides/native-aot']
   ]],
+  ['Video', [
+    ['Video In Browser Calls', 'guides/video-in-browser-calls'],
+    ['Avatars', 'guides/avatars'],
+    ['An Agent That Sees', 'guides/agent-that-sees'],
+    ['Record Video Calls', 'guides/record-video-calls'],
+    ['Send And Receive Video', 'guides/send-and-receive-video'],
+    ['Video Codecs And Payload Formats', 'guides/video-codecs-and-payload-formats']
+  ]],
   ['Media', [
     ['Codecs', 'guides/codecs'],
     ['Call Quality', 'guides/call-quality'],
     ['Feedback And Congestion Control', 'guides/feedback-and-congestion-control'],
-    ['Send And Receive Video', 'guides/send-and-receive-video'],
-    ['Video Codecs And Payload Formats', 'guides/video-codecs-and-payload-formats'],
     ['Resample Audio', 'guides/resample-audio'],
     ['Allocation-Free Audio', 'guides/allocation-free-audio']
   ]],
@@ -146,6 +152,7 @@ const plan = [
   ]],
   ['Changelog', [
     ['Changelog', 'changelog/index'],
+    ['Browser Video', 'changelog/2026-12-25-browser-video'],
     ['Video Pipeline', 'changelog/2026-12-24-video-pipeline'],
     ['Video Codecs And Payload Formats', 'changelog/2026-12-22-video-codecs-and-payload-formats'],
     ['TypeScript Client Hangs Up On Page Hide', 'changelog/2026-12-21-typescript-client-page-hide'],

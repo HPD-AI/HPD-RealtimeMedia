@@ -1,7 +1,7 @@
 # TypeScript Client
 
 This page covers everything in `@hpd/realtime-media-client` beyond
-[Call From The Browser](/getting-started/call-from-the-browser): every option, the call's states
+[Call From The Browser](/getting-started/call-from-the-browser): every option, camera and screen, the call's states
 and events, trickle, recovery, stats, errors, the low-level signaling functions, and testing. It
 is for app developers who build the calling page.
 
@@ -18,7 +18,7 @@ models). Every export is listed in the [TypeScript Client API](/reference/typesc
 
 ## Connect
 
-`RealtimeCall.connect` opens the microphone, creates the peer connection, sends the offer,
+`RealtimeCall.connect` opens the microphone, and the camera if you ask for it, creates the peer connection, sends the offer,
 and applies the answer:
 
 ```ts
@@ -35,7 +35,7 @@ call.on('state', state => console.log('state', state));
 
 The promise resolves once the answer is applied, usually while the state is still `connecting`.
 If anything fails before that, `connect` closes what it opened (the peer connection, and a
-microphone it opened) and rejects with a `RealtimeMediaError`.
+microphone or camera it opened) and rejects with a `RealtimeMediaError`.
 
 ## Options
 
@@ -48,6 +48,14 @@ microphone it opened) and rejects with a `RealtimeMediaError`.
 | `fetch` | `FetchLike` | the global `fetch` | The function that sends each request. |
 | `keepalive` | `boolean` | none | Passed to `fetch` as `keepalive` on every request. `close()` sets it for the hang-up whatever you pass. |
 | `microphone` | `boolean`, `MediaTrackConstraints`, or `MediaStream` | `true` | `true` asks for the microphone; constraints are passed as `audio`; a stream is sent as given; `false` only receives. |
+| `camera` | the same types | `false` | The camera, as `microphone`. |
+| `receiveAudio` | `boolean` | `true` | `false` offers no audio section unless there is a microphone, and elements play muted. |
+| `receiveVideo` | `boolean` | `false` | Receive the server's camera or avatar, and its screen. |
+| `videoElement` | `HTMLVideoElement` | none | Plays the voice and the camera. No audio element is made. |
+| `screenElement` | `HTMLVideoElement` | none | Plays the server's screen. |
+| `on` | `RealtimeCallHandlers` | none | Handlers subscribed before `connect` does anything. |
+| `getDisplayMedia` | `(options?: DisplayMediaStreamOptions) => Promise<MediaStream>` | the browser's | Opens a screen share. |
+| `closeOnPageHide` | `boolean` | `true` | Hangs up when the page goes away. |
 | `iceServers` | `RTCIceServer[]` | `[]` | STUN and TURN servers for the browser's peer connection. |
 | `playback` | `boolean` or `HTMLAudioElement` | `true` | `true` plays remote audio through a hidden `<audio>` element the call creates; an element is used instead; `false` leaves playback to you. |
 | `gatheringTimeoutMs` | `number` | `1000` | How long to gather candidates into the offer before sending it. Later candidates trickle. |
@@ -56,7 +64,7 @@ microphone it opened) and rejects with a `RealtimeMediaError`.
 | `reconnect.delayMs` | `number` | `500` | Wait before each attempt, doubled each time: 500, 1000, then 2000 ms by default. |
 | `reconnect.disconnectedGraceMs` | `number` | `2000` | How long `disconnected` may last before it counts as a drop. |
 | `createPeerConnection` | `(configuration: RTCConfiguration) => RTCPeerConnection` | `new RTCPeerConnection(configuration)` | Creates each peer connection. For tests and non-browser runtimes. |
-| `getUserMedia` | `(constraints: MediaStreamConstraints) => Promise<MediaStream>` | `navigator.mediaDevices.getUserMedia` | Opens the microphone. For tests and non-browser runtimes. |
+| `getUserMedia` | `(constraints: MediaStreamConstraints) => Promise<MediaStream>` | `navigator.mediaDevices.getUserMedia` | Opens the microphone and camera. For tests and non-browser runtimes. |
 
 A `reconnect` object you pass is merged over the defaults, so `{ attempts: 5 }` keeps the default
 `delayMs` and `disconnectedGraceMs`.
@@ -89,7 +97,7 @@ header with the same name replaces them.
 - `MediaTrackConstraints`: the call opens it with `{ audio: constraints }` and stops it on
   `close()`.
 - A `MediaStream`: the call sends its audio tracks and never stops them. You own the stream.
-- `false`: the call adds a receive-only audio transceiver and sends nothing.
+- `false`: the call sends no voice. It offers a receive-only audio section unless `receiveAudio` is `false` too.
 
 If no microphone API exists, or opening the microphone fails (for example, the user denies
 permission), `connect` rejects with reason `media_unavailable`.
@@ -106,12 +114,43 @@ await call.close();
 microphone.getTracks().forEach(track => track.stop());
 ```
 
+### Camera And Screen
+
+The server accepts video only when it enables it; see [Video In Browser Calls](/guides/video-in-browser-calls).
+
+```ts
+import { RealtimeCall } from '@hpd/realtime-media-client';
+
+const videoElement = document.querySelector<HTMLVideoElement>('#remote')!;
+const selfView = document.querySelector<HTMLVideoElement>('#self')!;
+const call = await RealtimeCall.connect({
+  camera: true,
+  receiveVideo: true,
+  videoElement,
+  on: {
+    local: ({ kind, stream }) => {
+      if (kind === 'video') selfView.srcObject = stream;
+    },
+  },
+});
+document.querySelector('#camera')!.addEventListener('click', () => void call.setCamera(!call.localCamera));
+document.querySelector('#share')!.addEventListener('click', () =>
+  void (call.localScreen ? call.stopScreenShare() : call.shareScreen()));
+```
+
+- `setCamera(value)` and `setMicrophone(value)` take what the options take. Off stops the track, so the camera light goes out. A stream you passed in is detached, never stopped. `true` opens what was used last.
+- `shareScreen()` must be called from a click. `stopScreenShare()` ends it, as does the browser's "Stop sharing".
+- Capture starts in the call that asks for it. Each promise resolves when the server has the newest state. If turning something on fails, its track is stopped and the promise rejects.
+- When the server rejects video, the call goes on as audio: the camera or screen is stopped, `videoRefused` is true, `error` raises `media_not_supported`, and `setCamera(true)` and `shareScreen()` reject with it. `audioRefused` is the same for audio. When the answer rejects everything, `connect` rejects.
+
 ### Playback
 
-When the remote track arrives, the call sets it as the `srcObject` of an audio element and calls
+When the server's voice arrives, the call sets it as the `srcObject` of an audio element and calls
 `play()`, ignoring a refusal. With `playback: true` it creates a hidden, `autoplay` element and
 appends it to `document.body`. With your own element, it uses that one. Playback is skipped when
 `playback` is `false` or no `document` exists.
+
+With `videoElement` or `screenElement`, those elements play. A browser may refuse to play without a click: the `playback` event says `'blocked'`; call `startPlayback()` from a click, and it says `'playing'`.
 
 `close()` removes an element the call created, and clears `srcObject` on either kind. The source
 notes that Chrome feeds remote WebRTC audio into Web Audio only while a media element plays it, so
@@ -159,7 +198,7 @@ With `reconnect: false`, the state follows the browser's `connectionState` direc
 and `failed` are reported as they are, no timer runs, and nothing restarts. A browser can move from
 `disconnected` back to `connected` on its own.
 
-A `failed` call is not closed. It still holds a microphone it opened and its audio element. Call
+A `failed` call is not closed. It still holds what it opened and its audio element. Call
 `close()` to release them.
 
 ## Events
@@ -170,14 +209,17 @@ handler is caught and ignored, so it cannot break the call.
 | Event | Value | Fires when |
 | --- | --- | --- |
 | `state` | `RealtimeCallState` | The state changes. Never twice in a row with the same value. |
-| `track` | `MediaStream` | A remote track arrives, after playback is attached. The stream is also in `call.remoteAudio`. A replacement peer connection fires it again. |
+| `track` | `{ kind, stream \| null }` | The server's `audio`, `video`, or `screen` media first arrives, and with `null` when the server stops sending on it. The stream is also in `remoteAudio`, `remoteVideo`, or `remoteScreen`. |
+| `local` | `{ kind, stream \| null }` | What this side captures changes. |
+| `playback` | `'blocked'` or `'playing'` | The browser refused to play, or plays. |
 | `error` | `RealtimeMediaError` | A `PATCH` with trickled candidates fails, an automatic recovery attempt fails, or the server refuses the hang-up with a reason other than `unknown_call`. Not for errors that `connect` or `restart` throw. |
 
 ```ts
 import { RealtimeCall } from '@hpd/realtime-media-client';
 
 const call = await RealtimeCall.connect({ playback: false });
-const stopWatching = call.on('track', stream => {
+const stopWatching = call.on('track', ({ kind, stream }) => {
+  if (kind !== 'audio') return;
   const element = document.querySelector<HTMLAudioElement>('#remote')!;
   element.srcObject = stream;
   void element.play();
@@ -254,7 +296,7 @@ recovery is still connecting uses the attempts that are left.
 If the call has ended on the server, a restart's offer is refused with `unknown_call`. The client
 then starts over under the same id:
 
-1. It creates a new peer connection, adds the same microphone tracks, and closes the old one. The
+1. It creates a new peer connection with the same sections and live tracks, and closes the old one. A camera or microphone it opened that ended meanwhile is opened again; a screen is not, since sharing needs a click. The
    old DTLS session ended with the server's call, so an ICE restart cannot reuse it.
 2. It sets `connecting` and posts a fresh offer with the same `pc_id` and `restart_pc: true`.
 3. The endpoint answers a new call under that id, so your server handler runs for a new call.
@@ -265,28 +307,15 @@ candidate does not trigger it; it arrives on the `error` event. See
 
 ## Stats
 
-`stats()` reads the peer connection's `getStats()` and returns a `RealtimeCallStats`. It skips
-reports whose `kind` is not `audio`.
-
-| Field | From report type | Browser field |
-| --- | --- | --- |
-| `roundTripTime` | `remote-inbound-rtp` | `roundTripTime` |
-| `packetsLost` | `inbound-rtp` | `packetsLost` |
-| `jitter` | `inbound-rtp` | `jitter` |
-| `packetsReceived` | `inbound-rtp` | `packetsReceived` |
-| `packetsSent` | `outbound-rtp` | `packetsSent` |
-| `codec` | the `codec` report that `inbound-rtp` names in `codecId` | `mimeType`, such as `audio/opus` |
-
-Values are passed through as the browser reports them. A field the browser does not report is
-left out.
+`stats()` reads the peer connection's `getStats()` and returns `{ roundTripTime, audio, video, screen }`. `audio` has `receivedPackets`, `lostPackets`, `droppedPackets`, `sentPackets`, `jitter`, and `codec`. `video` and `screen` each have `inbound` (frames, dropped frames, keyframes, freezes, size, frame rate, bitrate, codec) and `outbound`, with the captured `source` and an `encodings` list of one. Times are in seconds, counters never go back during a call, and `bitrate` is measured between two calls. The fields are in [RealtimeCallStats](/reference/typescript-client-api#realtimecallstats).
 
 ```ts
 import { RealtimeCall } from '@hpd/realtime-media-client';
 
 const call = await RealtimeCall.connect();
 const timer = setInterval(async () => {
-  const { roundTripTime, packetsLost, jitter, codec } = await call.stats();
-  console.log({ roundTripTime, packetsLost, jitter, codec });
+  const { roundTripTime, audio, video } = await call.stats();
+  console.log({ roundTripTime, lost: audio.lostPackets, jitter: audio.jitter, frames: video.inbound.frames });
 }, 5000);
 call.on('state', state => {
   if (state === 'closed') clearInterval(timer);
@@ -331,8 +360,8 @@ by the browser into the remote audio. See [DTMF](/guides/dtmf).
    `{ "pc_id": ... }`, with `keepalive` set so the request outlives the page, as when `close()`
    runs while the tab unloads. The server ends its call with `CallEnd.RemoteHungUp`, and the
    handler's token is canceled.
-2. It closes locally: it cancels a pending grace timer, closes the peer connection, stops a
-   microphone the call opened, removes an audio element it created, clears `srcObject` on its
+2. It closes locally: it cancels a pending grace timer, closes the peer connection, stops what
+   the call opened, removes an audio element it created, clears `srcObject` on its
    element, and sets `closed`.
 
 The hang-up is best effort. `close()` waits at most two seconds for the server's reply, then
@@ -496,11 +525,12 @@ const call = await RealtimeCall.connect({
 console.log(call.pcId, requests.length); // pc_test 1
 ```
 
-A fake peer connection needs the members the client uses: `addTrack`, `addTransceiver`,
-`restartIce`, `createOffer`, `setLocalDescription`, `setRemoteDescription`, `localDescription`,
-`iceGatheringState`, `connectionState`, `getStats`, `close`, and `addEventListener` and
-`removeEventListener` for the `icecandidate`, `icegatheringstatechange`, `connectionstatechange`,
-and `track` events. Dispatch those events to drive the call through its states.
+A fake peer connection needs the members the client uses: `addTransceiver`, `restartIce`,
+`createOffer`, `setLocalDescription`, `setRemoteDescription`, `localDescription`,
+`iceGatheringState`, `connectionState`, `close`, and `addEventListener` and
+`removeEventListener` for the `icecandidate`, `icegatheringstatechange`, and
+`connectionstatechange` events. The transceivers it returns give their sender and receiver, with
+`getStats` for `stats()`. Dispatch the events to drive the call through its states.
 
 In Node, the client skips playback because there is no `document`. It uses the global
 `MediaStream` to check a stream passed as `microphone`, and to wrap a remote track that arrives

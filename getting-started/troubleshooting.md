@@ -57,7 +57,7 @@ Chrome shows `connected` and the server's call is `Connected`, but you hear noth
 
 - **The page does not play the remote audio.** Chrome plays remote WebRTC audio only through a media element. Attach the remote stream to an `<audio autoplay>` element in `ontrack`. Start the call from a click, so Chrome allows playback.
 - **Nothing reaches the server.** Check `Audio.Statistics.ReceivedPackets` on the server's call, and `outbound-rtp` `packetsSent` in `chrome://webrtc-internals`. A muted or wrong input device sends silence. Pick the device in Chrome's site settings.
-- **Nothing comes back.** Check `inbound-rtp` `packetsReceived` in `chrome://webrtc-internals`. Frames written to `Audio.Outbound` before the call connects are dropped, not queued; the handler starts once the call connects, so this matters only with `HandlerStart` set to `Admitted`. When the negotiated direction does not send, `Audio.CanSend` is false and writes are dropped.
+- **Nothing comes back.** Check `inbound-rtp` `packetsReceived` in `chrome://webrtc-internals`. Frames written to `Audio.Outbound` before the call connects are dropped, not queued; the handler starts once the call connects, so this matters only with `HandlerStart` set to `Admitted`. When the negotiated direction does not send, `Audio.State.CanSend` is false and writes are dropped.
 
 ## Opus Is Not Offered
 

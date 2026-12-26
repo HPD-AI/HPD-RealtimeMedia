@@ -158,7 +158,7 @@ A sender is the W3C `RTCRtpSender` of one media section. It owns its SSRC and, p
 | `Kind` | `RtpMediaKind` | required | `Audio` or `Video`. |
 | `Ssrc` | `uint?` | null | The SSRC to send with; null picks a random one that differs from the transport's others. |
 | `Encodings` | `IReadOnlyList<RtpEncodingParameters>?` | null | The encodings, validated as W3C `addTransceiver` does. More than one throws `NotSupportedException("simulcast is not supported")`; a `ScalabilityMode` throws `NotSupportedException("scalability modes are not supported")`. |
-| `Clock` | `IRtpSenderClock?` | null | Where sender reports take their RTP timestamp from, so the NTP and RTP timestamps of a report name the same instant. `SetClock` changes it later. |
+| `Clock` | `IRtpSenderClock?` | null | Where sender reports take their RTP timestamp from, so the NTP and RTP timestamps of a report name the same instant. The transport calls `TryGetRtpTimestamp(timestamp, out rtpTimestamp)` with a timestamp of its `TimeProvider` (`RtpSender.TimeProvider`). `SetClock` changes it later. |
 | `Allocation` | `RtpAllocationParameters?` | null | What the sender asks of the bitrate allocator; null takes the defaults of its kind. See [The Bitrate Allocator](#the-bitrate-allocator). |
 
 | `RtpSender` member | Meaning |
@@ -234,7 +234,7 @@ An `RtpIncomingPacket` has the RTP `Header`, the `Payload` without padding, the 
 
 `RtpSenderParameters.Rtx` is an `RtpRtxParameters(PayloadType, RtxTime)`, or null for none. With it, and with `nack` negotiated on the sender's codec, the sender answers a NACK with an RTX packet on its own RTX SSRC; without it, with a resend on the media SSRC. RTX never travels in `AuxiliaryCodecs`. `RtpReceiverParameters.RemoteSources` is a list of `RtpRemoteSource(Ssrc, RtxSsrc, Rid)`: the media SSRCs the remote description names, each with the SSRC of its RTX stream when `a=ssrc-group:FID` pairs them. An RTX SSRC is no media source of its own, so it never appears in the list of media SSRCs.
 
-`RtpCodecParameters` is the W3C codec: `PayloadType` (0 to 127), `MimeType` (such as `audio/opus`), `ClockRate`, `Channels`, `SdpFmtpLine`, and `RtcpFeedback`. `IsRtx` says whether the format is RTX (RFC 4588), and `TryGetRtxParameters` reads its `apt` and `rtx-time` from the fmtp line. `RtpRtcpFeedback` has constants for the SDP tokens: `Nack`, `PictureLossIndication` (`nack pli`), `FullIntraRequest` (`ccm fir`), `TransportCc`, `ReceiverEstimatedMaximumBitrate` (`goog-remb`), and `CongestionControlFeedback` (`ack ccfb`). `RtpEncodingParameters` has `Rid`, `Active`, `MaxBitrate`, `MaxFramerate`, `ScaleResolutionDownBy`, `ScalabilityMode`, and `Codec`, with the meaning W3C WebRTC gives them. For audio, `ScaleResolutionDownBy`, `MaxFramerate`, and `ScalabilityMode` on an encoding are stripped, and a single encoding's rid is removed.
+`RtpCodecParameters` is the W3C codec with a number: it adds `PayloadType` (0 to 127) to `RtpCodec`, which has `MimeType` (such as `audio/opus`), `ClockRate`, `Channels`, `SdpFmtpLine`, and `RtcpFeedback`. `IsRtx` says whether the format is RTX (RFC 4588), and `TryGetRtxParameters` reads its `apt` and `rtx-time` from the fmtp line. `RtpRtcpFeedback` has constants for the SDP tokens: `Nack`, `PictureLossIndication` (`nack pli`), `FullIntraRequest` (`ccm fir`), `TransportCc`, `ReceiverEstimatedMaximumBitrate` (`goog-remb`), and `CongestionControlFeedback` (`ack ccfb`). `RtpEncodingParameters` has `Rid`, `Active`, `MaxBitrate`, `MaxFramerate`, `ScaleResolutionDownBy`, `ScalabilityMode`, and `Codec` (an `RtpCodec`), with the meaning W3C WebRTC gives them. For audio, `ScaleResolutionDownBy`, `MaxFramerate`, and `ScalabilityMode` on an encoding are stripped, and a single encoding's rid is removed.
 
 `RtpAudioMediaMap.CreateTransportParameters(sender, receiver)` builds these from a negotiated audio map; see [SDP Negotiation](/guides/sdp-negotiation#build-the-media-map). `RtpVideoMediaMap.CreateTransportParameters(sender, receiver)` does the same for [video](/reference/video-pipeline#media-map).
 
@@ -361,14 +361,18 @@ When an offer carries both `transport-cc` and `ack ccfb`, `transport-cc` wins; w
 | `PacingBitrate` | The rate the pacer runs at. |
 | `PaddingBitrate` | The rate of padding: zero unless a sender asks for it and the target allows it. |
 | `RoundTripTime` | The [round trip time](#round-trip-time) the controller uses. |
-| `LossFraction` | The loss fraction the loss estimate last used, from 0 to 1. |
+| `LossFraction` | The share of bytes lost in the congestion feedback of the last second, or without feedback in the last report blocks, from 0 to 1. With feedback it is a statistic only. |
 | `State` | `BandwidthState`: `Increasing`, `Holding`, `Decreasing`, `Probing`, or `NoFeedback`. |
 | `Limit` | `BandwidthLimit`: `Delay`, `Loss`, `RemoteLimit` (REMB), `Start`, or `Allocation`. |
 | `FeedbackMechanism` | The `RtpFeedbackMechanism` the estimate uses. |
 
 `State` is `NoFeedback` until the first congestion feedback arrives, and again when feedback stops while the transport sends. A transport starts its target at `Congestion.StartBitrate` (300 kbit/s), capped at twice the sum of its senders' maximum allocations, and the allocator bounds it: the target never exceeds twice the sum of the senders' maximum allocations, and `Limit` is `Start` until feedback says otherwise. A transport with one audio sender whose maximum is 64 kbit/s therefore holds 128 kbit/s with `NoFeedback`, and its pacing rate is that times the factor of 2.5. Until feedback arrives the target is no measurement of the path. After 500 ms of silence while sending, the controller holds the target; after one second it halves it once per second, down to the minimum, and it resumes from the held value when feedback returns.
 
-The estimate reacts as libwebrtc's send side does. Loss comes from the congestion feedback when there is one, otherwise from receiver report blocks, and a report older than 6 s is ignored. Up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls; one loss lowers it once, however many reports state it. Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
+The estimate reacts as libwebrtc's send side does. With congestion feedback, a model of the path tells the loss that the rate causes from the loss that is there anyway, so a path that loses 5% at random does not hold the rate down. With receiver reports only, up to 2% loss the target may rise, from 2% to 10% it holds, and above 10% it falls; a report older than 6 s is ignored.
+
+While the target is below what the senders can use, a probe looks for more every 5 to 10 s. When the path drops and leaves a queue of more than 100 ms, the target goes well below the delivered rate until the queue is gone. A pause of the link or of the receiver does not count as a drop.
+
+Probe clusters are never sent for audio alone, whose maximum allocation is below the start rate.
 
 ### The Bitrate Allocator
 
@@ -398,6 +402,8 @@ The breaker is RFC 8083. It stops the transport's RTP when the peer's RTCP stops
 
 A trip is an `RtpCircuitBreakerTrip(Reason, Action, TriggeringInterval, ReducedBitrate)`, read with `CircuitBreakerTrip`. `CircuitBreakerAction.ReduceRate` is possible only for the congestion breaker, when the target can fall to a tenth and stay above every enforced minimum: the transport cuts to that rate and pauses non-audio encodings, and a second trip after another interval stops. When no tenfold cut is possible (audio at its floor, or G.711), the transport stops at once. `Stop` ends RTP on the transport, drops what is queued, and raises `RtpTransportAlert.CircuitBreaker` through `Alert`. Stopping is final for the transport. `TriggeringInterval` is the least time a restart on the same 5-tuple waits (RFC 8083 section 4.5). Each trip is counted in `hpd.rtp.circuit_breaker.tripped` with its reason, and logged (events 5857, 5858, and 7020).
 
+With congestion feedback, a trip of the congestion breaker waits 2 s and has to still hold for the loss and round trip time the feedback shows then, because a report can arrive after the path has recovered. A cut ends once, for 2 s without a break, the feedback shows that the rate before it would not trip. Without feedback the reports decide alone, and the two timeouts never use it.
+
 A call decides what a stop means for it: a SIP call and a WebRTC call end with `media_congested`, and a LiveKit room rejoins. A `WebRtcPeerConnection` reports the stop as its `CircuitBreakerStopped` event. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control#the-circuit-breaker) for each route.
 
 ## Keying And Latching
@@ -408,7 +414,7 @@ A call decides what a stop means for it: a SIP call and a WebRTC call end with `
 | `RtpKeying.Sdes(material)` | SRTP keys from signaling (RFC 4568), with `UpdateKeyingAsync` covering a re-INVITE rekey and a grace of 2 s for the previous keys. |
 | `RtpKeying.Srtp(factory)` | SRTP from a protector factory. A peer connection hands its transport this keying when DTLS completes, and again on every DTLS re-handshake. |
 
-The SRTP replay window is set by the protector factory, per media kind: 64 for audio, with 1024 as the most the SRTP implementation takes (RFC 3711 section 3.3.2 sets 64 as a minimum).
+The SRTP replay window is set by the protector factory. A `WebRtcPeerConnection` uses 1024 packets, the most the SRTP implementation takes; SDES keying uses 64 unless its options say otherwise (RFC 3711 section 3.3.2 sets 64 as a minimum).
 
 `Latching` sends to the address the peer's valid packets come from, and `Inactivity` raises `RtpTransportAlert.MediaTimeout` when no RTP arrives. Both apply to any transport, but only SIP sets them: SIP has no consent mechanism, so the media timeout is the only way to detect a far end that never sends BYE. WebRTC and LiveKit transports set neither, because RTP silence is a normal state there (a muted track, `replaceTrack(null)`, DTX, an absent LiveKit publisher) and ICE consent freshness (RFC 7675) is their liveness signal. See [Firewalls And Ports](/guides/firewalls-and-ports#sip-media-and-nat) for the latching rules.
 
@@ -445,7 +451,11 @@ The SRTP replay window is set by the protector factory, per media kind: 64 for a
 | `goog-remb` on a receiving codec | answering a receiver estimated maximum bitrate request | Not answered: the transport does not generate REMB |
 | A two-byte-only header extension element without `extmap-allow-mixed` | that element | Left out and counted; not an error |
 
-The transport carries video. A [`WebRtcPeerConnection`](/reference/peer-connection) and calls refuse it, so video runs on a transport your application creates.
+The transport carries video: a [`WebRtcCall`](/reference/webrtc-call), a [`WebRtcPeerConnection`](/reference/peer-connection) with video codecs, and a transport your application creates all run it.
+
+## Capture Times
+
+`RtpCaptureTimeline`, one object for each call, maps what the call receives onto time since it connected, by the sender's clock. Call `Connected()` once, `CreateStream()` for each incoming stream, and `ResetRemote()` when the peer is replaced. Each `RtpCaptureStream` takes the stream's sender reports (`Observe(report, clockRate)`, from `RtpReceiver.TryGetRemoteSenderReport`), `Restart()` after a break, and `Map(rtpTimestamp, clockRate, out discontinuity)` returns the capture time, or null before the stream's first report. [`AudioPipelineOptions.CaptureTimeline`](/guides/audio-pipeline) and [`VideoPipelineOptions.CaptureTimeline`](/reference/video-pipeline#videopipelineoptions) use it.
 
 ## Logs And Metrics
 

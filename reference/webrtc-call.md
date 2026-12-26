@@ -4,7 +4,7 @@ Every public member of `WebRtcCall` and the RTP types it builds on: its options 
 
 | Type | Kind | Namespace | Summary |
 | --- | --- | --- | --- |
-| `WebRtcCall` | class | `HPD.Calls.WebRTC` | One WebRTC audio call: ICE, offer and answer, DTLS-SRTP, RTP, RTCP, and the codecs. |
+| `WebRtcCall` | class | `HPD.Calls.WebRTC` | One WebRTC call: ICE, offer and answer, DTLS-SRTP, RTP, RTCP, and the codecs of its audio and video. |
 | `WebRtcCallOptions` | record | `HPD.Calls.WebRTC` | Configures a WebRTC call. |
 | `RtpCall` | abstract class | `HPD.Calls.Rtp` | A call whose audio runs on an `AudioPipeline` over an `RtpTransport`. |
 | `RtpCallOptions` | abstract record | `HPD.Calls.Rtp` | Options every RTP call kind shares. |
@@ -22,7 +22,7 @@ public sealed class WebRtcCall : RtpCall
 
 A call is created by one of two static methods: `AnswerAsync` answers a peer's offer, and `OfferAsync` makes an offer whose answer goes to `AcceptAnswerAsync`. The constructor is private. A call from `AnswerAsync` has `Direction` `Inbound`, and one from `OfferAsync` `Outbound`. A [`WebRtcCallEndpoint`](/reference/webrtc-call-endpoint) creates calls with `AnswerAsync` and admits them into an [`CallHost`](/reference/call-host). A call you create yourself runs no handler, and ending it is up to you: call `HangUpAsync` or dispose it. Its `Route` is `webrtc` (`RouteName`).
 
-The call connects in the background as soon as both descriptions are known. `Audio.Inbound` and `Audio.Outbound` exist from the answer, or from the offer in the format of the first available codec, before the call connects, so you can wire audio up front. An answer can only narrow what was offered: a different codec is converted at the call's edge, and an answer that sends or receives in one direction only completes the other direction's endpoint (`Audio.CanSend`, `Audio.CanReceive`). Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
+The call connects in the background as soon as both descriptions are known. `Audio.Inbound` and `Audio.Outbound` exist from the answer, or from the offer in the format of the first available codec, before the call connects, so you can wire audio up front. An answer can only narrow what was offered: a different codec is converted at the call's edge, and an answer that sends or receives in one direction only leaves the other direction off (`Audio.State`). Inbound audio arrives once the call connects; outbound frames written before that are dropped, not queued. Await `WaitForConnectedAsync` to learn the outcome.
 
 WebRTC signaling carries no identity, so the call knows its parties only from the application: `AnswerAsync` and `OfferAsync` take `from` and `to`, which become `From` and `To` for the life of the call. `Audio.Playback.Accuracy` is `Sent`: `Audio.Playback.Played` is the audio the paced sender handed to the network; the peer's jitter buffer is not visible.
 
@@ -35,15 +35,32 @@ Local candidates are gathered before the description is written, so `LocalDescri
 | `NewId` | static method | Creates a random call id. |
 | `RouteName` | constant | `"webrtc"`: the `Route` of every WebRTC call. |
 | `AcceptAnswerAsync` | method | Applies the answer to an offer from `OfferAsync` and starts connecting. |
-| `RenegotiateAsync` | method | Answers a later offer from the peer, such as an ICE restart. |
+| `RenegotiateAsync` | method | Answers a later offer from the peer, such as an ICE restart or a camera turned on. |
+| `Media` | property | The kinds of media negotiated, or offered. |
 | `AddRemoteCandidateAsync` | method | Adds a trickled remote candidate. |
 | `LocalDescription` | property | The local SDP to send to the peer. |
-| `PeerConnection` | property | The call's bundled peer connection: ICE, DTLS, SRTP, and its one transceiver. |
+| `PeerConnection` | property | The call's bundled peer connection: ICE, DTLS, SRTP, and its transceivers. |
 | `Pipeline` | property | The running audio pipeline once connected, from `RtpCall`. |
 | `Transport` | property | The connection's RTP transport, from `RtpCall`. |
-| `Statistics` | property | The round-trip time from the pipeline, from `RtpCall`; the packet counts are `Audio.Statistics`. |
+| `Statistics` | property | Round-trip time, bit rates, and refused packets, from `RtpCall`; the audio counters are `Audio.Statistics`. |
 
-Inherited from [`Call`](/reference/call): `Id`, `Direction`, `From`, `To`, `Route`, `State`, `Failure`, `End`, `Audio.Inbound`, `Audio.Outbound`, `Audio.CanSend`, `Audio.CanReceive`, `Dtmf.CanSend`, `Audio.Playback`, `Audio.ReadAsync`, `Audio.PlayAsync`, `ReadStateChangesAsync`, `Dtmf.ReadAsync`, `Dtmf.SendAsync`, `Audio.ClearAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
+Inherited from [`Call`](/reference/call): `Id`, `Direction`, `From`, `To`, `Route`, `State`, `Failure`, `End`, `Audio.Inbound`, `Audio.Outbound`, `Audio.State`, `Video`, `Screen`, `PlayAsync`, `Dtmf.CanSend`, `Audio.Playback`, `Audio.ReadAsync`, `Audio.PlayAsync`, `ReadStateChangesAsync`, `Dtmf.ReadAsync`, `Dtmf.SendAsync`, `Audio.ClearAsync`, `WaitForConnectedAsync`, `WaitForEndAsync`, `HangUpAsync`, and `DisposeAsync`.
+
+### Video
+
+With `WebRtcCallOptions.Video` set, and a codec in its factory, `Video` and `Screen` are supported. Without it, every video section is rejected and none is offered.
+
+A call reads an offer's sections by kind and order, and each section keeps its role:
+
+| Section | Role |
+| --- | --- |
+| First audio | `Audio` |
+| Second audio | Answered `inactive`: kept for screen sound, which is not carried |
+| First video | `Video`, the camera |
+| Second video | `Screen` |
+| Any further one | Answered `inactive` |
+
+A stopped or refused section gives its role back to a later one. An offer needs at least one audio or video section the call can take, or it is refused with `NoCommonCodec`, so a call can be video only. Audio can be added later by a renegotiation. The camera shares the voice's media stream, and the screen has its own. `Connected` means the transport connected, not that media arrived.
 
 A WebRTC call carries DTMF as RFC 4733 telephone events. Its descriptions offer `telephone-event/48000` on payload type 110 beside Opus and `telephone-event/8000` on 126 beside PCMU and PCMA, with events `0-15`, and an answer keeps only the event types whose clock rate matches a chosen codec. Received events arrive through `Dtmf.ReadAsync` with `DtmfSource.Rfc4733` and a duration; `Dtmf.SendAsync` sends events on the negotiated payload type, and `Dtmf.CanSend` is true while the call sends with telephone-event negotiated (or, under `RtpDtmfMode.Auto`, on a G.711 call, as in-band tones). Set `TelephoneEvents = false` to offer none. See [DTMF](/guides/dtmf).
 
@@ -73,7 +90,7 @@ Answers a remote offer. `id` becomes the call's `Id`; null creates one with `New
 | `ArgumentException` | No codec in `options.Codecs` is available, which includes an empty list. |
 | `CallException` with `IceFailed` | Every port in `options.Ports` is in use; the message names the range. Or no local candidate was gathered within `GatheringTimeout`; the message reads `No local ICE candidate was gathered; with relay-only, check the TURN server.` |
 | `CallException` with `OfferRejected` | The offer could not be parsed, applied, or answered. |
-| `CallException` with `NoCommonCodec` | The offer has no audio section with a codec in `options.Codecs`, or the negotiated audio has no usable codec. |
+| `CallException` with `NoCommonCodec` | The offer has no audio or video section the call can take, or the negotiated audio has no usable codec. |
 | `CallException` with `InvalidState` | The local answer was not accepted. |
 
 When it throws after gathering, the call is closed first.
@@ -89,7 +106,7 @@ public static async Task<WebRtcCall> OfferAsync(
     CancellationToken cancellationToken = default)
 ```
 
-Creates an offer. `id` becomes the call's `Id`; null creates one with `NewId()`. `from` is this side and `to` the peer being called, when the application knows them. The call takes the ICE controlling role. It gathers local candidates for up to `options.GatheringTimeout` and writes the offer into `LocalDescription`. Send it to the peer, then pass the peer's answer to `AcceptAnswerAsync`. The call does not connect until then. See [Place A Call](/guides/place-a-call).
+Creates an offer. It has an audio section unless `options.OfferAudio` is false. With `options.Video`, it also has a section for the camera and one for the screen, all sending and receiving. `id` becomes the call's `Id`; null creates one with `NewId()`. `from` is this side and `to` the peer being called, when the application knows them. The call takes the ICE controlling role. It gathers local candidates for up to `options.GatheringTimeout` and writes the offer into `LocalDescription`. Send it to the peer, then pass the peer's answer to `AcceptAnswerAsync`. The call does not connect until then. See [Place A Call](/guides/place-a-call).
 
 **Returns** the call, in state `New`.
 
@@ -98,7 +115,8 @@ Creates an offer. `id` becomes the call's `Id`; null creates one with `NewId()`.
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `options` or `options.Dtls` is null. |
-| `ArgumentException` | No codec in `options.Codecs` is available, which includes an empty list. |
+| `ArgumentException` | No codec in `options.Codecs` is available, or `OfferAudio` is false and `Video` is null. |
+| `CallException` with `NoCommonCodec` | `OfferAudio` is false and the video codecs are not available. |
 | `CallException` with `IceFailed` | Every port in `options.Ports` is in use, or no local candidate was gathered within `GatheringTimeout`. |
 | `CallException` with `InvalidState` | The offer could not be written, or was not accepted as the local description. |
 
@@ -134,7 +152,7 @@ Applies the peer's answer to an offer from `OfferAsync`, applies the answer's ca
 public async Task<string> RenegotiateAsync(string offerSdp, CancellationToken cancellationToken = default)
 ```
 
-Answers a later offer from the peer on a connected call. An offer with new ICE credentials is an ICE restart: the call moves to a new path while audio keeps flowing on the old one. During the move `State` reads `Connecting`, then returns to `Connected`. A restart that fails leaves the call on its old path. Other changes apply to the running call. Candidates in the offer are added to the call.
+Answers a later offer from the peer, also one that arrives before the call connected. An offer with new ICE credentials is an ICE restart: the call moves to a new path while media keeps flowing on the old one. During the move `State` reads `Connecting`, then returns to `Connected`. A restart that fails leaves the call on its old path. Other changes, such as a camera turned on or off, a screen share, or audio added to a video call, apply to the running call. Candidates in the offer are added to the call.
 
 **Returns** the answer SDP to send back. `LocalDescription` is set to it as well.
 
@@ -144,10 +162,10 @@ Answers a later offer from the peer on a connected call. An offer with new ICE c
 | --- | --- |
 | `ArgumentNullException` | `offerSdp` is null. |
 | `ObjectDisposedException` | The call has ended or is ending. |
-| `CallException` with `InvalidState` | The call has not connected, or the local answer was not accepted. |
+| `CallException` with `InvalidState` | The first exchange of descriptions has not happened, or the call ended. |
 | `CallException` with `OfferRejected` | The offer could not be parsed, applied, or answered, or it carries no ICE credentials. |
-| `CallException` with `NoCommonCodec` | The offer shares no codec with `Codecs`. |
-| `CallException` with `RenegotiationRejected` | The offer changes the sending codec, which needs a new call. The call keeps running as before. |
+| `CallException` with `NoCommonCodec` | The offer has no section the call can take, or could not be answered. |
+| `CallException` with `RenegotiationRejected` | The offer changes the audio codec being sent after the call connected, which needs a new call. The call keeps running as before. |
 
 See [Restart And Recovery](/guides/restart-and-recovery).
 
@@ -200,7 +218,7 @@ The connection's [`RtpTransport`](/reference/rtp-transport), which counts RTCP, 
 public WebRtcPeerConnection PeerConnection { get; }
 ```
 
-The call's [`WebRtcPeerConnection`](/reference/peer-connection), with one audio transceiver. It runs ICE, the DTLS handshake, and SRTP, and the call's `Pipeline` runs on its transceiver's sender and receiver. Read it for what the call does not expose: `Handshake` (a `SecureHandshakeResult?` with `LocalRole` and `NegotiatedSrtpProfile`, null until DTLS completes), `LocalEndPoint` and `RemoteEndPoint` of the selected pair, `RejectedSrtpPackets`, and, on `Transceivers[0].Stream`, `NacksReceived` and `RetransmittedPackets`. The call reads the connection's events itself; do not call `ReadEventAsync`, `CreateOfferAsync`, or `SetRemoteOfferAsync` on it, and do not dispose it. The call disposes it when it ends.
+The call's [`WebRtcPeerConnection`](/reference/peer-connection), with a transceiver for each section. It runs ICE, the DTLS handshake, and SRTP, and the call's `Pipeline` runs on its transceiver's sender and receiver. Read it for what the call does not expose: `Handshake` (a `SecureHandshakeResult?` with `LocalRole` and `NegotiatedSrtpProfile`, null until DTLS completes), `LocalEndPoint` and `RemoteEndPoint` of the selected pair, `RejectedSrtpPackets`, and, on `Transceivers[0].Stream`, `NacksReceived` and `RetransmittedPackets`. The call reads the connection's events itself; do not call `ReadEventAsync`, `CreateOfferAsync`, or `SetRemoteOfferAsync` on it, and do not dispose it. The call disposes it when it ends.
 
 ### Statistics
 
@@ -208,7 +226,7 @@ The call's [`WebRtcPeerConnection`](/reference/peer-connection), with one audio 
 public override CallStatistics Statistics { get; }
 ```
 
-`RoundTripTime` comes from the peer's RTCP reports, and stays null until the call has sent RTP. The RTP packet counts are `Audio.Statistics.ReceivedPackets`, `DroppedPackets`, and `LostPackets`. All zero and null before the call connects. See [Call Quality](/guides/call-quality).
+A [`CallStatistics`](/reference/call#callstatistics). `RoundTripTime` comes from the peer's RTCP reports, and stays null until the call has sent RTP. The audio counters are `Audio.Statistics`, and the video counters `Video.Statistics` and `Screen.Statistics`. All zero and null before the call connects. See [Call Quality](/guides/call-quality).
 
 ## WebRtcCallOptions
 
@@ -224,6 +242,8 @@ public sealed record WebRtcCallOptions : RtpCallOptions
         [SrtpProtectionProfile.AeadAes128Gcm, SrtpProtectionProfile.Aes128CmHmacSha1_80];
     public TimeSpan GatheringTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public ILoggerFactory? LoggerFactory { get; init; }
+    public RtpVideoOptions? Video { get; init; }
+    public bool OfferAudio { get; init; } = true;
 }
 ```
 
@@ -238,7 +258,25 @@ The WebRTC level of the options, on top of [`RtpCallOptions`](#rtpcalloptions) a
 | `Certificate` | `X509Certificate2?` | null | The DTLS certificate. Null creates a fresh self-signed ECDSA P-256 certificate per call. |
 | `SrtpProfiles` | `IReadOnlyList<SrtpProtectionProfile>` | `AeadAes128Gcm`, `Aes128CmHmacSha1_80` | The SRTP profiles, in preference order. |
 | `GatheringTimeout` | `TimeSpan` | 5 seconds | How long gathering local candidates may take before the description is written with what was found. |
-| `LoggerFactory` | `ILoggerFactory?` | null | The loggers of calls created with these options and of the `WebRtcCallEndpoint` that admits them; null logs nothing. Calls log under `HPD.Calls.WebRTC.WebRtcCall`, the endpoint under `HPD.Calls.WebRTC.WebRtcCallEndpoint`, media sessions under `HPD.Audio.Rtp.AudioPipeline`, and candidate gathering under `HPD.Media.WebRTC.FullIceDatagramPathFactory`. In ASP.NET Core, `AddWebRtc` fills it from the application's services. See [Observability](/guides/observability). |
+| `LoggerFactory` | `ILoggerFactory?` | null | The loggers of calls created with these options and of the `WebRtcCallEndpoint` that admits them; null logs nothing. Calls log under `HPD.Calls.WebRTC.WebRtcCall`, the endpoint under `HPD.Calls.WebRTC.WebRtcCallEndpoint`, media sessions under `HPD.Audio.Rtp.AudioPipeline`, and candidate gathering under `HPD.Media.WebRTC.FullIceDatagramPathFactory`. Video pipelines log under `HPD.Video.Pipeline.VideoPipeline` (events 7200 to 7299). In ASP.NET Core, `AddWebRtc` fills it from the application's services. See [Observability](/guides/observability). |
+
+| `Video` | `RtpVideoOptions?` | null | How the call sends and receives video. Null rejects video sections and offers none. `RealtimeMediaDefaults.Video` is ready-made. |
+| `OfferAudio` | `bool` | true | Whether `OfferAsync` offers audio. False needs `Video`. It does not change how an offer is answered. |
+
+### RtpVideoOptions
+
+`HPD.Calls.Rtp.RtpVideoOptions`, a record.
+
+| Option | Type | Default | Effect |
+| --- | --- | --- | --- |
+| `Codecs` | `IVideoCodecFactory` | required | The video codecs. A factory with none leaves calls without video. |
+| `Send` | `VideoSendOptions` | `new()` | How the camera, or avatar, is sent. `PlayoutDelay` must be null. |
+| `ScreenSend` | `VideoSendOptions` | `new()` | How the screen is sent. |
+| `Playout` | `VideoPlayout` | `Immediate` | When received frames are delivered. |
+| `InboundFrameCapacity` | `int` | 3 | Frames that wait for the reader of each video. |
+| `MaxBitrate` | `long?` | null | The most camera and screen send together, in bit/s. With both, the screen gets two thirds. |
+
+`Validate()` checks the values. The `VideoSendOptions` members are in [Video Pipeline](/reference/video-pipeline#videopipelineoptions). The audio is sent at high priority, the screen at medium, and the camera at low.
 
 Inherited from `RtpCallOptions`: `Codecs`, `BindAddress`, `Ports`, `AdvertisedAddress`, `RtcpInterval`, `JitterBuffer`, `Scheduling`, `TelephoneEvents`, `Dtmf`, `ResamplerQuality`. Inherited from `CallOptions`: `Audio` (`CallAudioOptions`: `Audio.InboundAudioSink`, `Audio.InboundFrameCapacity`, `Audio.DetectInBandDtmf`).
 
@@ -266,7 +304,7 @@ public abstract class RtpCall : Call
 }
 ```
 
-The base of every call kind whose audio runs on an [`AudioPipeline`](/guides/audio-pipeline) over an [`RtpTransport`](/reference/rtp-transport). `Pipeline` and `Transport` are null until the call connects. `Statistics` carries the pipeline's `RoundTripTime`. `Audio.Statistics` is built from the pipeline's `ReceivedRtpPackets`, `DroppedRtpPackets`, and `LostRtpPackets`, plus the packets the transport refused before a receiver had them, and is all zero while `Pipeline` is null. `Dtmf.CanSend` is the pipeline's `CanSendDtmf`, false while `Pipeline` is null, and `Dtmf.SendAsync` runs the pipeline's `SendDtmfAsync`.
+The base of every call kind whose audio runs on an [`AudioPipeline`](/guides/audio-pipeline) over an [`RtpTransport`](/reference/rtp-transport). `Pipeline` and `Transport` are null until the call connects. `Statistics` carries the pipeline's `RoundTripTime`, the transport's bit rates, and `RefusedPackets`. `Audio.Statistics` is built from the pipeline's `ReceivedRtpPackets`, `DroppedRtpPackets`, and `LostRtpPackets`, and is all zero while `Pipeline` is null. `Dtmf.CanSend` is the pipeline's `CanSendDtmf`, false while `Pipeline` is null, and `Dtmf.SendAsync` runs the pipeline's `SendDtmfAsync`.
 
 A call kind passes the protected members to what it starts: `TelephoneEventHandler` as the pipeline's `TelephoneEventReceived` publishes each completed RFC 4733 event as a `DtmfEvent` with `DtmfSource.Rfc4733`; `TransportAlertHandler` as the transport's `Alert` calls `OnTransportAlert`, which fails the call with `CallFailure.MediaTimeout` on `RtpTransportAlert.MediaTimeout` and leaves `RtpTransportAlert.KeyExpired` to a call kind that negotiates keys. `PipelineInboundAudioSink` is the sink to give the pipeline as `Audio.InboundAudioSink`: it wraps `Audio.InboundAudioSink` and the in-band digit detector, and converts to the endpoints' format. `PublishOutOfBandDtmf` publishes a digit that arrived out of band, such as a data channel message, deduplicated against in-band digits when `Audio.DetectInBandDtmf` is on.
 
@@ -374,6 +412,7 @@ The presets:
 public static class RealtimeMediaDefaults
 {
     public static WebRtcCallOptions WebRtc { get; }
+    public static RtpVideoOptions Video { get; }
     public static IReadOnlyList<RtpAudioCodec> Codecs { get; }
     public static string? OpusVersion { get; }
 }
@@ -383,11 +422,12 @@ Ready-made settings, in the `HPD-RealtimeMedia` package.
 
 | Member | Description |
 | --- | --- |
-| `WebRtc` | Options for `WebRtcCall` and `WebRtcCallEndpoint` with `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs` from the `Codecs` property. Every other option keeps the record's default. A new instance is returned on each read; adjust it with `with { ... }`. |
+| `WebRtc` | Options for `WebRtcCall` and `WebRtcCallEndpoint` with `Dtls = BouncyCastleDtlsSrtpHandshake.ForCalls()` and `Codecs` from the `Codecs` property. Every other option keeps the record's default, so `Video` is null. A new instance is returned on each read; adjust it with `with { ... }`. |
+| `Video` | Video options with VP8 through libvpx. libvpx loads on the first call that uses them; if it does not load, those calls have no video. Turn video on with `RealtimeMediaDefaults.WebRtc with { Video = RealtimeMediaDefaults.Video }`. |
 | `Codecs` | Always Opus, then PCMU. The Opus entry's `IsAvailable` loads libopus, so where libopus does not load, for example on a platform without a bundled build, calls offer and accept PCMU alone. |
 | `OpusVersion` | The loaded libopus version, such as `libopus 1.5.2`, or null when Opus is unavailable. Reading it loads libopus. |
 
-Reading `WebRtc` or `Codecs` loads nothing. libopus loads once per process, the first time a call that lists the defaults' Opus writes its description, or when `OpusVersion` is read; the factory is shared by every call. Options whose `Codecs` you replace without the defaults' Opus never load it. Where it looks for libopus is in [Native libopus](/reference/native-libopus#how-the-library-is-found).
+Reading `WebRtc`, `Video`, or `Codecs` loads nothing. libopus loads once per process, the first time a call that lists the defaults' Opus writes its description, or when `OpusVersion` is read; the factory is shared by every call. Options whose `Codecs` you replace without the defaults' Opus never load it. Where it looks for libopus is in [Native libopus](/reference/native-libopus#how-the-library-is-found).
 
 ## Related
 

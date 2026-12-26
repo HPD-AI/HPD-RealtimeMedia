@@ -54,7 +54,7 @@ The number travels in the request body, not the URL, so it stays out of request 
 | Exception | When |
 | --- | --- |
 | `ArgumentException` | The route is unknown, no route is named while several can dial, a route is served by more than one endpoint, or a field is invalid for the route. The message lists the routes. |
-| `CallException` | The call was refused before anything was sent: `Busy` for the host's `MaxCalls`, a trunk's concurrency or calls-per-second limit, or no free RTP ports; `InvalidState` for an id in use; `MediaNotSupported` for a `Media` the route does not carry (video is not yet supported); on SIP, `NotAcceptable` for SRTP that the signaling may not carry keys for. |
+| `CallException` | The call was refused before anything was sent: `Busy` for the host's `MaxCalls`, a trunk's concurrency or calls-per-second limit, or no free RTP ports; `InvalidState` for an id in use; `MediaNotSupported` for a `Media` the route does not carry (no dialing route carries video); on SIP, `NotAcceptable` for SRTP that the signaling may not carry keys for. |
 | `InvalidOperationException` | A SIP endpoint is not started, or a carrier has no endpoint or public base URL. |
 
 ## Choosing A Route

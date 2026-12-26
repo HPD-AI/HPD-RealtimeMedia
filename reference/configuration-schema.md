@@ -221,6 +221,17 @@ Present turns real-time playout on.
 | `IcePolicy` | text | Which local candidates are gathered and paired: `All`, `HostOnly`, or `RelayOnly` (only relay candidates, so the host address is never sent). |
 | `IceTcp` | text | Whether ICE also runs over TCP to peers that listen for it (RFC 6544, active side): `Enabled` or `Disabled`. Default `Disabled`; browsers offer nothing to connect to. See [ICE-TCP](/guides/ice-tcp). |
 | `IceServers` | list | The STUN and TURN servers. |
+| `Video` | section | The video of the route's calls. Without it, video is off. |
+
+### WebRtc:Video
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `Enabled` | text | `true` turns video on with `RealtimeMediaDefaults.Video`, or keeps the options set in code; `false` turns it off. When unset, video is on only if code set it. |
+| `MaxFrameRate` | text | The most frames a second sent, 1 to 120, for the camera and the screen. |
+| `MaxBitrate` | text | The most the camera and screen send together, in bit/s, from 30000. |
+
+The values are checked even when `Enabled` is false.
 
 ### WebRtc:IceServers:n
 

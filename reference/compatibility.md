@@ -10,13 +10,13 @@ What HPD-RealtimeMedia has been verified against: browsers, carriers, SIP equipm
 | LiveKit | LiveKit server 1.13.11 (`livekit/livekit-server:v1.13.11 --dev`) in Docker: rooms, calls, data channels, ICE-TCP, recovery, the server API, and Chrome in a room; LiveKit SIP v1.26.0 with Asterisk 22 as the phone network. Re-verification at the pinned versions is pending; see [LiveKit Verification](#livekit-verification) | LiveKit Cloud, other server versions, LiveKit SIP with a carrier's trunk, browsers other than Chrome in a room |
 | TURN servers | coturn; the test suite's TURN server | Any other TURN server |
 | .NET | `net10.0`, `net11.0` | Earlier versions; the packages do not target them |
-| Operating systems | macOS arm64; Linux arm64 for some tests | macOS x64, Linux x64, Windows |
+| Operating systems | macOS arm64; Linux arm64 for some tests; Linux x64 for the video examples | macOS x64, Windows |
 | Native AOT | `osx-arm64`; `linux-arm64` for earlier layers only | `osx-x64`, `linux-x64`, `win-x64` |
 | Bundled libopus | Loaded on `osx-arm64` | Loading on the other four runtime identifiers |
-| Video | VP8 between two `VideoPipeline`s over an `RtpTransport`, on loopback | Video with any browser, LiveKit, or other implementation |
+| Video | VP8 between two `VideoPipeline`s over an `RtpTransport`, on loopback; browser calls with headless Chrome, see [Video In Chrome](#video-in-chrome) | Video with other browsers, a real camera, LiveKit, or other implementations |
 | Bundled libvpx | Loaded on `linux-x64` | Loading on the other four runtime identifiers |
 
-The browser runs were manual; there is no automated browser test.
+The browser runs below that are not about video were manual.
 
 ## Browsers
 
@@ -53,6 +53,19 @@ Not verified in Chrome:
 No other browser has been run against HPD-RealtimeMedia.
 
 A remote ICE-lite peer (`a=ice-lite` in its description), against which the call is controlling, is verified in the test suite only, with the test suite's own ICE-lite agent and descriptions. No other ICE-lite implementation has been run.
+
+## Video In Chrome
+
+The example programs of the video guides ran on Linux x64 against headless Google Chrome 158 on the same machine, with Chrome's fake camera and screen, using a plain `RTCPeerConnection`.
+
+| Scenario | Result |
+| --- | --- |
+| [Camera to the server](/guides/agent-that-sees) | 640 x 480 frames read from `call.Video` |
+| [Screen share to the server](/guides/agent-that-sees) | 1280 x 720 frames read from `call.Screen` |
+| [Avatar from the server](/guides/avatars) | 320 x 240 video and audio decoded by Chrome, 0 packets lost |
+| [Recording](/guides/record-video-calls) | Audio and video written to files of the same length |
+
+Not verified: a real camera or screen, a constrained or lossy network, and how well an avatar's lips match its voice as seen in the browser. No other browser has been run.
 
 ## Carriers
 
@@ -252,7 +265,7 @@ The Linux container had no .NET 10 runtime, so `net10.0` did not run on Linux. T
 | macOS arm64 | The full test suite, the Chrome runs, and the Native AOT smoke app | Passed |
 | Linux arm64 | The real-coturn tests, and Native AOT publish of an earlier smoke app, in a container | Passed |
 | macOS x64 | Nothing | Not verified |
-| Linux x64 | Nothing | Not verified |
+| Linux x64 | The [video examples](#video-in-chrome) against Chrome; the test suite did not run for this page | Partly verified |
 | Windows | Nothing | Not verified |
 
 ## Native AOT

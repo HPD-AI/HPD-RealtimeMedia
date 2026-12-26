@@ -1,10 +1,10 @@
 # WebRtcPeerConnection
 
-Every public member of `WebRtcPeerConnection`, the bundled WebRTC peer connection for audio, and the types around it. This page is for developers who run their own signaling, several audio streams on one connection, or a media server, below `WebRtcCall`. The connection carries audio; a video transceiver or video codec is refused (see [Audio Only](#audio-only)).
+Every public member of `WebRtcPeerConnection`, the bundled WebRTC peer connection for audio and video, and the types around it. This page is for developers who run their own signaling, several streams on one connection, or a media server, below `WebRtcCall`. The connection carries a kind of media when its `Codecs` list codecs of that kind (see [Audio And Video](#audio-and-video)).
 
 | Type | Kind | Summary |
 | --- | --- | --- |
-| `WebRtcPeerConnection` | class | One ICE path, one DTLS association, SRTP per SSRC, and any number of audio transceivers (RFC 8829 JSEP, RFC 8843 BUNDLE, RFC 5764 DTLS-SRTP). |
+| `WebRtcPeerConnection` | class | One ICE path, one DTLS association, SRTP per SSRC, and any number of audio and video transceivers (RFC 8829 JSEP, RFC 8843 BUNDLE, RFC 5764 DTLS-SRTP). |
 | `WebRtcPeerConnectionOptions` | record | Configures a connection; validated by `Create`. |
 | `WebRtcTransceiver` | class | One m-line: its mid, directions, `Sender` and `Receiver`, codec preferences, and negotiation. |
 | `WebRtcTransceiverInit` | record | Describes a transceiver to add: `Kind`, `Direction`, `SendEncodings`, and more. |
@@ -56,7 +56,7 @@ using HPD.Media.WebRTC;
 
 public sealed class SrtpProvider : IWebRtcPacketProtectorFactoryProvider
 {
-    // The library's SRTP for the keys DTLS exported (RFC 3711, RFC 7714), with the replay window of the media kind.
+    // The library's SRTP for the keys DTLS exported (RFC 3711, RFC 7714), with the replay window the connection asks for (1024 packets).
     public IPacketProtectorFactory Create(SrtpProtectionMaterial material, int replayWindowSize) =>
         new SrtpPacketProtectorFactoryBuilder().Create(material, new SrtpPacketProtectionOptions { ReplayWindowSize = replayWindowSize });
 }
@@ -104,7 +104,7 @@ public static class PeerConnections
 | --- | --- | --- | --- |
 | `Dtls` | `Func<DtlsRole, ISecureHandshake>` | required | Creates the DTLS-SRTP handshake for the role the first exchange decides (RFC 5763 section 5). `BouncyCastleDtlsSrtpHandshake.ForCalls()` is the library's. |
 | `Srtp` | `IWebRtcPacketProtectorFactoryProvider` | required | Turns the exported keys into packet protectors. |
-| `Codecs` | `RtpCodecCapabilities` | required | The codecs every transceiver offers and accepts, in preference order (`Audio`, a list of `RtpCodecCapability`). Payload types are numbered by the connection (a `PayloadType` you set is kept when free) and stay stable. At least one audio codec that is not telephone-event, comfort noise, RED, FEC, or RTX. Video entries are refused (see [Audio Only](#audio-only)). `WebRtcTransceiver.SetCodecPreferences` orders or narrows them per transceiver. |
+| `Codecs` | `RtpCodecCapabilities` | required | The codecs every transceiver offers and accepts, in preference order (`Audio` and `Video`, lists of `RtpCodecCapability`; `Video` is empty by default). Payload types are numbered by the connection (a `PayloadType` you set is kept when free) and stay stable. At least one audio codec that is not telephone-event, comfort noise, RED, FEC, or RTX. `WebRtcTransceiver.SetCodecPreferences` orders or narrows them per transceiver. |
 | `HeaderExtensions` | `IReadOnlyList<RtpHeaderExtensionCapability>` | `RtpHeaderExtensionCapability.Standard` | The header extensions the connection registers, once for the whole connection: `Standard` offers `ssrc-audio-level`, `sdes:mid`, and the draft-01 transport sequence number, and answers (never offers) `transport-wide-cc-02` and `abs-send-time`. One identifier space, kept across renegotiations. See [Header Extensions](#header-extensions). |
 | `Transport` | `WebRtcTransportOptions` | `new()` | The options of the connection's [`RtpTransport`](/reference/rtp-transport): `MaxPacketSize`, `Pacer`, `Congestion`, `FeedbackMechanism`, `Rtcp`, `UnknownSsrc`, `AudioReceiveCapacity`, and `VideoReceiveCapacity`. It has no `Inactivity`: see [Liveness](#liveness). See [Transport Options](#transport-options). |
 | `FormatRules` | `SdpFormatRules` | required | The per-format SDP rules the negotiation uses, keyed by encoding name. `AudioSdpFormatRules.Default` is the audio set, and `AudioSdpFormatRules.WithRtx` adds the RTX rules. |
@@ -140,7 +140,7 @@ public static class PeerConnections
 | `Rtcp` | `RtpRtcpOptions` | `new()` | The report interval and the session bandwidth. |
 | `UnknownSsrc` | `RtpUnknownSsrcOptions` | `new()` | How RTP of SSRCs nothing names yet is held and dropped. |
 | `AudioReceiveCapacity` | `int` | 256 | How many received packets each audio receiver buffers; 1 to 65,536. |
-| `VideoReceiveCapacity` | `int` | 2048 | The same for a video receiver. The connection refuses video transceivers. |
+| `VideoReceiveCapacity` | `int` | 2048 | The same for a video receiver. |
 
 `FeedbackMechanism` governs what an offer carries. An answer keeps the mechanism the peer offered, transport-wide feedback first when it offers both and the connection did not negotiate one before. The connection logs the choice for the bundle (event 5760).
 
@@ -189,14 +189,14 @@ A transceiver is one m-line, the W3C `RTCRtpTransceiver`. `AddTransceiver` gives
 
 | `WebRtcTransceiverInit` member | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `Kind` | `RtpMediaKind` | required | `Audio`. `Video` throws `NotSupportedException("video media is not supported")`. |
+| `Kind` | `RtpMediaKind` | required | `Audio` or `Video`. A kind without codecs in `Codecs` throws `NotSupportedException`. |
 | `Direction` | `SdpMediaDirection` | `SendRecv` | The direction this side wants: `SendRecv`, `SendOnly`, `RecvOnly`, or `Inactive`. |
 | `StreamIds` | `IReadOnlyList<string>` | empty | The stream ids of `a=msid` (RFC 8830); `-` when empty. Written only with a `TrackId`. |
 | `TrackId` | `string?` | null | The track id of `a=msid`, or none. A media server can match a published track by it. |
 | `SendEncodings` | `IReadOnlyList<RtpEncodingParameters>?` | null | The sender's encodings, as in W3C `addTransceiver`. One encoding at most: more throw `NotSupportedException("simulcast is not supported")`, and `ScalabilityMode` throws `NotSupportedException("scalability modes are not supported")`. |
 | `LocalSsrc` | `uint?` | null | The SSRC to send with; null picks one. `AddTransceiver` throws `ArgumentException` when another transceiver uses it. |
 
-On a `WebRtcTransceiver`, `Mid`, `Kind`, `Msid`, and the `Sender` and `Receiver` are fixed. `Direction` can be set: on a negotiated transceiver it raises `NegotiationNeeded`; on one a pending remote offer added, it decides how `CreateAnswerAsync` answers. `CurrentDirection` is the negotiated direction, null before an exchange covered the transceiver. `SetCodecPreferences(codecs)` orders or narrows the codecs of this transceiver's next descriptions, from the connection's `Codecs`. `Stop()` ends its sender and receiver and rejects its m-line (port 0) from the next description on; the m-section is then recycled. `IsStopping` and `IsStopped` say where it is; `IsStopped` is also true when the peer rejected it. `IsRemoteOffered` says a remote offer created it, and `CanAccept` whether the pending offer's m-line for it can be accepted (a usable DTLS setup and a codec in common with the connection's `Codecs`). `RejectionReason` is `NoCommonCodec` for an m-line this side answered with port 0 for lack of a codec.
+On a `WebRtcTransceiver`, `Mid`, `Kind`, `Msid`, and the `Sender` and `Receiver` are fixed. `Direction` can be set: on a negotiated transceiver it raises `NegotiationNeeded`; on one a pending remote offer added, it decides how `CreateAnswerAsync` answers. `CurrentDirection` is the negotiated direction, null before an exchange covered the transceiver. `SetStreams(streamIds)` sets the `a=msid` streams of what this side sends, as W3C `setStreams` does. `SetCodecPreferences(codecs)` orders or narrows the codecs of this transceiver's next descriptions, from the connection's `Codecs`. `Stop()` ends its sender and receiver and rejects its m-line (port 0) from the next description on; the m-section is then recycled. `IsStopping` and `IsStopped` say where it is; `IsStopped` is also true when the peer rejected it. `IsRemoteOffered` says a remote offer created it, and `CanAccept` whether the pending offer's m-line for it can be accepted (a usable DTLS setup and a codec in common with the connection's `Codecs`). `RejectionReason` is `NoCommonCodec` for an m-line this side answered with port 0 for lack of a codec.
 
 `Negotiation` holds the latest exchange: `LocalSection` and `RemoteSection` (the two m-lines), `LocalRole` (`Offerer` or `Answerer`), `Direction`, `Generation`, `Extensions` (the negotiated `RtpHeaderExtension` list), `Codec` (the codec the sender sends with), `RemoteSources` (the peer's `RtpRemoteSource` list: each SSRC with its RTX SSRC when `a=ssrc-group:FID` pairs them), `CanReceive`, and `CanSend`. Build the audio media map from it, as [Audio Pipeline](/guides/audio-pipeline#run-on-a-peer-connection-transceiver) shows.
 
@@ -281,7 +281,7 @@ public static class Answering
 }
 ```
 
-`SetRemoteOfferAsync` updates the transceivers of m-lines it knows, matches an offered m-section to a transceiver you added, creates a transceiver for each new audio m-line (in `Added`), stops the transceivers of m-lines the peer rejected, and answers a video m-line with port 0 (`RejectionReason` `NoCommonCodec`; not an exception). A new transceiver is answered `Inactive` unless you set its `Direction` before `CreateAnswerAsync`. `Status` is `Success`, `Glare`, `InvalidDescription`, `InvalidState`, or `Closed`; `IceRestart` says the offer restarts ICE.
+`SetRemoteOfferAsync` updates the transceivers of m-lines it knows, matches an offered m-section to a transceiver you added, creates a transceiver for each new media m-line it has codecs for (in `Added`), stops the transceivers of m-lines the peer rejected, and answers an m-line without a codec in common with port 0 (`RejectionReason` `NoCommonCodec`; not an exception). A new transceiver is answered `Inactive` unless you set its `Direction` before `CreateAnswerAsync`. `Status` is `Success`, `Glare`, `InvalidDescription`, `InvalidState`, or `Closed`; `IceRestart` says the offer restarts ICE.
 
 `CreateAnswerAsync` answers each audio m-line with its transceiver's direction, the codecs both sides share in the peer's payload types, and the peer's extension identifiers, and rejects every other m-line. The answer carries `a=extmap-allow-mixed` only when the offer did, and it answers a direction qualifier on an offered extension in reverse (RFC 8285 section 7). It takes the DTLS client role (`a=setup:active`) for an `actpass` offer. It throws `InvalidOperationException` when no remote offer is applied or no m-line can be accepted. The answering side is ICE controlled, unless the peer is ICE-lite.
 
@@ -474,19 +474,18 @@ A codec capability that lists `RtpRtcpFeedback.Nack` is offered and accepted wit
 - **RTX.** With `FormatRules` set to `AudioSdpFormatRules.WithRtx`, which `WebRtcCall` and LiveKit rooms use, an offered RTX format (RFC 4588) whose `apt` names a chosen codec is answered, and resends then go out on the RTX SSRC. The connection never offers RTX for audio. `AudioSdpFormatRules.Default`, which SIP also uses, has no RTX rules.
 - **Congestion feedback.** With `transport-cc` and the transport sequence number negotiated, both directions carry transport-wide feedback every 50 to 100 ms, and `AvailableOutgoingBitrate` becomes non-null once the first feedback arrives. See [Feedback And Congestion Control](/guides/feedback-and-congestion-control).
 
-## Audio Only
+## Audio And Video
 
-The connection carries audio. Video is refused where it would start, with the same reason each time:
+Codecs are `RtpCodecCapability` values, which extend `RtpCodec` with `Kind`, `CanEncode`, and `CanDecode` (both true by default). A section lists the codecs of its direction: a codec that cannot be encoded is not offered for sending only. Video codecs are offered with RTX (`a=ssrc-group:FID`). Payload types are numbered from 96 to 127, then 35 to 63, and keep their meaning once agreed or used by the peer.
 
 | Where | What happens |
 | --- | --- |
-| `AddTransceiver` with `Kind = RtpMediaKind.Video` | `NotSupportedException("video media is not supported")`. |
-| `WebRtcPeerConnectionOptions.Codecs` with video entries | `ArgumentException` with the same reason, from `Create`. |
-| A remote offer's video m-section | Answered with port 0 and `RejectionReason` `NoCommonCodec`; no exception. |
+| `AddTransceiver` with a kind that has no codecs | `NotSupportedException`. |
+| A remote offer's m-section without a codec in common, such as any video section when `Codecs.Video` is empty | Answered with port 0 and `RejectionReason` `NoCommonCodec`; no exception. |
 | More than one entry in `SendEncodings` | `NotSupportedException("simulcast is not supported")`. |
 | `ScalabilityMode` on an encoding | `NotSupportedException("scalability modes are not supported")`. |
 
-A peer connection carries no video. [Send And Receive Video](/guides/send-and-receive-video) runs it on a transport you create.
+The connection moves RTP packets. To encode and decode video on a transceiver, run a [`VideoPipeline`](/reference/video-pipeline) on its sender and receiver. A [`WebRtcCall`](/reference/webrtc-call) does this for you.
 
 ## CNAME
 

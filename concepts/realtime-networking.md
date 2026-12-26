@@ -133,11 +133,11 @@ block about the audio the call sends, or null before one arrives:
 
 `Audio.Statistics.ReceivedPackets` counts RTP packets that decoded and were delivered as frames, or,
 with a jitter buffer, that passed their checks and were buffered on arrival; the pipeline calls it
-`ReceivedRtpPackets`. `Audio.Statistics.DroppedPackets` (the pipeline's `DroppedRtpPackets`, plus the
-packets the transport refused) counts RTP packets the call threw away:
+`ReceivedRtpPackets`. `Audio.Statistics.DroppedPackets` (the pipeline's `DroppedRtpPackets`) counts audio packets the call threw away.
+`Statistics.RefusedPackets` counts the packets the transport refused before any media got them:
 
 - SRTP rejected them: authentication failed, or the packet was a duplicate or fell behind the
-  64-packet replay window (counted in `Transport.Statistics.RejectedSrtpPackets`).
+  replay window, 1024 packets on WebRTC and LiveKit calls and 64 on SIP calls (counted in `Transport.Statistics.RejectedSrtpPackets`).
 - They were not valid RTP, or their payload type is not in the payload map.
 - No decoder could be made for their codec, or the codec's sample rate or channel count differs
   from the call's inbound format.

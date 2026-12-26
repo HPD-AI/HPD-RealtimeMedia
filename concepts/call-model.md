@@ -18,11 +18,12 @@ Call
  +-- State, Failure, End                 where the call is
  +-- Media            CallMediaKinds     what the call carries
  +-- Audio            CallAudio          frames in, frames out, playback
+ +-- Video, Screen    CallVideo          camera and screen frames
  +-- Dtmf             CallDtmf           digits in, digits out
  +-- HangUpAsync, WaitForEndAsync        ending it
 ```
 
-`Audio` and `Dtmf` are never null. A direction a call does not carry has a completed endpoint: reads end at once and writes are dropped.
+`Audio`, `Video`, `Screen`, and `Dtmf` are never null. Their endpoints stay open until the call ends, also while the call does not carry that direction: a reader waits, and writes are not sent.
 
 ```csharp
 using HPD.Audio.Primitives;
@@ -64,9 +65,10 @@ app.Run();
 | `Id`, `Direction`, `From`, `To`, `Route` | Who the call is between and how it arrived. `From` and `To` are `CallParty?`; see [Call Identity](/guides/call-identity). |
 | `State`, `Failure`, `End`, `ReadStateChangesAsync`, `WaitForConnectedAsync`, `WaitForEndAsync` | The state, why the call failed or ended, and ways to wait. |
 | `HangUpAsync`, `DisposeAsync` | End the call. |
-| `Statistics` | `CallStatistics`: the round-trip time. |
+| `Statistics` | `CallStatistics`: the round-trip time, the path's bit rates, and refused packets. |
 | `Media` | `CallMediaKinds`: what the call carries. |
-| `Audio`, `Dtmf` | The two members below. |
+| `PlayAsync(audio, video)` | Plays a voice and a picture in step. See [Avatars](/guides/avatars). |
+| `Audio`, `Video`, `Screen`, `Dtmf` | The members below. |
 
 ### What Is On call.Audio
 
@@ -75,14 +77,29 @@ app.Run();
 | Member | Meaning |
 | --- | --- |
 | `Inbound`, `Outbound` | The decoded audio from the peer, and the sink for audio to send. |
-| `CanReceive`, `CanSend` | Whether the negotiated direction carries each way. |
+| `State`, `ReadStatesAsync(ct)` | `CallAudioState`: whether the call can receive and send now, and each change. |
 | `ReadAsync(ct)` | Reads the inbound frames until the call ends. |
 | `PlayAsync(source)`, `PlayAsync(samples, format)` | Plays audio in real time, resampled to the call's format. |
 | `Playback` | What the listener has heard: `Played`, `Queued`, marks, and events. |
 | `ClearAsync`, `PauseAsync`, `Resume` | Drop queued audio and report where the cut fell; pause and resume playback. |
-| `Statistics` | `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, `LostPackets`, and the nullable `AvailableBitrate` and `TargetBitrate`. |
+| `Statistics` | `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, and `LostPackets`. |
 
 The call-wide options of the audio are on `CallOptions.Audio` (`CallAudioOptions`): `InboundAudioSink`, `InboundFrameCapacity`, and `DetectInBandDtmf`. [Call Options](/guides/call-options) lists them.
+
+### What Is On call.Video And call.Screen
+
+`Video` is the camera, or your avatar. `Screen` is a screen share. Each is a `CallVideo`:
+
+| Member | Meaning |
+| --- | --- |
+| `IsSupported` | Whether the route and your options allow video. It does not change during a call. |
+| `State`, `ReadStatesAsync(ct)` | `CallVideoState`: what the call can receive and send now, and each change. |
+| `ReadAsync(ct)`, `Inbound` | The peer's frames. |
+| `Outbound` | The sink for frames to send. |
+| `RequestKeyFrame()` | Asks the peer for a keyframe. |
+| `Statistics` | `VideoStatistics`: frames, sizes, rates, and what limits the video sent. |
+
+[Video In Browser Calls](/guides/video-in-browser-calls) shows them at work.
 
 ### What Is On call.Dtmf
 
@@ -90,11 +107,11 @@ The call-wide options of the audio are on `CallOptions.Audio` (`CallAudioOptions
 
 ## Media Kinds
 
-`call.Media` is a `CallMediaKinds` flags value with `None`, `Audio`, and `Video`. It says what the call **carries**. Every route in this release carries `Audio`, so `call.Media` is `Audio` and `call.Audio` is a working endpoint.
+`call.Media` is a `CallMediaKinds` flags value with `None`, `Audio`, and `Video`. A WebRTC call reports the kinds it negotiated, or offers. `SipCall`, `CarrierCall`, and `LiveKitCall` carry `Audio`.
 
-Calls carry no video: not from a browser, a LiveKit room, or SIP. There is no `call.Video`. The value `Video` exists so that code written against `CallMediaKinds` does not change when calls carry it, and a request for it is refused:
+Only browser calls (WebRTC) carry video, and only when the route has video options. See [Video In Browser Calls](/guides/video-in-browser-calls). LiveKit calls and phone calls carry no video: `call.Video.IsSupported` is false.
 
-- `ICallFrontEnd` and `ICallDialer` each have a `Media` property that says what the route's calls carry.
+- `ICallFrontEnd` and `ICallDialer` each have a `Media` property that says what the route's calls carry. The WebRTC route says `Audio | Video` when its calls have video options.
 - A `CallDialRequest` has a `Media` property, `Audio` by default. When a request names a kind the route does not carry, `DialAsync` throws a `CallException` with `CallFailure.MediaNotSupported`, and nothing is sent. On the wire the reason is `media_not_supported` (see [Failure Reasons](/reference/failure-reasons)). A request that names no media throws `ArgumentException`.
 
 ## Routes
@@ -108,7 +125,7 @@ A route is how a call arrives. Each one builds its own `Call` subtype and keeps 
 | `sip:{trunk}` or `sip` | `SipCall` | RTP over an `RtpTransport` negotiated with SIP. |
 | a LiveKit route name | `LiveKitCall` | RTP over an `RtpTransport` on a room's peer connection. |
 
-The three RTP routes derive from `RtpCall`, which holds one `RtpTransport` and the `AudioPipeline` that runs audio on it. Cast to a call kind only for its own members, such as `SipCall.Info` or `CarrierCall.CarrierStatistics`. Code that reads `Audio`, `Dtmf`, `State`, and `HangUpAsync` runs on all of them. `HPD-Calls` references no RTP or WebRTC package, so a handler library written against `Call` carries none of them.
+The three RTP routes derive from `RtpCall`, which holds one `RtpTransport` and the `AudioPipeline` that runs audio on it. Cast to a call kind only for its own members, such as `SipCall.Info` or `CarrierCall.CarrierStatistics`. Code that reads `Audio`, `Dtmf`, `State`, and `HangUpAsync` runs on all of them. Code that reads `Video` also runs on all of them, and waits where there is none. `HPD-Calls` references no RTP or WebRTC package, so a handler library written against `Call` carries none of them.
 
 ## Where To Learn More
 

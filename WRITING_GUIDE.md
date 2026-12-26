@@ -455,7 +455,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   `call.PeerConnection.Handshake` (`SecureHandshakeResult?`: `LocalRole`, `NegotiatedSrtpProfile`). Never write
   `DtlsSrtpKeying` outside `changelog/`.
 - **Peer connection** (code and tests). `WebRtcPeerConnection` (`HPD.Media.WebRTC`) is the bundled connection every
-  `WebRtcCall` runs on (`call.PeerConnection`): one ICE path, one DTLS association, SRTP per SSRC, audio
+  `WebRtcCall` runs on (`call.PeerConnection`): one ICE path, one DTLS association, SRTP per SSRC, audio and video
   transceivers with mids `"0"`, `"1"`, ... never reused, Unified Plan with BUNDLE, rtcp-mux, trickle, `a=msid`,
   `a=ssrc` cname, `ssrc-audio-level` (id 1) and `sdes:mid` (id 4) extensions registered once for the connection,
   session-level `a=extmap-allow-mixed` in an offer, generic NACK (the transport keeps the last 512 audio packets in plaintext and
@@ -466,8 +466,7 @@ from the code and tests. Use them as stated, and keep pages consistent with them
   until the new one is selected; `SetIceServers` applies at the next restart. Unusable remote candidates (not UDP, such as ICE-TCP
   `tcp`, or unparsable) are ignored in descriptions (`IgnoredCandidateCount`, event 5737) and in
   `AddRemoteCandidateAsync` (event 5735), never thrown or refused. The transport writes the connection's CNAME into the RTCP of
-  every sender. Video is refused with `NotSupportedException("video media is not supported")`; write that video is not yet
-  supported, and never that it is. Verified between HPD peers in the test suite; the peer connection on its own is not verified against a browser or a media server by these docs.
+  every sender. Video is carried when `Codecs.Video` lists codecs; simulcast and scalability modes are refused. Verified between HPD peers in the test suite; the peer connection on its own is not verified against a browser or a media server by these docs.
 
 ## Pages already written
 

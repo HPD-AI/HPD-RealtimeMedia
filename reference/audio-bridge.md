@@ -40,7 +40,7 @@ Checks the legs and returns the running bridge before any audio moves. The bridg
 | Exception | When |
 | --- | --- |
 | `ArgumentNullException` | `first` or `second` is null. |
-| `ArgumentException` | The legs are the same call; a leg does not receive into `Audio.Inbound` (`Audio.CanReceive` is false, or its options set `Audio.InboundAudioSink`, which leaves `Audio.Inbound` completed) or does not send (`Audio.CanSend` is false); or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
+| `ArgumentException` | The legs are the same call; a leg does not receive into `Audio.Inbound` (`Audio.State.CanReceive` is false, or its options set `Audio.InboundAudioSink`, which leaves `Audio.Inbound` completed) or does not send (`Audio.State.CanSend` is false); or a leg's audio is not 16-bit PCM, mono or stereo, at 8, 16, 24, 32, 44.1, or 48 kHz. |
 | `ArgumentOutOfRangeException` | `MaxQueuedLatency` is not positive. |
 
 ### RunAsync

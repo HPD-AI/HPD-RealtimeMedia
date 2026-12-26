@@ -6,6 +6,10 @@ Every public member of `Call`, the base class of every call, and the types it us
 | --- | --- | --- | --- |
 | `Call` | abstract class | `HPD.Calls` | One call of any kind: its identity, state, failure, end, media, audio, and DTMF. |
 | `CallAudio` | sealed class | `HPD.Calls` | The audio of a call: frames in and out, playback, and counters. |
+| `CallVideo` | sealed class | `HPD.Calls` | One video of a call, camera or screen: frames in and out, state, and counters. |
+| `CallAudioState`, `CallVideoState` | record structs | `HPD.Calls` | What a call can receive and send now. |
+| `VideoStatistics` and its parts, `VideoQualityLimitation` | records, enum | `HPD.Calls` | The counters of one video. |
+| `CallVideoRoute` | sealed class | `HPD.Calls` | What a call kind drives one video with. |
 | `CallDtmf` | sealed class | `HPD.Calls` | The DTMF of a call: digits in and digits out. |
 | `CallMediaKinds` | flags enum | `HPD.Calls` | The kinds of media a call or route carries: `None`, `Audio`, `Video`. |
 | `CallParty` | record | `HPD.Calls` | One side of a call: number, URI, display name, or application identity. |
@@ -20,7 +24,7 @@ Every public member of `Call`, the base class of every call, and the types it us
 | `CallFailure` | enum | `HPD.Calls` | Why a call or a call operation failed. |
 | `CallException` | class | `HPD.Calls` | A failed call operation, with the reason. |
 | `CallEnd` | enum | `HPD.Calls` | Why a call ended. |
-| `CallStatistics` | record struct | `HPD.Calls` | A snapshot of a call's counters: the round-trip time. |
+| `CallStatistics` | record struct | `HPD.Calls` | A snapshot of the counters that belong to no one kind of media. |
 | `AudioStatistics` | record struct | `HPD.Calls` | A snapshot of a call's audio packet counters. |
 | `DtmfDigit` | enum | `HPD.Calls` | A DTMF key, valued by its RFC 4733 event code. |
 | `DtmfSource` | enum | `HPD.Calls` | Where a received DTMF digit came from. |
@@ -38,7 +42,7 @@ All of them are in the `HPD-Calls` package, which depends on `HPD-Audio.Primitiv
 public abstract class Call : IAsyncDisposable
 ```
 
-One call of any kind. `From`, `To`, and `Route` say who it is between, `Media` says what it carries, `Audio` and `Dtmf` hold its audio and its digits, `State` follows the connection, and `HangUpAsync` or disposal ends it. `Audio` and `Dtmf` are never null. The audio endpoints exist before the call is admitted, are never null, and stay the same objects for the whole call, so a handler or an `AudioBridge` can wire them up front. Inbound audio arrives once media flows; outbound frames are dropped, not queued, until the call kind opens its outbound path: when the call connects, or earlier for early media the call kind starts on purpose.
+One call of any kind. `From`, `To`, and `Route` say who it is between, `Media` says what it carries, `Audio`, `Video`, `Screen`, and `Dtmf` hold its audio, video, and digits, `State` follows the connection, and `HangUpAsync` or disposal ends it. `Audio`, `Video`, `Screen`, and `Dtmf` are never null. The audio endpoints exist before the call is admitted, are never null, and stay the same objects for the whole call, so a handler or an `AudioBridge` can wire them up front. Inbound audio arrives once media flows; outbound frames are dropped, not queued, until the call kind opens its outbound path: when the call connects, or earlier for early media the call kind starts on purpose.
 
 Code that needs a kind's own members casts: `WebRtcCall` for `LocalDescription` and renegotiation, `RtpCall` for `Pipeline` and `Transport`, [`CarrierCall`](/reference/carrier-call) for `Info` and `CarrierStatistics`, [`SipCall`](/reference/sip-call) for `Info`, hold, and transfer. Identity needs no cast. See [Call Model](/concepts/call-model).
 
@@ -141,7 +145,7 @@ Why the call ended, or null while it runs. A failure sets it to `Failed`. Otherw
 public virtual CallMediaKinds Media { get; }
 ```
 
-What the call carries, as a `CallMediaKinds` value. Every call kind of this release returns `CallMediaKinds.Audio`. Video is not yet supported. See [CallMediaKinds](#callmediakinds).
+What the call carries, as a `CallMediaKinds` value. A `WebRtcCall` returns the kinds it negotiated, or offers. Every other call kind returns `CallMediaKinds.Audio`. See [CallMediaKinds](#callmediakinds).
 
 ### Audio
 
@@ -150,6 +154,46 @@ public CallAudio Audio { get; }
 ```
 
 The call's audio. It is never null. See [CallAudio](#callaudio).
+
+### Video And Screen
+
+```csharp
+public CallVideo Video { get; }
+public CallVideo Screen { get; }
+```
+
+The camera, or avatar, video, and the screen-share video. Neither is ever null. `IsSupported` says whether the route and your options allow it. See [CallVideo](#callvideo).
+
+### PlayAsync With Video
+
+```csharp
+public Task<AudioPlaybackResult> PlayAsync(IAudioSource audio, IVideoSource video, CancellationToken cancellationToken = default)
+```
+
+Plays a voice and its picture in step: `audio` to `Audio` as `Audio.PlayAsync` plays it, and the frames of `video` to `Video`, each as the audio it belongs to leaves. [Avatars](/guides/avatars) shows it.
+
+| Case | Behavior |
+| --- | --- |
+| A frame's `CaptureTime` | Counts from the first audio sample of this call. The frame leaves when that sample does, and its `CaptureTime` is then set to the time it leaves, on the machine's monotonic clock. |
+| Several frames are due | Only the newest is sent. |
+| A later frame has no `CaptureTime` | It is skipped. |
+| The video ends first | The last picture stays. |
+| The audio ends first | The playback ends, and later frames are not sent. |
+| `ClearAsync`, cancellation, the call ending | Both stop. |
+| `Audio.PauseAsync` | Both pause until `Audio.Resume`. |
+| The call cannot send video | The audio plays; frames are read and disposed. |
+| The call can send video but not audio | The picture runs by the machine's clock, and the result reports nothing played. |
+| The video source fails | The exception is thrown once the audio has played. |
+
+Meanwhile, writes to `Video.Outbound` are taken and dropped. Every frame read is disposed exactly once, and neither source is disposed. The end cancels the pending video read and waits up to 100 ms for it. `IVideoSource.ReadAsync` must not block the calling thread. Run one playback at a time.
+
+When a sample leaves depends on `Audio.Playback.Accuracy`: with `Sent` on WebRTC it is when its packet goes to the network.
+
+| Exception | When |
+| --- | --- |
+| `ArgumentException` | The first frame has no `CaptureTime`. When that frame was ready at the start, no audio was queued; otherwise the audio has played. |
+| `NotSupportedException` | The audio format cannot be converted to the call's. |
+| `CallException` | The call has ended, or sends neither audio nor video. |
 
 ### Dtmf
 
@@ -165,7 +209,7 @@ The call's DTMF digits. It is never null. See [CallDtmf](#calldtmf).
 public abstract CallStatistics Statistics { get; }
 ```
 
-A snapshot of the call's counters: the round-trip time. The audio packet counters are `Audio.Statistics`. Every field is zero or null before media runs. Read it as often as you like; each read builds a new snapshot. See [CallStatistics](#callstatistics) and [Call Quality](/guides/call-quality).
+A snapshot of the counters that belong to no one kind of media: the round-trip time, the path's bit rates, and refused packets. The packet counters of audio are `Audio.Statistics`, and each video has its own. Every field is zero or null before media runs. Read it as often as you like; each read builds a new snapshot. See [CallStatistics](#callstatistics) and [Call Quality](/guides/call-quality).
 
 ### ReadStateChangesAsync
 
@@ -214,7 +258,7 @@ Completes when the call reaches `Failed` or `Closed`, whichever comes first. It 
 public ValueTask HangUpAsync(CallEnd reason = CallEnd.HungUp, CancellationToken cancellationToken = default)
 ```
 
-Ends the call: stops media and releases its network resources. `reason` becomes `End` when the call has no reason yet. `Audio.Inbound` completes, `Audio.Outbound` stops accepting frames, a pending `WaitForConnectedAsync` throws `InvalidState`, and `State` becomes `Closed`. Every call after the first returns the same task. `cancellationToken` does not stop the teardown, which always completes.
+Ends the call: stops media and releases its network resources. `reason` becomes `End` when the call has no reason yet. `Audio.Inbound` completes, `Audio.Outbound` stops accepting frames, the video readers end, a pending `WaitForConnectedAsync` throws `InvalidState`, and `State` becomes `Closed`. Every call after the first returns the same task. `cancellationToken` does not stop the teardown, which always completes.
 
 ### DisposeAsync
 
@@ -238,7 +282,8 @@ protected virtual bool CanSendDtmfCore { get; }
 protected abstract AudioStatistics ReadAudioStatistics();
 protected abstract ValueTask OnClosingAsync();
 protected void CreateAudioEndpoints(AudioFormat pcm, bool canReceive, bool canSend);
-protected void RestrictAudioDirections(bool canReceive, bool canSend);
+protected void SetAudioDirections(bool canReceive, bool canSend);
+protected CallVideoRoute SupportVideo(CallVideo video, int inboundFrameCapacity = 3);
 protected void AttachOutbound(IAudioSink? sink, IAudioPlaybackTracker? playback = null);
 protected void OpenOutbound();
 protected void SetConnected();
@@ -257,8 +302,9 @@ protected bool ResumeOutboundAudioForCallKind();
 | `TimeProvider` | The clock `Audio.PlayAsync` paces with; `TimeProvider.System` unless the call kind returns its own. |
 | `ReadAudioStatistics` | The call kind's audio counters, which `Audio.Statistics` returns. |
 | `CanSendDtmfCore`, `SendDtmfCoreAsync` | What `Dtmf.CanSend` and `Dtmf.SendAsync` run. A call kind that can send digits overrides both. |
-| `CreateAudioEndpoints` | Creates `Audio.Inbound` (or wires `Options.Audio.InboundAudioSink`) and `Audio.Outbound` in one PCM format, before the call is admitted. A direction the call does not carry gets a completed endpoint. It runs once per call; a second call throws `InvalidOperationException`. |
-| `RestrictAudioDirections` | Narrows the directions once negotiation shows fewer, such as an answer that only receives. The stopped direction's endpoint completes; the endpoints stay the same objects. A direction cannot be widened again. |
+| `CreateAudioEndpoints` | Creates `Audio.Inbound` (or wires `Options.Audio.InboundAudioSink`) and `Audio.Outbound` in one PCM format, before the call is admitted. It runs once per call; a second call throws `InvalidOperationException`. |
+| `SetAudioDirections` | Sets the audio directions that run now, as negotiated. A direction can go off and come back; the endpoints stay the same objects. |
+| `SupportVideo` | Enables `Video` or `Screen` for a route that carries it, once, before the call starts connecting. Returns a [`CallVideoRoute`](#callvideoroute). Both directions are off until `SetState` says otherwise. |
 | `AttachOutbound` | Sets where `Audio.Outbound` frames go once the outbound path is open, or null for nowhere. A later call replaces the target, such as a replacement pipeline, and keeps the gate's state. `Audio.Playback` follows the sink's timeline when it implements `IAudioPlaybackTracker` (or `playback`, when the sink wraps the tracking sink in a conversion); otherwise audio counts as played when handed to the sink. Replacing or detaching the sink resolves pending marks as `Cleared`. |
 | `OpenOutbound` | Opens the outbound path. Before it, frames are dropped even with a sink attached, so a call kind can attach its media early (to receive early media, say) without the application being heard. Opening an open path does nothing. `WebRtcCall` and `CarrierCall` open it when they connect; `SipCall` opens it when it connects or starts early media, so an outbound SIP call never sends audio before the 200 OK. |
 | `PublishDtmf` | Delivers one received digit to every `Dtmf.ReadAsync` reader. |
@@ -270,13 +316,13 @@ protected bool ResumeOutboundAudioForCallKind();
 public sealed class CallAudio
 ```
 
-The audio of one call, as `call.Audio` returns it: the decoded audio from the peer, the sink for audio to send, playback, and the audio counters. The endpoints exist before the call is admitted and stay the same for the whole call. A direction the call does not carry (`CanReceive`, `CanSend`) has an endpoint that is completed: reads end and writes are dropped.
+The audio of one call, as `call.Audio` returns it: the decoded audio from the peer, the sink for audio to send, playback, and the audio counters. The endpoints exist before the call is admitted and stay the same for the whole call. Directions come and go during a call (`State`). The endpoints stay: while the call does not receive, a reader waits, and while it does not send, what is written is dropped.
 
 | Member | Kind | Summary |
 | --- | --- | --- |
 | `Inbound` | property | Decoded audio from the peer. |
 | `Outbound` | property | The sink for audio to send. |
-| `CanReceive`, `CanSend` | property | Which directions the call carries, as negotiated. |
+| `State`, `ReadStatesAsync` | property, method | Which directions run now, and each change. |
 | `Statistics` | property | A snapshot of the audio counters. |
 | `Playback` | property | What the listener has heard of the outbound audio. |
 | `ReadAsync` | method | Reads the peer's audio until the inbound side completes. |
@@ -293,7 +339,7 @@ public IAudioSource Inbound { get; }
 
 Decoded audio from the peer, as 16-bit PCM frames in the call's format. It buffers up to `CallAudioOptions.InboundFrameCapacity` frames and drops frames beyond that. It completes when the call closes, so a reader takes the frames that already arrived and then sees `HasFrame` false. A host closes a call as soon as it fails, so under a host the read loop also finishes on failure. `Audio.ReadAsync` reads it as an `await foreach`.
 
-It is never null. When `CallOptions.Audio.InboundAudioSink` is set, or the call does not receive (`Audio.CanReceive` false), it is a source that is already completed. It throws `InvalidOperationException` only for a call kind that has not created its endpoints; every call kind creates them before the call is admitted. See [Audio Frames](/concepts/audio-frames).
+It is never null. When `CallOptions.Audio.InboundAudioSink` is set, it is a source that is already completed. While the call does not receive (`State.CanReceive` false), a reader waits, and the first frame after it receives again has `AudioFrameFlags.Discontinuity`. It throws `InvalidOperationException` only for a call kind that has not created its endpoints; every call kind creates them before the call is admitted. See [Audio Frames](/concepts/audio-frames).
 
 ### Outbound
 
@@ -313,16 +359,16 @@ Once the path is open, the call kind's outbound path decides queuing. An RTP cal
 
 The sink also implements `IClearableAudioSink` (from `HPD.Audio.Primitives`): `QueuedDuration` is the audio waiting to be sent, and `ClearAsync` drops it, as `Audio.ClearAsync` does. Without a queue, `QueuedDuration` is zero and clearing does nothing.
 
-It is never null. When the call does not send (`Audio.CanSend` false), it is completed and drops what is written.
+It is never null. While the call does not send (`State.CanSend` false), what is written is dropped.
 
-### CanReceive And CanSend
+### State And ReadStatesAsync
 
 ```csharp
-public bool CanReceive { get; }
-public bool CanSend { get; }
+public CallAudioState State { get; }
+public IAsyncEnumerable<CallAudioState> ReadStatesAsync(CancellationToken cancellationToken = default)
 ```
 
-Whether the call receives and sends audio, as negotiated. A one-way negotiation, such as an answer that only receives, sets one of them false; the endpoint for that direction stays and is completed. A direction never widens again during the call.
+`CallAudioState` has `CanReceive`, whether the peer is sending audio to this side as negotiated, and `CanSend`, whether it is receiving from this side. Both are false before the call kind creates its endpoints. `ReadStatesAsync` gives the current state and then each change until the call closes. Any number of readers can read at once.
 
 ### Statistics
 
@@ -330,7 +376,7 @@ Whether the call receives and sends audio, as negotiated. A one-way negotiation,
 public AudioStatistics Statistics { get; }
 ```
 
-A snapshot of the audio counters, as an `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, `LostPackets`, and the two bitrates, `AvailableBitrate` and `TargetBitrate`. See [AudioStatistics](#audiostatistics).
+A snapshot of the audio counters, as an `AudioStatistics`: `ReceivedPackets`, `DroppedPackets`, and `LostPackets`. See [AudioStatistics](#audiostatistics).
 
 ### Playback
 
@@ -346,7 +392,7 @@ What the listener has heard of `Audio.Outbound`: the audio played and still queu
 public IAsyncEnumerable<AudioFrame> ReadAsync(CancellationToken cancellationToken = default)
 ```
 
-Reads `Audio.Inbound` until the call's inbound side completes: when the call ends, or at once when `Audio.CanReceive` is false. Each frame is valid until the next `MoveNextAsync`. One reader at a time. It throws `InvalidOperationException` when `CallAudioOptions.InboundAudioSink` is set, since the sink receives the frames.
+Reads `Audio.Inbound` until the call's inbound side completes: when the call ends. While the call does not receive, it waits. Each frame is valid until the next `MoveNextAsync`. One reader at a time. It throws `InvalidOperationException` when `CallAudioOptions.InboundAudioSink` is set, since the sink receives the frames.
 
 ```csharp
 await foreach (AudioFrame frame in call.Audio.ReadAsync(ct))
@@ -369,7 +415,7 @@ Plays a source, or interleaved PCM16 samples, to the peer in real time. The audi
 | `ArgumentNullException` | `source` is null. |
 | `ArgumentException` | `samples` does not hold whole sample frames of `format`. |
 | `NotSupportedException` | The format cannot be converted, such as an unsupported rate; the message names it. |
-| `CallException` with `InvalidState` | The call ended before the playback started, or `Audio.CanSend` is false. |
+| `CallException` with `InvalidState` | The call ended before the playback started, or `Audio.State.CanSend` is false. A playback that is already running goes on unheard when sending stops. |
 
 The result is an [`AudioPlaybackResult`](#audioplaybackresult): how much of this playback's audio played, and how it ended. `AudioSources.Tone`, `AudioSources.Silence`, and `WavAudioSource` (in `HPD.Audio.Primitives`) make sources to play. [Play Audio](/guides/play-audio) shows them.
 
@@ -414,6 +460,66 @@ public bool Resume()
 ```
 
 Ends the pause `PauseAsync` made: each paused playback sends the audio it kept, then goes on reading its source, paced as at its start. It returns true when a pause by `PauseAsync` was in effect and has ended, and does nothing when not paused. It is synchronous because the paused playbacks do the sending on their own schedule, and any failure surfaces from their `PlayAsync`.
+
+## CallVideo
+
+```csharp
+public sealed class CallVideo
+```
+
+One video of one call, as `call.Video` or `call.Screen` returns it. The endpoints stay the same for the whole call.
+
+| Member | Description |
+| --- | --- |
+| `IsSupported` | Whether the route carries this video and the application enabled it. It does not change during a call. |
+| `State` | A `CallVideoState`. See below. |
+| `ReadStatesAsync(ct)` | The current state, then each change, until the call closes. When `IsSupported` is false it ends after the first. Any number of readers. |
+| `Inbound` | An `IVideoSource` of the peer's frames. It ends when the call ends. |
+| `ReadAsync(ct)` | The same frames as an `IAsyncEnumerable<OwnedVideoFrame>`. The reader disposes each exactly once. `Inbound` and `ReadAsync` share one reader; a second throws `InvalidOperationException`. It ends without an exception when the call ends. |
+| `Outbound` | An `IVideoSink` for the frames to send. `TryWrite` takes a borrowed `VideoFrame`, which is copied, or an `OwnedVideoFrame`, which the sink keeps when it returns true. |
+| `RequestKeyFrame()` | Asks the peer for a keyframe. Does nothing while nothing is received. |
+| `Statistics` | A `VideoStatistics` snapshot. |
+
+Behavior:
+
+- **Writing.** `TryWrite` returns false when the video is not supported, the call ended or failed, or sending failed for good. A refused owned frame stays the writer's. While the call cannot send, only the newest frame is kept, and it is sent as a keyframe when sending starts. During `PlayAsync` with video, writes to `Video.Outbound` are taken and dropped.
+- **Reading.** Up to the route's inbound capacity (3 by default) waits; a full queue drops the oldest and counts it. When receiving stops, queued frames are disposed and the reader waits. The first frame after it starts again has `VideoFrameFlags.Discontinuity`.
+
+### CallVideoState
+
+| Member | Meaning |
+| --- | --- |
+| `CanReceive` | The peer is sending this video. |
+| `CanSend` | The peer is receiving this video. |
+| `IsReceivePaused` | A server holds the peer's picture back. WebRTC calls never set it. |
+| `IsSendPaused` | Nothing is sent: `CanSend` is false, or no bandwidth is left for the video. True at the start. |
+
+### VideoStatistics
+
+`Inbound` is a `VideoInboundStatistics` and `Outbound` a `VideoOutboundStatistics`, which has `Source` (`VideoSourceStatistics`) and `Encodings`, a list of one `VideoEncodingStatistics`.
+
+| Type | Members |
+| --- | --- |
+| `VideoInboundStatistics` | `Frames`, `DroppedFrames`, `KeyFrames`, `FreezeCount`, `TotalFreezesDuration`, `Width`, `Height`, `FrameRate`, `Bitrate` (`long?`, bit/s), `Codec` (such as `video/VP8`) |
+| `VideoSourceStatistics` | `Frames` written, `SkippedFrames`, `Width`, `Height`, `FrameRate` |
+| `VideoEncodingStatistics` | `Rid`, `Ssrc`, `Active`, `Codec`, `ScalabilityMode` (never set), `Frames`, `KeyFrames`, `Width`, `Height`, `Bitrate`, `QualityLimitation` |
+| `VideoQualityLimitation` | `None`, `Cpu`, `Bandwidth`, `Other` |
+
+Counters never go back during a call. Frame rates and bit rates are measured between reads at least one second apart.
+
+### CallVideoRoute
+
+A call kind gets one from `SupportVideo` and drives the video with it.
+
+| Member | Description |
+| --- | --- |
+| `SetState(state)` | Sets the directions that run now. |
+| `AttachReceiver(requestKeyFrame)` | The receiving end, and how to ask its peer for a keyframe. |
+| `AttachSender(sink, forceKeyFrame)` | Where the frames to send go. |
+| `WaitForFrameToSendAsync(ct)` | Completes when the application has written a frame. |
+| `FailReceive()`, `FailSend()` | End one direction for good. |
+| `SetStatisticsSource(read)` | The call kind's counters behind `Statistics`. |
+| `Inbound` | The sink for received frames. |
 
 ## CallDtmf
 
@@ -783,45 +889,45 @@ public enum CallMediaKinds
 }
 ```
 
-The kinds of media a call or a route carries. `Call.Media`, `ICallFrontEnd.Media`, and `ICallDialer.Media` report what is carried, and `CallDialRequest.Media` (default `Audio`) says what a dialed call must carry. Every route of this release carries `Audio`. A dial request for a kind the route does not carry throws a `CallException` with `CallFailure.MediaNotSupported`, and a request that names `None` throws `ArgumentException`. Video is not yet supported.
+The kinds of media a call or a route carries. `Call.Media`, `ICallFrontEnd.Media`, and `ICallDialer.Media` report what is carried, and `CallDialRequest.Media` (default `Audio`) says what a dialed call must carry. Every route of this release carries `Audio`; the WebRTC route also carries `Video` when its calls have video options. A dial request for a kind the route does not carry throws a `CallException` with `CallFailure.MediaNotSupported`, and a request that names `None` throws `ArgumentException`. No dialing route carries video.
 
 ## CallStatistics
 
 ```csharp
-public readonly record struct CallStatistics(TimeSpan? RoundTripTime);
+public readonly record struct CallStatistics
 ```
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `RoundTripTime` | `TimeSpan?` | The round-trip time to the peer, or null before it is known. |
-
-For an RTP call the round-trip time comes from the peer's RTCP reports about its [`AudioPipeline`](/guides/audio-pipeline). It stays null until the call has sent RTP, because the peer reports only about a stream it receives. The peer's full reception report is on the pipeline: `(call as RtpCall)?.Pipeline?.RemoteReceptionReport`. A `CarrierCall` returns null: a carrier media stream has no round-trip measurement.
-
-## AudioStatistics
-
-```csharp
-public readonly record struct AudioStatistics(
-    long ReceivedPackets, long DroppedPackets, long LostPackets, long? AvailableBitrate, long? TargetBitrate);
-```
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `ReceivedPackets` | `long` | Packets received and decoded. |
-| `DroppedPackets` | `long` | Packets dropped: protection, format, or backpressure; with a jitter buffer also duplicates and late packets. For an RTP call it includes the packets the transport refused before a receiver had them: failed authentication, an address latching does not take media from, and a payload type or SSRC nothing negotiated. |
-| `LostPackets` | `long` | Packets the network lost, as the receiver's sequence numbers show. Zero on routes that carry audio over a reliable connection, such as a carrier's WebSocket. |
-| `AvailableBitrate` | `long?` | The bit rate the path can carry, in bit/s over the RTP header, payload, and SRTP tag (W3C `availableOutgoingBitrate`), or null while it is not measured. |
+| `AvailableBitrate` | `long?` | The bit rate the path can carry, for all media together, in bit/s over the RTP header, payload, and SRTP tag (W3C `availableOutgoingBitrate`), or null while it is not measured. |
 | `TargetBitrate` | `long?` | The target bit rate of the call's RTP transport, in bit/s, or null on a route with no RTP transport of the call's own. |
+| `RefusedPackets` | `long` | Packets the transport refused before any media got them: failed authentication, an address latching does not take media from, or a payload type or SSRC nothing negotiated. |
+
+For an RTP call the round-trip time comes from the peer's RTCP reports. It stays null until the call has sent RTP, because the peer reports only about a stream it receives. A `CarrierCall` returns null: a carrier media stream has no round-trip measurement.
 
 The two bitrates by route:
 
 | Route | `AvailableBitrate` | `TargetBitrate` |
 | --- | --- | --- |
-| WebRTC | The target, once the first congestion feedback has arrived; null before. | The transport's target. Before feedback it is only the start rate bounded by the sender's allocation, which measures nothing. |
-| SIP | Null: a SIP call negotiates no congestion feedback, so the estimate never leaves `NoFeedback`. | The transport's target, which measures nothing without congestion feedback. |
+| WebRTC | The target, once the first congestion feedback has arrived; null before. | The transport's target. Before feedback it is only the start rate (300 kbit/s by default), which measures nothing. |
+| SIP | Null: a SIP call negotiates no congestion feedback. | The transport's target, which measures nothing without feedback. |
 | LiveKit | Null on an audio-only room, which negotiates congestion feedback for video only; the target once feedback has arrived otherwise. | The target of the room's one peer connection, null while the room has no connected peer. Every call in the room reports the same value. |
 | Carrier (Twilio) | Null: a carrier's media stream has no RTP transport. | Null. |
 
-A LiveKit room has one peer connection for all its calls, so a LiveKit call's bitrates are the room's, not the call's own. See [LiveKit Rooms And Calls](/reference/livekit#bandwidth).
+A LiveKit room has one peer connection for all its calls, so a LiveKit call's bitrates are the room's. See [LiveKit Rooms And Calls](/reference/livekit#bandwidth).
+
+## AudioStatistics
+
+```csharp
+public readonly record struct AudioStatistics
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `ReceivedPackets` | `long` | Packets received and decoded. |
+| `DroppedPackets` | `long` | Audio packets dropped: format or backpressure, and with a jitter buffer also duplicates and late packets. What the transport refused is `CallStatistics.RefusedPackets`. |
+| `LostPackets` | `long` | Packets the network lost, as the receiver's sequence numbers show. Zero on routes that carry audio over a reliable connection, such as a carrier's WebSocket. |
 
 `call.Audio.Statistics` returns it. The host adds each call's `LostPackets` to the `hpd.call.audio.packets.lost` counter when the call ends. See [Call Quality](/guides/call-quality).
 

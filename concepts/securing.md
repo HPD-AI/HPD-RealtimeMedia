@@ -59,7 +59,7 @@ The DTLS handshake also picks the SRTP protection profile. `SrtpProfiles` lists 
 
 The DTLS server chooses: it takes the first profile in its own list that the client offered. So the order in `SrtpProfiles` decides only when HPD is the server. When HPD answers Chrome, HPD is the client and Chrome chooses; in testing Chrome chose `AES_CM_128_HMAC_SHA1_80`. Both profiles have carried audio against Chrome.
 
-Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a 64-packet replay window drops packets that repeat one already received. `Audio.Statistics.DroppedPackets` on the call counts inbound RTP packets it dropped.
+Every inbound SRTP and SRTCP packet is authenticated before it is used. Packets that fail authentication are dropped, and a replay window drops packets that repeat one already received: 1024 packets on WebRTC and LiveKit calls, 64 on SIP calls. `Statistics.RefusedPackets` on the call counts them.
 
 ### When The Check Fails
 
@@ -72,7 +72,7 @@ DTLS-SRTP secures the media path between the two peers that exchanged SDP. It ca
 - **Signaling.** Whoever can change the SDP in transit can put in their own fingerprint and sit in the middle of the call. Serve the offer endpoint over HTTPS in production, so the fingerprints arrive intact.
 - **Who may call.** The endpoint answers any valid offer it receives. Authentication, authorization, and rate limits belong to your web application; see [ASP.NET Core](/guides/aspnet-core).
 - **ICE traffic.** Connectivity checks are authenticated with the ICE password from the SDP, not encrypted. They reveal the candidate addresses. See [Connecting](/concepts/connecting).
-- **RTP headers.** SRTP encrypts the payload, the audio itself. The RTP header, with its sequence number, timestamp, and SSRC, is authenticated but sent in the clear.
+- **RTP headers.** SRTP encrypts the payload, the audio and video itself. The RTP header, with its sequence number, timestamp, and SSRC, is authenticated but sent in the clear.
 
 ## Options
 

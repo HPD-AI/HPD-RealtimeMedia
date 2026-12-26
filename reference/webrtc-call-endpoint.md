@@ -121,7 +121,7 @@ Adds each candidate in `request.Candidates` to the call named by `request.PcId`,
 public async Task HandleHangUpAsync(WebRtcHangUpRequest request, CancellationToken cancellationToken = default)
 ```
 
-Ends the call named by `request.PcId` through the host's `CallHost.EndAsync`, with `CallEnd.RemoteHungUp`. The returned task completes once the host has removed the call: its handler's token is canceled, its `Audio.Inbound` has completed, and its `pc_id` gets `unknown_call` from then on.
+Ends the call named by `request.PcId` through the host's `CallHost.EndAsync`, with `CallEnd.RemoteHungUp`. The returned task completes once the host has removed the call: its handler's token is canceled, its `Audio.Inbound` has completed, its video readers have ended, and its `pc_id` gets `unknown_call` from then on.
 
 **Throws**
 

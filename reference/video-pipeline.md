@@ -1,6 +1,6 @@
 # Video Pipeline
 
-The types of `HPD-Video.Pipeline` (namespace `HPD.Video.Pipeline`): `VideoPipeline`, which sends and receives the video of one media section on the `RtpSender` and `RtpReceiver` of an [`RtpTransport`](/reference/rtp-transport). This page is for developers who run video over a transport of their own.
+The types of `HPD-Video.Pipeline` (namespace `HPD.Video.Pipeline`): `VideoPipeline`, which sends and receives the video of one media section on the `RtpSender` and `RtpReceiver` of an [`RtpTransport`](/reference/rtp-transport). This page is for developers who run video over a transport of their own. A [`WebRtcCall`](/reference/webrtc-call) runs these pipelines for you; see [Video In Browser Calls](/guides/video-in-browser-calls).
 
 | Type | Kind | What it is |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ The types of `HPD-Video.Pipeline` (namespace `HPD.Video.Pipeline`): `VideoPipeli
 | `VideoPipelineStatistics`, `VideoSendStatistics`, `VideoReceiveStatistics` | records | What it has done. |
 | `VideoKeyFrameRequestReason`, `VideoQualityLimitationReason` | enums | Why the peer was asked for a keyframe, and what limits the video sent. |
 
-The package depends on `HPD-Video.Codecs`, `HPD-Video.Primitives`, and the video payload and transport packages. It brings no codec: pass an `IVideoCodecFactory`, such as that of [VP8](/reference/vp8). Calls and [`WebRtcPeerConnection`](/reference/peer-connection) refuse video, so the transport is one your application creates. [Send And Receive Video](/guides/send-and-receive-video) has a working program.
+The package depends on `HPD-Video.Codecs`, `HPD-Video.Primitives`, and the video payload and transport packages. It brings no codec: pass an `IVideoCodecFactory`, such as that of [VP8](/reference/vp8). The transport is one your application creates, or that of a [`WebRtcPeerConnection`](/reference/peer-connection). [Send And Receive Video](/guides/send-and-receive-video) has a working program.
 
 ## VideoPipeline
 
@@ -24,6 +24,8 @@ The package depends on `HPD-Video.Codecs`, `HPD-Video.Primitives`, and the video
 | `IsSendPaused` | The bitrate allocator gave the video nothing, so rendering it is wasted work. False before the first allocation. |
 | `MediaMap`, `Update(map)` | The map in force, and the map of a renegotiation. A stream whose format the new map keeps goes on. Apply the transport's parameters yourself. |
 | `RequestKeyFrame()` | Asks the peer for a keyframe until one is decoded. Throws `InvalidOperationException` when the pipeline does not receive. |
+| `ForceKeyFrame()` | Makes the next frame sent a keyframe, for a viewer that starts anew. Throws `InvalidOperationException` when the pipeline does not send. |
+| `Validate(sendOptions)` | Static. Checks a `VideoSendOptions` before a pipeline can start. |
 | `Statistics` | A snapshot with a `Send` and a `Receive` part, each null for a direction that is not there. |
 | `DisposeAsync()` | Stops both directions. It disposes neither the sender, the receiver, nor their transport. |
 
@@ -40,6 +42,9 @@ A direction that is configured has a thread of the pipeline's own, which encodes
 | `InboundSink` | `IOwnedVideoFrameSink?` | null | Takes decoded frames on the decode thread, without a queue. A sink that returns false, or throws, loses the frame. |
 | `InboundFrameCapacity` | `int` | 3 | Frames `InboundVideo` holds before it drops the oldest. |
 | `Playout` | `VideoPlayout` | `Immediate` | When frames are delivered. |
+| `CaptureTimeline` | `RtpCaptureTimeline?` | null | One object shared by the audio and video pipelines of a call. With it, a received frame has a `CaptureTime`. |
+| `SendPausedChanged` | `Action?` | null | Called when `IsSendPaused` may have changed. Must not block. |
+| `ReceiveFailed`, `SendFailed` | `Action?` | null | Called when that direction cannot go on: no decoder or encoder was ever made, or the receiver cannot be read. Must not block. |
 | `TimeProvider` | `TimeProvider` | `TimeProvider.System` | The pipeline's clock. |
 | `LoggerFactory` | `ILoggerFactory?` | null | Category `HPD.Video.Pipeline.VideoPipeline`, events 7200 to 7299. |
 | `MeterFactory` | `IMeterFactory?` | null | The meter of the `hpd.video.*` instruments; null uses the process-wide `HPD.RealtimeMedia` meter. |
@@ -47,7 +52,7 @@ A direction that is configured has a thread of the pipeline's own, which encodes
 | `VideoSendOptions` member | Default | Effect |
 | --- | --- | --- |
 | `MaxFrameRate` | 30 | Frames beyond it are dropped before the encoder. |
-| `ContentHint` | `Motion` | Tunes the encoder and chooses the default `Degradation`. |
+| `ContentHint` | null, which is `Motion` | Tunes the encoder and chooses the default `Degradation`. |
 | `Degradation` | by hint | `MaintainFrameRate` (the default for `Motion`) makes the picture smaller. `MaintainResolution` (for `Detail` and `Text`) lowers the frame rate, to no less than 5 frames per second. `MaintainBoth` changes neither, and the encoder drops frames. |
 | `KeyFrameInterval` | null | Frames between periodic keyframes; null makes them on demand only. |
 | `PlayoutDelay` | null | The `RtpPlayoutDelay` the receiver is asked to keep, written when the `playout-delay` extension is negotiated. |
@@ -105,7 +110,7 @@ The size goes down after the rate has been too low for 1 s (at once at the start
 - **H.264 parameter sets.** A keyframe without its own gets the stored ones. A stored set is not used past a packet that was lost since it arrived, so a peer that sends its sets once and never again stays without a picture after an unrepaired loss.
 - **Keyframe requests.** A picture loss indication goes out at once, then every `max(200 ms, round trip)` while the picture needs one, and backs off to 10 s when keyframes arrive that cannot be decoded. A peer that did not negotiate `nack pli` cannot be asked.
 - **Orientation.** A delivered frame carries the sender's `Rotation`; the pixels are not turned.
-- **Timing.** A delivered frame has `RtpTimestamp`, `CaptureTime` (from the start of the stream), and `ObservedAt`. `VideoFrameFlags.Discontinuity` marks the first frame after a restart or a keyframe jump.
+- **Timing.** A delivered frame has `RtpTimestamp` and `ObservedAt`. With `CaptureTimeline` set it also has `CaptureTime`: time since the call connected, by the sender's clock, null until the stream's first RTCP sender report. `VideoFrameFlags.Discontinuity` marks the first frame after a restart or a keyframe jump.
 
 `VideoPlayout.Immediate`, the default, delivers a frame as soon as it may be, for a consumer such as a vision model. `VideoPlayout.Smoothed` delivers frames as evenly as their source made them, for a consumer that shows them. Its delay follows the network's jitter between `MinDelay` (0) and `MaxDelay` (500 ms); set them with `VideoPlayout.Smoothed with { MaxDelay = TimeSpan.FromSeconds(1) }`.
 
@@ -117,7 +122,7 @@ The names follow W3C webrtc-stats.
 | --- | --- |
 | `FramesCaptured`, `FramesEncoded`, `KeyFramesEncoded`, `FramesSent` | Frames written, encoded (repeats included), keyframes among them, and frames fully queued. |
 | `HugeFramesSent` | Encoded frames at least 2.5 times the average size. |
-| `FramesSkippedReplaced`, `FramesSkippedPaused`, `FramesSkippedQueue`, `FramesSkippedFrameRate`, `FramesSkippedTimestamp`, `FramesSkippedEncoder` | Why frames were not sent. |
+| `FramesSkippedReplaced`, `FramesSkippedPaused`, `FramesSkippedQueue`, `FramesSkippedFrameRate`, `FramesSkippedEncoder` | Why frames were not sent. |
 | `FrameWidth`, `FrameHeight`, `TargetBitrate`, `TotalEncodeTime` | The last size and encoder rate, and time in the encoder. |
 | `QualityLimitationReason` | `None`, `Bandwidth`, `Cpu`, or `Other` (the peer's limits). |
 | `QualityLimitationNoneDuration`, `QualityLimitationBandwidthDuration`, `QualityLimitationCpuDuration`, `QualityLimitationOtherDuration` | The time under each. |
@@ -136,12 +141,13 @@ The reasons are `StreamStart`, `MissingPackets`, `MissingReference`, `UnknownPar
 
 ## Not Supported
 
-- Video in calls: there is no `call.Video` for a browser, LiveKit, or SIP call.
+- Video in LiveKit and SIP calls.
 - Simulcast, scalable video coding, and receive-side bandwidth estimation.
 - Capture and rendering: you supply and consume frames.
 
 ## Related
 
 - [Send And Receive Video](/guides/send-and-receive-video): a working program.
+- [Video In Browser Calls](/guides/video-in-browser-calls): video in a call.
 - [RtpTransport](/reference/rtp-transport): the sender, the receiver, and congestion control.
 - [Video Primitives](/reference/video-primitives): frames, sources, and sinks.
