@@ -215,7 +215,7 @@ duration, kept between `MinDelay` and `MaxDelay`. Reordered packets play in orde
 | `MaxDelay` | `TimeSpan` | 200 ms | The largest delay. At most 1 s (`RtpJitterBufferOptions.MaxSupportedDelay`). |
 | `InitialDelay` | `TimeSpan` | 60 ms | The delay when a stream starts, before any measurement. |
 | `Adaptive` | `bool` | true | Whether the target follows the measured jitter; false keeps it at `InitialDelay`. |
-| `IdleTimeout` | `TimeSpan` | 500 ms | How long playout continues after the last packet; the next packet then starts buffering afresh. |
+| `IdleTimeout` | `TimeSpan` | 500 ms | How long playout continues after the last packet, and until what is buffered has played; the next packet then starts buffering afresh. |
 
 The delays must satisfy 0 < `MinDelay` <= `InitialDelay` <= `MaxDelay` <= 1 s, and `IdleTimeout`
 must be positive. Out-of-range options make `AudioPipeline.Start` throw

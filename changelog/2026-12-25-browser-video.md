@@ -57,6 +57,7 @@ Not included: video in LiveKit rooms and phone calls, simulcast, VP9 and AV1, sc
 - A sudden drop of the path left a long queue behind. The rate now stays low until the queue is gone.
 - A padded last RTCP packet was refused by most RTCP readers. `RtcpPacketReader.TryRemovePadding` is new.
 - SIP calls' received audio now has a `CaptureTime`.
+- A process that stood still for more than half a second lost the received audio it had buffered, and no counter showed it. The audio now plays.
 - `RenegotiateAsync` threw `OperationCanceledException` when the call ended while it answered. It throws `CallException` with `InvalidState`.
 
 ## Move Code Across
